@@ -530,15 +530,15 @@ The runner plan in deployment run 50273024899 reported "No changes. Your infrast
 Task ID / owner: C01 / Codex
 Status / next action: In progress; review the feature's runner plan and approve deployment separately, then verify the real authenticated UI and rollback.
 
-The implementation now manages ECR, image/safety encryption, a published Bedrock Guardrail, an IAM-authenticated AgentCore Runtime, encrypted default/live logs and a version-pinned live endpoint. Terraform apply publishes the exact plan-bundled ARM64 archive before creating/updating Runtime. Its immutable image-ID tag is verified against the registry manifest's configuration digest. Planning remains read-only. No bootstrap apply, targeted apply, external image push or rebuild-on-apply is required.
+The implementation now manages ECR, image/safety encryption, a published Bedrock Guardrail, a Cognito JWT-authenticated AgentCore Runtime, encrypted default/live logs and a version-pinned live endpoint. Terraform apply publishes the exact plan-bundled ARM64 archive before creating/updating Runtime. Its immutable image-ID tag is verified against the registry manifest's configuration digest. Planning remains read-only. No bootstrap apply, targeted apply, external image push or rebuild-on-apply is required.
 
-The API invokes the configured live endpoint with a fresh server-created session, validates the bounded JSON response, and emits only safety-checked answer text. Lambda no longer receives direct model permissions; those move to Runtime. Cognito validation remains before invocation. No caller-supplied identity, session, model or permission field is forwarded. Existing DynamoDB archive behavior is preserved. Persistent memory and conversation/session ownership binding are not enabled by this change and remain required under C04/C08.
+The API invokes the configured live endpoint with a fresh server-created session, validates the bounded JSON response, and emits only safety-checked answer text. Lambda no longer receives direct model permissions; those move to Runtime. Cognito validation occurs at both API Gateway and Runtime. The original ID token is forwarded only as an HTTPS Bearer credential; it is not sent to the agent container or model input. No caller-supplied identity, session, model or permission field is forwarded. Existing DynamoDB archive behavior is preserved. Persistent memory and conversation/session ownership binding are not enabled by this change and remain required under C04/C08.
 
 Local evidence (2026-12-18): real frontend/Lambda/ARM64 container packaging passes; API coverage and mutation checks, publisher security regressions, offline Terraform assertions and static checks are recorded in the accompanying PR description. These tests use synthetic data and mocked AWS; they do not prove cloud IAM, Guardrail availability, Runtime startup or UI behavior. No infrastructure/state mutation or paid invocation was performed locally.
 
 Rollout/rollback and cleanup: see the [Runtime deployment instructions](../backend/agentcore/chat/README.md#approved-deployment). The first migration can briefly interrupt chat while model permissions transfer. Images and published Guardrail versions remain available for rollback and need approved cleanup. Slow invocations fail the bounded API wait; full lifecycle streaming, cancellation and idempotency remain C08. C01/C03 cloud checks and all C10 architecture requirements remain open. The delivery is incomplete.
 
-Final local checks for this deployment change: 123 shared-script tests pass; 82 API tests pass with 99.57% full-source coverage. API mutation reporting reviews 871 mutations: 869 detected, two unchanged, previously documented equivalents, zero unexpected results. Ruff lint/format, Bandit, Actionlint 1.7.7, TFLint 0.66.0, Terraform 1.13.5 format/validation and all three offline mock-provider tests pass. Checkov 3.2.524 reports 238 passed, zero failed and one existing exception; Trivy 0.76.2 reports no API dependency or saved Runtime image vulnerabilities. Gitleaks and Bash helper checks pass. The final complete deployment build succeeds. No remote CI run was dispatched, rerun or approved.
+Initial local checks before the Cognito follow-up: 123 shared-script tests passed; 82 API tests passed with 99.57% full-source coverage. API mutation reporting reviewed 871 mutations: 869 detected, two unchanged, previously documented equivalents, zero unexpected results. Ruff lint/format, Bandit, Actionlint 1.7.7, TFLint 0.66.0, Terraform 1.13.5 format/validation and all three offline mock-provider tests pass. Checkov 3.2.524 reports 238 passed, zero failed and one existing exception; Trivy 0.76.2 reports no API dependency or saved Runtime image vulnerabilities. Gitleaks and Bash helper checks pass. The final complete deployment build succeeds. No remote CI run was dispatched, rerun or approved.
 
 
 ## C01 Cognito Runtime authorization follow-up
@@ -563,3 +563,14 @@ permissions and ownership checks, X07 equivalent endpoint protection, and retiri
 old Runtime endpoints/versions remain required; authentication alone does not
 satisfy them. See the [Runtime authorization instructions](../backend/agentcore/chat/README.md#cognito-authorization-boundary)
 for rollout and pending verification. The delivery remains incomplete.
+
+
+Cognito follow-up evidence (2026-12-18, implementation commit `8df57e6`): 120
+shared-script tests and 123 API tests pass; API full-source coverage is 99.61%.
+Mutation reporting detects 958 of 960 mutations, with only the two previously
+reviewed equivalents in unchanged helpers. Ruff, Bandit, Gitleaks, Actionlint,
+Bash helper checks, full artifact packaging, Terraform format/validation, three
+offline tests and TFLint pass. Checkov reports 228 passed, zero failed and one
+existing exception; the API dependency scan has no vulnerabilities.
+[Hosted CI](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/50303115285)
+passes. Native cloud authorization checks and deployment approval remain pending.
