@@ -51,7 +51,7 @@ resource "aws_bedrock_inference_profile" "chat" {
 
 # Store versioned unsigned and signed deployment packages privately.
 resource "aws_s3_bucket" "lambda_packages" {
-  bucket_prefix = "${local.name}-lambda-packages-"
+  bucket_prefix = substr("${local.name}-lambda-packages-", 0, 37)
 }
 
 resource "aws_s3_bucket_public_access_block" "lambda_packages" {

@@ -101,7 +101,7 @@ set -eu
 [[ $1 == --fail && $2 == --silent && $3 == --show-error ]]
 [[ $4 == -H && $5 == 'Authorization: Bearer fixture-token' ]]
 [[ $6 == -H && $7 == 'Accept: application/vnd.github+json' ]]
-[[ $8 == https://api.github.com/repos/owner/repo/environments/dev || $8 == https://api.github.com/repos/owner/repo/environments/prod ]]
+[[ $8 == https://api.github.com/repos/owner/repo/environments/playground ]]
 [[ ${fixture_http_failure:-false} != true ]] || exit 22
 printf '%s\n' "${fixture_protection:?}"
 MOCK
@@ -115,19 +115,18 @@ reject() {
   fi
 }
 for GITHUB_REF in refs/heads/topic/nested/example refs/heads/develop refs/heads/main; do
-  deploy protection dev
-  if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-    reject protection prod
-  fi
+  deploy protection playground
 done
-deploy protection prod
+deploy protection playground
 reject protection invalid
-fixture_protection='{"protection_rules":[]}' reject protection dev
-fixture_protection='{"can_admins_bypass":false,"protection_rules":[{"type":"required_reviewers","reviewers":[]}]}' reject protection dev
-fixture_protection='{"can_admins_bypass":true,"protection_rules":[{"type":"required_reviewers","reviewers":[{}]}]}' reject protection dev
-fixture_protection='not-json' reject protection dev
-fixture_http_failure=true reject protection dev
-GH_TOKEN='' reject protection dev
+reject protection dev
+reject protection prod
+fixture_protection='{"protection_rules":[]}' reject protection playground
+fixture_protection='{"can_admins_bypass":false,"protection_rules":[{"type":"required_reviewers","reviewers":[]}]}' reject protection playground
+fixture_protection='{"can_admins_bypass":true,"protection_rules":[{"type":"required_reviewers","reviewers":[{}]}]}' reject protection playground
+fixture_protection='not-json' reject protection playground
+fixture_http_failure=true reject protection playground
+GH_TOKEN='' reject protection playground
 reject operation destroy
 
 # Streaming manifests select backend checks and packaging.

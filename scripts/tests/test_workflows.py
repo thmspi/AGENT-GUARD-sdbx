@@ -71,7 +71,7 @@ def test_terraform_jobs_use_hosted_runner_tools(workflow, job, python_command):
 
 
 # Verify deployment callers pass environment encryption secret.
-@pytest.mark.parametrize("target", ["dev", "prod"])
+@pytest.mark.parametrize("target", ["playground"])
 def test_deployment_callers_pass_environment_encryption_secret(target):
     root = Path(__file__).resolve().parents[2] / ".github/workflows"
     caller = (root / f"deploy-{target}.yml").read_text()
@@ -224,7 +224,7 @@ def test_observability_preserves_cache_install_and_deployment_guards():
         "needs: [route, secrets, frontend, backend, frontend_scan, infra, infra_scan, workflow]"
         in ci
     )
-    assert "environment: ${{ inputs.target }}" in deployment
+    assert deployment.count("environment: playground") == 2
     assert "needs: plan" in deployment
     assert "retention-days: 1" in deployment
     assert "-input=false -lock=false" in deployment
@@ -246,3 +246,23 @@ def test_hosted_pr_jobs_preserve_credential_boundary():
         runner = "ubuntu-24.04-arm" if job == "infra" else "ubuntu-24.04"
         assert f"runs-on: {runner}\n" in steps
         assert "persist-credentials: false" in steps
+
+
+# Verify all branch deployments use the single isolated playground target.
+def test_single_playground_deployment():
+    root = Path(__file__).resolve().parents[2]
+    workflows = root / ".github/workflows"
+    callers = sorted(p.name for p in workflows.glob("deploy-*.yml"))
+    assert callers == ["deploy-playground.yml"]
+    caller = (workflows / callers[0]).read_text()
+    assert "branches: ['**']" in caller
+    assert "workflow_dispatch:" in caller
+    assert "target: playground" in caller
+    shared = (workflows / "terraform.yml").read_text()
+    assert "inputs.target == 'playground'" in shared
+    assert "-plan', inputs.target" not in shared
+    assert "key=$TARGET/terraform.tfstate" in shared
+    assert (
+        'environment = "playground"'
+        in (root / "infra/environments/playground.tfvars").read_text()
+    )

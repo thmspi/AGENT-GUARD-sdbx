@@ -375,7 +375,7 @@ def test_deployment_http_failure_retains_code_without_logging_token(
     }.items():
         monkeypatch.setenv(key, value)
     result = subprocess.run(
-        ["bash", str(ROOT / ".github/ci/deployment.sh"), "protection", "dev"],
+        ["bash", str(ROOT / ".github/ci/deployment.sh"), "protection", "playground"],
         check=False,
         capture_output=True,
         text=True,

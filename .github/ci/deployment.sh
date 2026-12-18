@@ -6,8 +6,7 @@ source "$(dirname "$0")/report.sh"
 case "${1:-}" in
   protection)
     case "$2" in
-      dev) ;;
-      prod) ci_run 'Require production branch' 'Production deployment requires refs/heads/main.' test "${GITHUB_REF:?}" = refs/heads/main ;;
+      playground) ;;
       *) exit 2 ;;
     esac
     response=$(ci_run 'Read deployment protection' 'Inspect the apply environment protection settings; requires a GitHub token.' curl --fail --silent --show-error \

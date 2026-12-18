@@ -357,3 +357,11 @@ Negative/security tests: PR workflow assertions deny OIDC, deployment secrets an
 Cost impact and credit eligibility: Hosted entitlement and eligible cloud spend not verified; no paid operations performed.
 Deployment / rollback / cleanup: Review local workflow diff, obtain separate commit/push and CI authorizations, then verify hosted suites and target artifacts before retiring any runner. Rollback restores the prior workflow versions; prior runner infrastructure is retained.
 Remaining work / limitations: Hosted execution, timing comparison, target runtime verification and runner retirement approval remain pending. F05 is not Done. All other delivery tasks retain their previous status.
+
+## Playground deployment configuration update
+
+The sandbox now uses one protected GitHub environment, `playground`, for both plan and apply, with deployments allowed from any branch. The branch model is `main` plus short-lived `feature/<topic>` branches; PRs target main. This supersedes older dev/prod workflow instructions for the sandbox only. Legacy Terraform fixtures and existing AWS resources remain unchanged.
+
+The original deployment failure was the missing plan encryption secret, before OIDC authentication. Playground now has a private encryption secret, deployment variables and manual approval protection with administrator bypass disabled. The externally managed deployment role trusts the sandbox's exact immutable playground subject while retaining original-repository trust. State is isolated at `playground/terraform.tfstate`; no state or infrastructure mutation has been performed. The role still has its existing AdministratorAccess policy; workflow plan sessions request read-only restrictions.
+
+Local verification on 2026-12-18: 93 shared-script tests; Ruff lint/format and Bandit; Bash helper self-check; Actionlint 1.7.7; Gitleaks 8.24.3; deployment packaging build; Terraform 1.13.5 format, validation and mocked tests including playground isolation. Hosted planning, application runtime verification and actual apply remain pending. Docker-based scans and TFLint were not run locally. No completion status is claimed for cloud acceptance.

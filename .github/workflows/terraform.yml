@@ -21,13 +21,13 @@ jobs:
   plan:
     if: >-
       startsWith(github.ref, 'refs/heads/') &&
-      (inputs.target == 'dev' || (inputs.target == 'prod' && github.ref == 'refs/heads/main'))
+      inputs.target == 'playground'
     outputs:
       artifact: ${{ steps.plan.outputs.artifact }}
       checksum: ${{ steps.plan.outputs.checksum }}
       backend: ${{ steps.plan.outputs.backend }}
     runs-on: ubuntu-24.04-arm
-    environment: ${{ format('{0}-plan', inputs.target) }}
+    environment: playground
     permissions:
       contents: read
       actions: read
@@ -224,7 +224,7 @@ jobs:
       group: terraform-${{ inputs.target }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
-    environment: ${{ inputs.target }}
+    environment: playground
     permissions:
       contents: read
       actions: read

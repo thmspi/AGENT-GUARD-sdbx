@@ -22,7 +22,7 @@ Ce guide présente les habitudes à suivre pour contribuer au projet. Les comman
 
 ### Organiser son travail
 
-Créez une branche depuis la branche de développement *(fix, feature...)* et essayez de limiter les changements au sein de la branche à un seul objectif pour que la PR reste claire.
+Créez une branche `feature/<sujet>` depuis `main` et essayez de limiter les changements au sein de la branche à un seul objectif pour que la PR reste claire.
 
 Veillez à respecter les conventions de nommage, de commentaires et de formatage. Écrivez des tests pour vous assurer, dans la mesure du possible, que le code fonctionne comme prévu et que de futurs changements ne cassent pas un comportement attendu.
 
@@ -60,7 +60,7 @@ Avant de pousser, lancez les tests, contrôles de style, de types et de sécurit
 
 ## Pousser et déployer son code
 
-1. Vérifiez vos changements localement, créez un commit, puis poussez votre branche et ouvrez une pull request (PR) vers la branche cible.
+1. Vérifiez vos changements localement, créez un commit, puis poussez votre branche et ouvrez une pull request (PR) vers `main`.
 2. Dans les contrôles de la PR, corrigez les échecs et attendez que `CI gate` soit vert avant la fusion. Les tests de PR sont distincts du déploiement.
 
    > La page de la PR affiche la branche cible et les contrôles en cours. Attendez que `CI gate` soit vert et consultez l'onglet **Checks** pour le détail.
@@ -112,3 +112,5 @@ GitHub Actions sépare les vérifications de PR des workflows de déploiement. �
    ![Exemple de contrôles CI et de leurs résultats](imgs/GuideCI-Checks.png)
 
 Les workflows de déploiement construisent ou récupèrent les artefacts et exécutent ensuite **plan** : Terraform compare la configuration à l'état de l'environnement et présente les changements prévus. Après revue et approbation manuelle, **apply** applique le plan enregistré avec les mêmes artefacts. Il n'existe pas de job **destroy** dans le workflow normal : une suppression éventuelle apparaît dans le plan et doit être examinée avant approbation.
+
+Le dépôt utilise un seul environnement GitHub, `playground`, pour le plan et l’application. Toute branche peut y déployer. Les anciens environnements dev/prod ne sont pas modifiés par ces déploiements.

@@ -2,11 +2,11 @@
  * Infrastructure security tests.
  *
  * Purpose:
- *   Verify development and production infrastructure security boundaries without AWS calls.
+ *   Verify legacy and playground infrastructure security boundaries without AWS calls.
  *
  * Responsibilities:
  *   - Provide isolated AWS mocks and offline policy rendering.
- *   - Assert development security boundaries and production account ownership.
+ *   - Assert security boundaries, shared account ownership and playground isolation.
  */
 
 ###############################
@@ -309,5 +309,30 @@ run "prod_account_ownership" {
   assert {
     condition     = aws_cloudfront_distribution.web.web_acl_id == aws_wafv2_web_acl.web.arn && aws_pricingplanmanager_subscription.web.plan_tier == "FREE" && length(aws_wafv2_web_acl.web.rule) == 3
     error_message = "Production must use the same WAF and Free plan configuration as dev."
+  }
+}
+
+###############################
+# Playground isolation
+###############################
+
+# Verify playground uses separate resource names without taking shared account ownership.
+run "playground_isolation" {
+  command   = plan
+  providers = { aws = aws.mocked, aws.policy = aws.policy }
+  variables {
+    environment = "playground"
+  }
+
+  # Keep resource names and stage separate from existing environments.
+  assert {
+    condition     = local.name == "agent-guard-playground" && aws_api_gateway_stage.api.stage_name == "playground" && length(aws_s3_bucket.lambda_packages.bucket_prefix) <= 37
+    error_message = "Playground must have its own resource prefix and API stage."
+  }
+
+  # Preserve the existing account-level logging owner.
+  assert {
+    condition     = length(aws_api_gateway_account.logs) == 0
+    error_message = "Playground must not change the shared API Gateway logging configuration."
   }
 }
