@@ -70,17 +70,19 @@ def test_terraform_jobs_use_hosted_runner_tools(workflow, job, python_command):
     assert "path: .ci-cache/terraform-plugins" in steps
 
 
-# Verify deployment callers pass environment encryption secret.
+# Verify both jobs receive the same repository bundle secret before setup.
 @pytest.mark.parametrize("target", ["playground"])
-def test_deployment_callers_pass_environment_encryption_secret(target):
+def test_deployment_callers_pass_repository_encryption_secret(target):
     root = Path(__file__).resolve().parents[2] / ".github/workflows"
     caller = (root / f"deploy-{target}.yml").read_text()
     assert (
-        "    secrets:\n      TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}"
+        "    secrets:\n      PLAN_BUNDLE_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}"
         in caller
     )
     shared = (root / "terraform.yml").read_text()
-    assert "    secrets:\n      TF_PLAN_PASSPHRASE:\n        required: true" in shared
+    assert (
+        "    secrets:\n      PLAN_BUNDLE_PASSPHRASE:\n        required: true" in shared
+    )
     for job in ("plan", "apply"):
         block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \w+:\n|\Z)", shared)
         assert block is not None
@@ -91,15 +93,17 @@ def test_deployment_callers_pass_environment_encryption_secret(target):
         assert "TF_PLAN_PASSPHRASE:?" in steps
 
 
-# Verify shared runner role uses read only sessions only for planning.
-def test_shared_runner_role_uses_read_only_sessions_only_for_planning():
+# Verify planning uses a separate read-only role and apply keeps its protected role.
+def test_separate_roles_preserve_read_only_planning():
     root = Path(__file__).resolve().parents[2]
     workflow = (root / ".github/workflows/terraform.yml").read_text()
     for job in ("plan", "apply"):
         block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \w+:\n|\Z)", workflow)
         assert block is not None
         steps = block.group(1)
-        assert "role-to-assume: ${{ vars.AWS_ROLE_ARN }}" in steps
+        role_var = "AWS_PLAN_ROLE_ARN" if job == "plan" else "AWS_ROLE_ARN"
+        assert f"role-to-assume: ${{{{ vars.{role_var} }}}}" in steps
+        assert ("environment: playground" in steps) == (job == "apply")
         policy = "managed-session-policies: arn:aws:iam::aws:policy/ReadOnlyAccess"
         assert (policy in steps) == (job == "plan")
         inline = re.search(r"inline-session-policy: >-\n\s+(\{.*\})", steps)
@@ -224,7 +228,7 @@ def test_observability_preserves_cache_install_and_deployment_guards():
         "needs: [route, secrets, frontend, backend, frontend_scan, infra, infra_scan, workflow]"
         in ci
     )
-    assert deployment.count("environment: playground") == 2
+    assert deployment.count("environment: playground") == 1
     assert "needs: plan" in deployment
     assert "retention-days: 1" in deployment
     assert "-input=false -lock=false" in deployment
@@ -266,3 +270,20 @@ def test_single_playground_deployment():
         'environment = "playground"'
         in (root / "infra/environments/playground.tfvars").read_text()
     )
+
+
+# Verify plan cannot be gated by an environment or shadowed by its old secret.
+def test_automatic_plan_keeps_apply_review_and_bundle_identity():
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/terraform.yml").read_text()
+    plan, apply = workflow.split("  apply:\n", 1)
+    plan = plan.split("  plan:\n", 1)[1]
+    assert "environment:" not in plan
+    assert "environment: playground" in apply
+    assert "needs: plan" in apply
+    assert "Require manual deployment protection" in plan
+    for steps in (plan, apply):
+        assert "TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}" in steps
+        assert "secrets.TF_PLAN_PASSPHRASE" not in steps
+    assert "terraform plan -input=false -lock=false" in plan
+    assert "terraform apply" not in plan

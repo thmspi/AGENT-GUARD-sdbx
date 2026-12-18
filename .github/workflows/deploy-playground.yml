@@ -16,4 +16,4 @@ jobs:
     with:
       target: playground
     secrets:
-      TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+      PLAN_BUNDLE_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}

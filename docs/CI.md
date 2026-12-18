@@ -4,11 +4,11 @@
 
 Use `main` as the integration branch and create short-lived `feature/<topic>` branches from it. Open PRs into `main` and require `CI gate` before merge. The existing migration PR branch may remain until it is merged; no historical branches are deleted automatically.
 
-There is one GitHub environment: `playground`. The `Deploy playground` workflow runs on a push to any branch or by manual dispatch on a selected branch. Plan and apply both use this environment, including its required reviewer and disabled administrator bypass. Review and approve the plan job to start read-only planning; review the resulting plan before separately approving apply. Deployment does not require promotion through develop/dev/prod.
+There is one GitHub environment: `playground`. The `Deploy playground` workflow runs on a push to any branch or by manual dispatch on a selected branch. Planning runs automatically without an environment and uses a separate read-only IAM role. Only apply uses playground, its required reviewer and disabled administrator bypass. Review the completed plan before approving apply. Deployment does not require promotion through develop/dev/prod.
 
 The shared workflow accepts only the `playground` target. Terraform uses `infra/environments/playground.tfvars`, resource prefix `agent-guard-playground`, and state key `playground/terraform.tfstate`. Existing dev/prod state keys and resources remain untouched. Legacy dev/prod Terraform fixtures are retained for regression checks; they are not deployment targets.
 
-Configure `AWS_ROLE_ARN`, `AWS_REGION` and `TF_STATE_BUCKET` as playground environment variables. Store `TF_PLAN_PASSPHRASE` as its environment secret. The role trust must match the repository's exact immutable `playground` environment subject and audience `sts.amazonaws.com`. Secrets and private backend details must never enter source files.
+Configure `AWS_PLAN_ROLE_ARN`, `AWS_REGION` and `TF_STATE_BUCKET` as repository variables for planning. Keep `AWS_ROLE_ARN`, `AWS_REGION` and `TF_STATE_BUCKET` as playground environment variables for apply. Store `PLAN_BUNDLE_PASSPHRASE` as a repository secret passed explicitly to both jobs; the runtime encryption helper still receives it through `TF_PLAN_PASSPHRASE`. The planning role trusts only this immutable repository identity with `ref:refs/heads/*`; the apply role retains its exact protected `playground` subject. Both require audience `sts.amazonaws.com`. The planning role itself has only read permissions, independently of workflow session restrictions. The old environment encryption secret is retained for previously generated bundles and does not override the new secret name. Secrets and private backend details must never enter source files.
 
 ## Checks and runners
 

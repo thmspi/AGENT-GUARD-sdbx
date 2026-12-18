@@ -6,7 +6,7 @@ on:
         type: string
         required: true
     secrets:
-      TF_PLAN_PASSPHRASE:
+      PLAN_BUNDLE_PASSPHRASE:
         required: true
 
 defaults:
@@ -27,7 +27,6 @@ jobs:
       checksum: ${{ steps.plan.outputs.checksum }}
       backend: ${{ steps.plan.outputs.backend }}
     runs-on: ubuntu-24.04-arm
-    environment: playground
     permissions:
       contents: read
       actions: read
@@ -39,8 +38,8 @@ jobs:
     steps:
       - name: Check plan encryption secret
         env:
-          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
-        run: ': "${TF_PLAN_PASSPHRASE:?Set TF_PLAN_PASSPHRASE in this GitHub environment.}"'
+          TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}
+        run: ': "${TF_PLAN_PASSPHRASE:?Set the repository PLAN_BUNDLE_PASSPHRASE secret.}"'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -54,7 +53,7 @@ jobs:
           path: source
           persist-credentials: false
       - env:
-          ROLE: ${{ vars.AWS_ROLE_ARN }}
+          ROLE: ${{ vars.AWS_PLAN_ROLE_ARN }}
           REGION: ${{ vars.AWS_REGION }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
@@ -167,7 +166,7 @@ jobs:
           ci_run 'Check OpenAPI artifact' 'From source: test -s artifacts/openapi.json.tftpl' test -s artifacts/openapi.json.tftpl
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
           managed-session-policies: arn:aws:iam::aws:policy/ReadOnlyAccess
@@ -178,7 +177,7 @@ jobs:
         working-directory: source/infra
         env:
           SHA: ${{ github.sha }}
-          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+          TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
           source "$GITHUB_WORKSPACE/.github/ci/report.sh"
@@ -235,8 +234,8 @@ jobs:
     steps:
       - name: Check plan encryption secret
         env:
-          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
-        run: ': "${TF_PLAN_PASSPHRASE:?Set TF_PLAN_PASSPHRASE in this GitHub environment.}"'
+          TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}
+        run: ': "${TF_PLAN_PASSPHRASE:?Set the repository PLAN_BUNDLE_PASSPHRASE secret.}"'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -269,7 +268,7 @@ jobs:
           test "$(python3 --version)" = 'Python 3.14.10'
       - name: Restore approved deployment
         env:
-          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+          TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}
           ROLE: ${{ vars.AWS_ROLE_ARN }}
           REGION: ${{ vars.AWS_REGION }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}

@@ -113,4 +113,4 @@ GitHub Actions sépare les vérifications de PR des workflows de déploiement. �
 
 Les workflows de déploiement construisent ou récupèrent les artefacts et exécutent ensuite **plan** : Terraform compare la configuration à l'état de l'environnement et présente les changements prévus. Après revue et approbation manuelle, **apply** applique le plan enregistré avec les mêmes artefacts. Il n'existe pas de job **destroy** dans le workflow normal : une suppression éventuelle apparaît dans le plan et doit être examinée avant approbation.
 
-Le dépôt utilise un seul environnement GitHub, `playground`, pour le plan et l’application. Toute branche peut y déployer. Les anciens environnements dev/prod ne sont pas modifiés par ces déploiements.
+Le dépôt utilise un seul environnement GitHub, `playground`, pour l’application. Le plan est automatique, sans environnement protégé, avec un rôle IAM de lecture seule. Toute branche peut y déployer. Les anciens environnements dev/prod ne sont pas modifiés par ces déploiements.
