@@ -297,7 +297,7 @@ def validate(service):
     )
     if service.container:
         with tempfile.TemporaryDirectory() as temp:
-            image = f"agent-guard-ci-{Path(temp).name}"
+            image = f"agent-guard-ci:{Path(temp).name}"
             run("docker", "build", "--platform", "linux/arm64", "-t", image, str(path))
             run("docker", "save", image, "-o", f"{temp}/image.tar")
             run(

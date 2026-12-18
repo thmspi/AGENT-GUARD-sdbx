@@ -11,6 +11,7 @@ Responsibilities:
 import json
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,15 +129,31 @@ def test_failure_stops_checks_and_propagates(tmp_path, monkeypatch):
     assert not any(command[:3] == ("npm", "run", "build") for command in calls)
 
 
-# Verify agentcore build and scan.
-def test_agentcore_build_and_scan(tmp_path, monkeypatch):
+# Verify temporary names ending in underscores remain valid Docker tags for build and scan.
+@pytest.mark.parametrize("temporary_name", ["tmpzby21ly_", "tmp_abcd123"])
+def test_agentcore_build_and_scan(tmp_path, monkeypatch, temporary_name):
     calls = []
+    temporary = tmp_path / temporary_name
+    monkeypatch.setattr(
+        services.tempfile, "TemporaryDirectory", lambda: nullcontext(str(temporary))
+    )
     monkeypatch.setattr(services, "run", lambda *args, **kwargs: calls.append(args))
     services.validate(services.Service(tmp_path, "agentcore", "python", True))
     assert any(
         command[:4] == ("docker", "build", "--platform", "linux/arm64")
         for command in calls
     )
+    image = f"agent-guard-ci:{temporary_name}"
+    assert (
+        "docker",
+        "build",
+        "--platform",
+        "linux/arm64",
+        "-t",
+        image,
+        str(tmp_path),
+    ) in calls
+    assert ("docker", "save", image, "-o", f"{temporary}/image.tar") in calls
     assert any("--include-dev-deps" in command for command in calls)
     assert any("/scan/image.tar" in command for command in calls)
     assert any("--cov-fail-under=85" in command for command in calls)
