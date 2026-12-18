@@ -41,8 +41,8 @@ data "aws_iam_policy_document" "gateway_trust" {
 }
 
 ###############################
-# Lambda execution permissions : 
-# Lambda logging and tracing permissions.
+# Runtime execution permissions :
+# Lambda logging, AgentCore model invocation and chat history access.
 ###############################
 
 data "aws_iam_policy_document" "lambda_logs" {
@@ -175,7 +175,10 @@ data "aws_iam_policy_document" "logs" {
     condition {
       test     = "ArnLike"
       variable = "kms:EncryptionContext:aws:logs:arn"
-      values   = ["arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:*${local.name}*"]
+      values = [
+        "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:*${local.name}*",
+        "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/bedrock-agentcore/runtimes/${local.chat_runtime_name}-*",
+      ]
     }
   }
 }
@@ -302,7 +305,7 @@ resource "aws_iam_role_policy" "lambda" {
 }
 
 resource "aws_iam_role_policy" "stream_bedrock" {
-  role   = aws_iam_role.lambda["api"].id
+  role   = aws_iam_role.chat_runtime.id
   policy = data.aws_iam_policy_document.stream_bedrock.json
 }
 

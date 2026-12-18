@@ -16,7 +16,7 @@
 # Describe the deployed function runtime.
 locals {
   functions = {
-    api = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 25 }
+    api = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 60 }
   }
 }
 
@@ -165,9 +165,9 @@ resource "aws_lambda_function" "app" {
       POWERTOOLS_LOGGER_LOG_EVENT        = "false"
       POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
       POWERTOOLS_TRACER_CAPTURE_ERROR    = "false"
-    }, each.key == "api" ? { BEDROCK_INFERENCE_PROFILE_ARN = aws_bedrock_inference_profile.chat.arn, CHAT_MEMORY_TABLE = aws_dynamodb_table.chat_memory.name } : {})
+    }, each.key == "api" ? { AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, CHAT_MEMORY_TABLE = aws_dynamodb_table.chat_memory.name } : {})
   }
-  depends_on = [aws_iam_role_policy.lambda]
+  depends_on = [aws_iam_role_policy.lambda, aws_iam_role_policy.invoke_runtime, aws_cloudwatch_log_group.chat_runtime]
 }
 
 ###############################

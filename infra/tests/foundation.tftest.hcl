@@ -27,6 +27,29 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { id = "legacy-headers-policy" }
   }
+  mock_resource "aws_bedrockagentcore_agent_runtime" {
+    override_during = plan
+    defaults = {
+      agent_runtime_arn     = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/agent_guard_dev_chat-abcdefghij"
+      agent_runtime_id      = "agent_guard_dev_chat-abcdefghij"
+      agent_runtime_version = "1"
+    }
+  }
+  mock_resource "aws_bedrockagentcore_agent_runtime_endpoint" {
+    override_during = plan
+    defaults        = { agent_runtime_endpoint_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/agent_guard_dev_chat-abcdefghij/runtime-endpoint/live" }
+  }
+  mock_resource "aws_bedrock_guardrail" {
+    override_during = plan
+    defaults = {
+      guardrail_arn = "arn:aws:bedrock:eu-west-3:000000000000:guardrail/testguardrail"
+      guardrail_id  = "testguardrail"
+    }
+  }
+  mock_resource "aws_bedrock_guardrail_version" {
+    override_during = plan
+    defaults        = { version = "1" }
+  }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "000000000000" }
   }
@@ -79,6 +102,26 @@ run "dev_security_boundaries" {
     override_during = plan
     values          = { arn = "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/test" }
   }
+  override_resource {
+    target          = aws_iam_role.chat_runtime
+    override_during = plan
+    values          = { id = "runtime-role", arn = "arn:aws:iam::000000000000:role/runtime-role" }
+  }
+  override_resource {
+    target          = aws_iam_role.lambda["api"]
+    override_during = plan
+    values          = { id = "api-role", arn = "arn:aws:iam::000000000000:role/api-role" }
+  }
+  override_resource {
+    target          = aws_kms_key.chat_images
+    override_during = plan
+    values          = { arn = "arn:aws:kms:eu-west-3:000000000000:key/runtime-images" }
+  }
+  override_resource {
+    target          = aws_ecr_repository.chat
+    override_during = plan
+    values          = { repository_url = "000000000000.dkr.ecr.eu-west-3.amazonaws.com/agent-guard-dev-chat" }
+  }
   variables {
     environment = "dev"
   }
@@ -106,7 +149,7 @@ run "dev_security_boundaries" {
   assert {
     condition = (
       jsondecode(data.aws_iam_policy_document.logs.json).Statement[1].Principal.Service == "logs.eu-west-3.amazonaws.com" &&
-      jsondecode(data.aws_iam_policy_document.logs.json).Statement[1].Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"] == "arn:aws:logs:eu-west-3:000000000000:log-group:*agent-guard-dev*" &&
+      toset(jsondecode(data.aws_iam_policy_document.logs.json).Statement[1].Condition.ArnLike["kms:EncryptionContext:aws:logs:arn"]) == toset(["arn:aws:logs:eu-west-3:000000000000:log-group:*agent-guard-dev*", "arn:aws:logs:eu-west-3:000000000000:log-group:/aws/bedrock-agentcore/runtimes/agent_guard_dev_chat-*"]) &&
       jsondecode(data.aws_iam_policy_document.chat_memory.json).Statement[0].Principal.AWS == "arn:aws:iam::000000000000:root"
     )
     error_message = "KMS policies must retain account administration and application-scoped log encryption."
@@ -187,10 +230,82 @@ run "dev_security_boundaries" {
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).test == "StringEquals" &&
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).variable == "bedrock:InferenceProfileArn" &&
       toset(one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).values) == toset([aws_bedrock_inference_profile.chat.arn]) &&
-      aws_lambda_function.app["api"].environment[0].variables.BEDROCK_INFERENCE_PROFILE_ARN == aws_bedrock_inference_profile.chat.arn &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_INFERENCE_PROFILE_ARN == aws_bedrock_inference_profile.chat.arn &&
       aws_bedrock_inference_profile.chat.model_source[0].copy_from == "arn:aws:bedrock:eu-west-3:000000000000:inference-profile/eu.amazon.nova-micro-v1:0"
     )
-    error_message = "The streaming Lambda must only invoke the Nova Micro profile and its four EU model destinations."
+    error_message = "Only the Strands Runtime may invoke the Nova Micro profile and its four EU model destinations."
+  }
+
+  ###############################
+  # AgentCore deployment boundaries
+  ###############################
+
+  # Only the Runtime receives model permissions; the API receives scoped invocation.
+  assert {
+    condition = (
+      aws_iam_role_policy.stream_bedrock.role == aws_iam_role.chat_runtime.id &&
+      aws_iam_role_policy.invoke_runtime.role == aws_iam_role.lambda["api"].id &&
+      toset(data.aws_iam_policy_document.invoke_runtime.statement[0].actions) == toset(["bedrock-agentcore:InvokeAgentRuntime"]) &&
+      toset(data.aws_iam_policy_document.invoke_runtime.statement[0].resources) == toset([aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, aws_bedrockagentcore_agent_runtime_endpoint.chat.agent_runtime_endpoint_arn]) &&
+      aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_RUNTIME_ARN == aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn &&
+      aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_RUNTIME_ENDPOINT == "live" &&
+      !contains(keys(aws_lambda_function.app["api"].environment[0].variables), "BEDROCK_INFERENCE_PROFILE_ARN")
+    )
+    error_message = "The API must use the live Runtime endpoint without direct Bedrock generation."
+  }
+
+  # Image publication consumes only the plan-bound archive and immutable tag.
+  assert {
+    condition = (
+      aws_ecr_repository.chat.image_tag_mutability == "IMMUTABLE" &&
+      aws_ecr_repository.chat.image_scanning_configuration[0].scan_on_push &&
+      aws_ecr_repository.chat.encryption_configuration[0].encryption_type == "KMS" &&
+      aws_ecr_repository.chat.encryption_configuration[0].kms_key == aws_kms_key.chat_images.arn &&
+      aws_kms_key.chat_images.enable_key_rotation &&
+      terraform_data.chat_image.triggers_replace.image_id == local.chat_image.image_id &&
+      terraform_data.chat_image.triggers_replace.archive_sha256 == local.chat_image.archive_sha256 &&
+      aws_bedrockagentcore_agent_runtime.chat.agent_runtime_artifact[0].container_configuration[0].container_uri == "${aws_ecr_repository.chat.repository_url}:${replace(local.chat_image.image_id, ":", "-")}" &&
+      aws_bedrockagentcore_agent_runtime_endpoint.chat.agent_runtime_version == aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
+    )
+    error_message = "Deploy the approved image without rebuilding or using a mutable tag, and pin the endpoint version."
+  }
+
+  # Runtime trust is confined to this account and agent; no JWT bypass is configured.
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Principal.Service == "bedrock-agentcore.amazonaws.com" &&
+      jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "000000000000" &&
+      jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/agent_guard_dev_chat-*" &&
+      length(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration) == 0 &&
+      aws_bedrockagentcore_agent_runtime.chat.protocol_configuration[0].server_protocol == "HTTP"
+    )
+    error_message = "AgentCore must enforce IAM authentication and the account-scoped service trust."
+  }
+
+  # Runtime safety uses a published policy, and both endpoint log groups are encrypted.
+  assert {
+    condition = (
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_GUARDRAIL_ID == aws_bedrock_guardrail.chat.guardrail_id &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_GUARDRAIL_VERSION == aws_bedrock_guardrail_version.chat.version &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[2].actions) == toset(["bedrock:ApplyGuardrail"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[2].resources) == toset([aws_bedrock_guardrail.chat.guardrail_arn]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[3].actions) == toset(["kms:Decrypt"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[3].resources) == toset([aws_kms_key.chat_images.arn]) &&
+      length(aws_bedrock_guardrail.chat.content_policy_config[0].filters_config) == 6 &&
+      toset(keys(aws_cloudwatch_log_group.chat_runtime)) == toset(["DEFAULT", "live"]) &&
+      alltrue([for group in aws_cloudwatch_log_group.chat_runtime : group.kms_key_id == aws_kms_key.logs.arn && group.retention_in_days == 365])
+    )
+    error_message = "Require published content safety checks and pre-created encrypted Runtime logs."
+  }
+
+  # Allow a buffered safety-checked answer enough time across the complete delivery path.
+  assert {
+    condition = (
+      aws_lambda_function.app["api"].timeout == 60 &&
+      one([for origin in aws_cloudfront_distribution.web.origin : origin.custom_origin_config[0].origin_read_timeout if origin.origin_id == "api"]) == 60 &&
+      jsondecode(file("${path.module}/openapi/openapi.json.tftpl")).paths["/api/v1/chat/messages/stream"].post["x-amazon-apigateway-integration"].timeoutInMillis == 65000
+    )
+    error_message = "CloudFront and API Gateway must allow the Runtime adapter's bounded wait."
   }
 
   # Lambda encryption and signing.

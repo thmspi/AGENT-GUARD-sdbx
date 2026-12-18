@@ -1,48 +1,64 @@
-"""Bedrock chat response streaming.
+"""Safety-checked AgentCore replies.
 
 Purpose:
-    Stream chat replies from the configured Bedrock inference profile.
+    Connect authenticated chat requests to the deployed Strands Runtime.
 
 Responsibilities:
-    - Invoke the configured Bedrock profile for streamed chat replies.
-    - Validate stream completion and close model response streams.
+    - Invoke only the deployment-selected Runtime endpoint using IAM credentials.
+    - Isolate requests in fresh sessions and validate bounded JSON replies.
+    - Withhold all text on failed responses and close response streams.
 """
 
+import json
 import os
 from functools import lru_cache
+from uuid import uuid4
 
 import boto3
+from botocore.config import Config
+
+from http_helpers import valid_text
 
 
 @lru_cache
 def client():
-    return boto3.client("bedrock-runtime")
+    return boto3.client(
+        "bedrock-agentcore",
+        config=Config(
+            connect_timeout=3,
+            read_timeout=50,
+            retries={"total_max_attempts": 1, "mode": "standard"},
+        ),
+    )
 
 
 def reply(message):
-    result = client().converse_stream(
-        modelId=os.environ["BEDROCK_INFERENCE_PROFILE_ARN"],
-        messages=[{"role": "user", "content": [{"text": message}]}],
-        inferenceConfig={"maxTokens": 2048},
+    result = client().invoke_agent_runtime(
+        agentRuntimeArn=os.environ["AGENTCORE_RUNTIME_ARN"],
+        qualifier=os.environ["AGENTCORE_RUNTIME_ENDPOINT"],
+        runtimeSessionId=str(uuid4()),
+        contentType="application/json",
+        accept="application/json",
+        payload=json.dumps({"prompt": message}).encode(),
     )
-    stopped = False
-    stream = result["stream"]
+    stream = result["response"]
     try:
-        for event in stream:
-            text = event.get("contentBlockDelta", {}).get("delta", {}).get("text")
-            if text:
-                yield text
-            if "messageStop" in event:
-                if event["messageStop"]["stopReason"] not in {
-                    "end_turn",
-                    "max_tokens",
-                    "stop_sequence",
-                }:
-                    raise ValueError("Model response interrupted")
-                stopped = True
-            if any(key.endswith("Exception") for key in event):
-                raise ValueError("Model stream failed")
-        if not stopped:
-            raise ValueError("Incomplete model response")
+        if (
+            result["statusCode"] != 200
+            or result["contentType"].partition(";")[0].strip() != "application/json"
+        ):
+            raise ValueError("Runtime response failed")
+        # JSON may escape each UTF-8 character; cap the envelope before decoding.
+        body = stream.read(1300001)
+        if len(body) > 1300000:
+            raise ValueError("Runtime response too large")
+        value = json.loads(body)
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"reply"}
+            or not valid_text(value["reply"], 200 * 1024)
+        ):
+            raise ValueError("Invalid Runtime response")
+        yield value["reply"]
     finally:
         stream.close()

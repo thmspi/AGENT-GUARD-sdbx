@@ -297,3 +297,22 @@ def test_automatic_plan_keeps_apply_review_and_bundle_identity():
         assert "secrets.TF_PLAN_PASSPHRASE" not in steps
     assert "terraform plan -input=false -lock=false" in plan
     assert "terraform apply" not in plan
+
+
+# Verify image publication is enabled only while applying the protected, restored plan.
+def test_runtime_publication_requires_protected_apply():
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/terraform.yml").read_text()
+    plan, apply = workflow.split("\n  apply:\n", 1)
+    assert "AGENT_GUARD_TERRAFORM_APPLY" not in plan
+    assert "environment: playground" in apply
+    assert apply.index("Restore approved deployment") < apply.index(
+        "Apply approved Terraform plan"
+    )
+    step = apply[apply.index("      - name: Apply approved Terraform plan") :]
+    assert "AGENT_GUARD_TERRAFORM_APPLY: 'true'" in step
+    assert (
+        'terraform apply -input=false -lock-timeout=60s "$RUNNER_TEMP/approved.tfplan"'
+        in step
+    )
+    assert "publish_runtime.py" not in workflow

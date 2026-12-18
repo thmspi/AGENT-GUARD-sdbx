@@ -301,6 +301,7 @@ jobs:
       - name: Apply approved Terraform plan
         working-directory: source/infra
         env:
+          AGENT_GUARD_TERRAFORM_APPLY: 'true'
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
           source "$GITHUB_WORKSPACE/.github/ci/report.sh"
