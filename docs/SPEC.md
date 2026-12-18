@@ -50,6 +50,17 @@ La livraison exige un orchestrateur et deux spécialistes distincts dans un mêm
 
 La composition, les instructions, les modèles, les listes d’outils et les schémas de transmission sont versionnés et figés pour une invocation. L’exécution initiale est séquentielle, avec au plus un appel par spécialiste et sans délégation récursive. Les limites validées portent sur l’ensemble de la requête : appels de modèles, de sécurité et d’outils, tokens, tentatives, durée et concurrence, synthèse finale comprise. L’épuisement du budget et l’annulation empêchent les appels suivants.
 
+La gestion des prompts dans Amazon Bedrock Prompt Management est obligatoire
+(C11). Les instructions et modèles de prompts de l’orchestrateur et des deux
+spécialistes utilisent des versions publiées explicites. AppConfig sélectionne
+les ARN, versions et variantes autorisés ; l’ensemble est validé puis figé pour
+chaque invocation. L’intégration Strands vérifie les formats, variables et modèles
+compatibles et refuse la génération si la résolution échoue. Le Runtime dispose
+uniquement des droits de lecture nécessaires. Les preuves couvrent le déploiement
+progressif, le retour à une version publiée antérieure et la reproductibilité des
+évaluations ; les traces enregistrent les références de versions sans le contenu
+ni les valeurs des variables.
+
 Le backend valide les transmissions et les rôles cibles. Il conserve l’identité authentifiée d’origine, la propriété de la conversation, l’identifiant de requête et la génération mémoire hors des messages du modèle. La délégation n’élargit aucun droit : les permissions de l’utilisateur et la liste d’outils du spécialiste s’appliquent ensemble aux frontières Gateway/Cedar et d’exécution. Aucun agent ne peut invoquer directement une cible protégée pour contourner ces contrôles.
 
 Chaque agent possède son historique de travail. Seules les données explicitement sélectionnées et les réponses validées sont partagées, avec leur provenance ; elles restent non fiables et ne peuvent modifier les instructions, les droits ou les limites. La mémoire partagée respecte l’isolation utilisateur/conversation et l’effacement. Un refus, une réponse mal formée, une panne ou un délai dépassé ne devient pas une réussite ni un nouvel essai via un agent moins restreint.
@@ -111,7 +122,7 @@ Le périmètre d’étude comprend les mécanismes ci-dessous. Leur adoption dé
 | --- | --- |
 | Isolation et outils d’exécution | Étudier l’isolation AgentCore Runtime et, si retenus, Code Interpreter ou Browser sur des actions factices. Comparer l’isolation observable à une solution conteneurisée, OpenShell ou OpenSandbox si cette comparaison éclaire le résultat. |
 | Identités et permissions | Étudier AgentCore Identity pour les identités de charge et les accès sortants. Vérifier le moindre privilège IAM et la séparation entre identité utilisateur et droits d’exécution de l’agent. |
-| Contrôles personnalisés et prompts | Évaluer les validations déterministes avant ou après le modèle et, si retenus, les délimiteurs de session pour des instructions fictives. Versionner les prompts et, si utile, étudier Bedrock Prompt Management et comparer Guardrails à Llama Guard. |
+| Contrôles personnalisés et prompts | Évaluer les validations déterministes avant ou après le modèle et, si retenus, les délimiteurs de session pour des instructions fictives. Gérer et versionner les prompts dans Bedrock Prompt Management conformément à C11 ; comparer Guardrails à Llama Guard si utile. |
 | Transport A2A | L’orchestrateur et les deux spécialistes dans un même Runtime sont obligatoires. Seule leur éventuelle séparation entre runtimes avec A2A reste une piste d’étude. |
 | Observabilité | Utiliser AgentCore Observability et CloudWatch pour les événements et métriques utiles, et CloudTrail pour l’audit AWS pertinent. Étudier OpenTelemetry et Grafana si le projet a besoin d’une autre visualisation des mêmes mesures. |
 | Évaluation et tests | Étudier Bedrock Evaluations ou LLM-as-a-Judge pour les résultats textuels. Comparer les verdicts à une validation humaine sur les cas ambigus. Utiliser Moto lorsqu’il couvre le service simulé. |
