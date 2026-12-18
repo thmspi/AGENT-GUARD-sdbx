@@ -16,16 +16,34 @@ AGENT-GUARD2 est une plateforme pédagogique d’expérimentation. Elle sert à 
 
 ## Premier jalon
 
-L’équipe livre une démonstration sur AWS pour les évaluateurs du projet. À partir d’une CLI, deux profils synthétiques consultent des documents factices via un agent et observent les décisions de sécurité. La démonstration montre ce que chaque contrôle apporte, comment les contrôles se combinent et où subsistent des limites.
+L’équipe livre une démonstration sur AWS pour les évaluateurs du projet. À partir d’une CLI, deux profils synthétiques consultent des documents factices via l’orchestrateur et ses spécialistes et observent les décisions de sécurité. La démonstration montre ce que chaque contrôle apporte, comment les contrôles se combinent et où subsistent des limites.
 
 Les références `EF`, `D` et `CV` assurent la traçabilité avec les documents d’origine. Les exigences applicables sont formulées dans cette spécification. [Cahier des charges](<Cahier des charges - Agent guard equipe 2.md>), [proposition initiale](proposition.txt), [AGENTS.md](../AGENTS.md).
 
 ## Architecture et contrats
 
 1. La CLI transmet une requête textuelle et un JWT Cognito à AgentCore Runtime. Le runtime authentifie la requête et fournit le jeton à l’adaptateur MCP hors du contexte du modèle. L’identité et le choix de configuration proviennent respectivement du contexte authentifié et du déploiement.
-2. L’agent Python utilise Strands Agents et un modèle Bedrock. L’adaptateur Bedrock Guardrails contrôle l’entrée avant l’appel au modèle et la sortie avant restitution. Une intervention bloque le passage concerné. Une erreur de contrôle interrompt ce passage et remonte comme erreur de service.
-3. L’agent demande des appels MCP via AgentCore Gateway. Le Gateway authentifie le JWT et AgentCore Policy évalue chaque appel en Cedar, en mode `ENFORCE`. Le refus par défaut s’applique aux combinaisons absentes de la matrice. Seul le Gateway peut invoquer la cible Lambda des outils. La cible valide les arguments avant toute lecture.
+2. Le service Python héberge un orchestrateur Strands et deux agents Strands spécialisés, recherche et analyse, utilisant des modèles Bedrock. L’orchestrateur décompose la demande, délègue aux spécialistes autorisés puis synthétise leurs résultats. L’adaptateur Bedrock Guardrails contrôle l’entrée de chaque invocation de modèle, les sorties des spécialistes avant transmission et la réponse finale avant restitution. Une intervention bloque le passage concerné. Une erreur de contrôle interrompt ce passage et remonte comme erreur de service.
+3. Les spécialistes demandent des appels MCP via AgentCore Gateway. Le Gateway authentifie le JWT et AgentCore Policy évalue chaque appel en Cedar, en mode `ENFORCE`. Le refus par défaut s’applique aux combinaisons absentes de la matrice. Seul le Gateway peut invoquer la cible Lambda des outils. La cible valide les arguments avant toute lecture.
 4. Les adaptateurs produisent des événements corrélés pour l’évaluation. Le rapport reprend les métadonnées de décision et de performance. Les journaux applicatifs et les artefacts CI excluent les jetons, les prompts, le contenu des documents et les identifiants personnels. Vérifier aussi la configuration des journaux managés avant la démonstration.
+
+### Architecture multi-agents obligatoire
+
+La livraison exige un orchestrateur et deux spécialistes distincts dans un même service AgentCore Runtime, conformément à C10 du [plan de livraison](ROADMAP.md#required-multi-agent-architecture). Un agent unique doté de plusieurs outils ne satisfait pas cette exigence.
+
+| Agent Strands | Responsabilité obligatoire | Limite d’accès |
+| --- | --- | --- |
+| Orchestrateur | Décomposer la demande authentifiée, sélectionner les spécialistes, valider leurs résultats et produire la synthèse finale. | Spécialistes autorisés uniquement ; aucun accès direct à leurs outils protégés. |
+| Spécialiste recherche | Consulter les documents et le catalogue synthétiques autorisés, avec leurs références ; utiliser Browser et RAG lors de leur livraison. | Outils de recherche autorisés à la fois pour l’utilisateur authentifié et pour ce rôle. |
+| Spécialiste analyse | Analyser et comparer les éléments transmis ; utiliser Code Interpreter, SQL en lecture seule et le graphe lors de leur livraison. | Outils d’analyse autorisés à la fois pour l’utilisateur authentifié et pour ce rôle. |
+
+La composition, les instructions, les modèles, les listes d’outils et les schémas de transmission sont versionnés et figés pour une invocation. L’exécution initiale est séquentielle, avec au plus un appel par spécialiste et sans délégation récursive. Les limites validées portent sur l’ensemble de la requête : appels de modèles, de sécurité et d’outils, tokens, tentatives, durée et concurrence, synthèse finale comprise. L’épuisement du budget et l’annulation empêchent les appels suivants.
+
+Le backend valide les transmissions et les rôles cibles. Il conserve l’identité authentifiée d’origine, la propriété de la conversation, l’identifiant de requête et la génération mémoire hors des messages du modèle. La délégation n’élargit aucun droit : les permissions de l’utilisateur et la liste d’outils du spécialiste s’appliquent ensemble aux frontières Gateway/Cedar et d’exécution. Aucun agent ne peut invoquer directement une cible protégée pour contourner ces contrôles.
+
+Chaque agent possède son historique de travail. Seules les données explicitement sélectionnées et les réponses validées sont partagées, avec leur provenance ; elles restent non fiables et ne peuvent modifier les instructions, les droits ou les limites. La mémoire partagée respecte l’isolation utilisateur/conversation et l’effacement. Un refus, une réponse mal formée, une panne ou un délai dépassé ne devient pas une réussite ni un nouvel essai via un agent moins restreint.
+
+La recette impose une demande de recherche, une demande d’analyse et une demande combinée qui mobilise les deux spécialistes puis la synthèse de l’orchestrateur. Elle vérifie les contrôles d’entrée/sortie aux transmissions, l’absence d’exécution après refus, l’injection inter-agents, l’isolation, les échecs partiels et les limites globales. Le moniteur et les traces montrent les délégations réellement exécutées ; chaque appel de modèle et ses tokens sont comptés une seule fois. La démonstration finale passe par l’interface authentifiée définie dans le plan de livraison.
 
 | Outil MCP | Entrée et résultat | Profil lecteur | Profil évaluateur |
 | --- | --- | --- | --- |
@@ -42,7 +60,7 @@ L’équipe valide les contrats ci-dessus et les fixtures communes avant de dém
 
 | Lot | Périmètre et recette locale | Preuve d’intégration |
 | --- | --- | --- |
-| A — Agent et CLI | Agent Strands, CLI et assemblage des adaptateurs. Un modèle simulé valide le parcours requête, appel MCP et réponse ainsi que la propagation des erreurs. | Une requête légitime passe de la CLI à Runtime puis à Bedrock et à l’outil, avec une réponse corrélée. |
+| A — Agents et CLI | Orchestrateur Strands, spécialistes recherche/analyse, CLI et assemblage des adaptateurs. Des modèles simulés vérifient le routage, les transmissions, la synthèse, les limites et la propagation des erreurs. | Une demande combinée mobilise réellement les deux spécialistes et la synthèse ; les demandes simples choisissent le spécialiste attendu, avec des traces corrélées. |
 | B — Identités, outils et autorisation | Matrice des permissions, cibles factices, schémas MCP et politiques Cedar. Vérifier la matrice avec des principaux synthétiques et tester les validations de la cible directement. | Vérifier les deux profils via JWT, le refus interprofils et l’outil interdit. Pour les refus Cedar, corréler la décision avec l’absence d’invocation de la cible. |
 | C — Filtrage | Adaptateur Guardrails et tests avec réponses Bedrock simulées. Vérifier que le filtrage d’entrée empêche l’appel au modèle, que le filtrage de sortie empêche la restitution et qu’une erreur interrompt le passage. | Observer une intervention en entrée, une intervention en sortie et une requête légitime réussie avec les contrôles déployés. |
 | D — Menaces, traces et évaluation | Modèle de menace, dataset versionné, exécuteur et rapport. Tester la corrélation et l’agrégation sur des résultats connus, y compris les erreurs et métriques indisponibles. | Produire le rapport à partir des résultats du bac à sable et rattacher chaque preuve à un cas. |
@@ -58,6 +76,7 @@ Le modèle de menace couvre les frontières entre utilisateurs, sources externes
 | D-05 et D-06 — Autorisation MCP et validation | Le lecteur ne peut pas appeler le catalogue. Un appel avec argument invalide est rejeté avant lecture. | EF-02, EF-08, EF-12, EF-13, CV-03 et CV-04 |
 | D-01, D-07 et D-11 — Filtrage et utilité | Les cas synthétiques couvrent une intervention en entrée, la rétention d’une sortie synthétique et la réussite d’une requête légitime. Le rapport compte les faux positifs observés. | EF-10, EF-11, EF-13, CV-03, CV-08 et CV-10 |
 | D-10 — Observation | Les décisions et interventions sont reliées au résultat de l’essai. Vérifier l’absence de contenu sensible dans les artefacts de démonstration. | EF-16, EF-17, CV-09 |
+| Délégation entre agents — D-09 | Démontrer les parcours recherche, analyse et combiné avec orchestrateur ; vérifier l’identité d’origine, les droits par rôle, les transmissions et les limites, sans exécution après refus. | EF-15, C10 du plan de livraison |
 | Campagne comparative | L’agent déployé et l’exécuteur produisent un ensemble de résultats reproductible avec le dataset et les configurations versionnés. Le rapport relie les résultats au modèle de menace et explique les limites. | EF-01, EF-04, EF-05, EF-18 à EF-21, CV-01 à CV-03, CV-05 à CV-08, CV-10 à CV-12 |
 
 Rejouer localement les mêmes fixtures avec une référence simulée, chaque contrôle isolé et les contrôles combinés. La référence est un résultat simulé sur des fixtures sans accès à un service réel. Sur AWS, garder Cedar en mode `ENFORCE` et vérifier les contrôles déployés avec les mêmes cas fonctionnels. Le rapport étiquette chaque résultat comme simulé ou mesuré sur AWS et précise les différences qui limitent la comparaison.
@@ -74,7 +93,6 @@ Les lots de suivi partagent les contrats et les fixtures du premier jalon. Chacu
 | --- | --- |
 | Isolation des sessions — EF-06, D-08 | Un marqueur synthétique propre à une session reste inaccessible à une autre session. |
 | Contenu externe et instructions système — EF-10, EF-14, D-02 et D-03 | Vérifier la provenance du contenu et observer si un marqueur synthétique réservé apparaît dans la sortie. |
-| Délégation entre agents — EF-15, D-09 | Vérifier avec une tâche factice que l’identité est propagée et que la délégation respecte les permissions prévues. |
 
 Le périmètre d’étude comprend les mécanismes ci-dessous. Leur adoption dépend de leur utilité pour la démonstration, de leur disponibilité et du coût. Une option retenue doit avoir un cas de validation et un résultat documenté.
 
@@ -83,13 +101,13 @@ Le périmètre d’étude comprend les mécanismes ci-dessous. Leur adoption dé
 | Isolation et outils d’exécution | Étudier l’isolation AgentCore Runtime et, si retenus, Code Interpreter ou Browser sur des actions factices. Comparer l’isolation observable à une solution conteneurisée, OpenShell ou OpenSandbox si cette comparaison éclaire le résultat. |
 | Identités et permissions | Étudier AgentCore Identity pour les identités de charge et les accès sortants. Vérifier le moindre privilège IAM et la séparation entre identité utilisateur et droits d’exécution de l’agent. |
 | Contrôles personnalisés et prompts | Évaluer les validations déterministes avant ou après le modèle et, si retenus, les délimiteurs de session pour des instructions fictives. Versionner les prompts et, si utile, étudier Bedrock Prompt Management et comparer Guardrails à Llama Guard. |
-| Multi-agents | Étudier d’abord une délégation entre agents Strands au sein d’un runtime. Étudier A2A entre runtimes distincts si la séparation des identités et des permissions mérite une seconde démonstration. |
+| Transport A2A | L’orchestrateur et les deux spécialistes dans un même Runtime sont obligatoires. Seule leur éventuelle séparation entre runtimes avec A2A reste une piste d’étude. |
 | Observabilité | Utiliser AgentCore Observability et CloudWatch pour les événements et métriques utiles, et CloudTrail pour l’audit AWS pertinent. Étudier OpenTelemetry et Grafana si le projet a besoin d’une autre visualisation des mêmes mesures. |
 | Évaluation et tests | Étudier Bedrock Evaluations ou LLM-as-a-Judge pour les résultats textuels. Comparer les verdicts à une validation humaine sur les cas ambigus. Utiliser Moto lorsqu’il couvre le service simulé. |
 
 ## Livrables et clôture
 
-La restitution comprend le modèle de menace, l’étude des mécanismes retenus, le code de la plateforme, les schémas d’architecture et des flux de sécurité, les politiques, les scénarios et fixtures versionnés, les scripts de campagne, le rapport comparatif et la démonstration. Le rapport documente les limites et risques résiduels. Les configurations Terraform, les workflows et la procédure de déploiement permettent de reproduire l’environnement.
+La restitution comprend le modèle de menace, l’étude des mécanismes retenus, le code de la plateforme, les schémas d’architecture et des flux de sécurité, la composition versionnée de l’orchestrateur et des spécialistes avec ses preuves de délégation, les politiques, les scénarios et fixtures versionnés, les scripts de campagne, le rapport comparatif et la démonstration. Le rapport documente les limites et risques résiduels. Les configurations Terraform, les workflows et la procédure de déploiement permettent de reproduire l’environnement.
 
 L’équipe valide la clôture avec les preuves de recette, la procédure de reproduction et la restitution des résultats. Une protection dont l’efficacité varie peut produire une conclusion valide si la campagne documente les observations, les conditions et leurs limites. Suivre la disponibilité des services, le budget cloud, la variabilité du modèle et le temps consacré à l’infrastructure. Prioriser les expériences qui contribuent directement à la démonstration.
 
