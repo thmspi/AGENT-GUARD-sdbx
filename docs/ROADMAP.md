@@ -5,7 +5,7 @@
 Deliver an interactive generative AI security laboratory by **January 14, 2027**:
 an AgentCore/Strands orchestrator with specialized agents, short-term and long-term
 memory, Bedrock judge evaluations, OpenTelemetry/X-Ray tracing, Amazon Managed Grafana, real activity
-monitoring, hosted runners, AppConfig, configurable hosted Llama Guard, paid
+monitoring, hosted runners, AppConfig, Bedrock Prompt Management, configurable hosted Llama Guard, paid
 CloudFront/custom WAF, browser, code interpreter, RAG, SQL, graph, online
 evaluation, model/cache comparisons, and episodic-memory experiments. Target USD 200 of additional eligible credit
 consumption through useful experiments; avoiding cash charges takes precedence.
@@ -72,8 +72,8 @@ replace the required in-process architecture.
 | Research specialist | Retrieve authorized synthetic documents and catalogue entries with source references; use approved browser/RAG capabilities when their tasks are delivered | Only research tools permitted by both the authenticated user's permissions and this role's tool allowlist |
 | Analysis specialist | Analyze and compare supplied evidence; use approved code interpreter, read-only SQL and graph capabilities when their tasks are delivered | Only analysis tools permitted by both the authenticated user's permissions and this role's tool allowlist |
 
-Version each agent's instructions, model profile, tool allowlist and handoff
-schema. Freeze the complete composition and configuration for each invocation.
+Version each agent's instructions through Bedrock Prompt Management (C11), and
+version its model profile, tool allowlist and handoff schema. Freeze the complete composition and configuration for each invocation.
 Initially execute specialists sequentially, at most once each per request, and
 forbid specialists from spawning agents or delegating onward. Enforce validated
 limits for aggregate model/safety/tool calls, tokens, retries, elapsed time and
@@ -127,6 +127,40 @@ Extend requests with `conversationId` and a duplicate-detection request ID.
 Preserve `delta`, `done`, and `error`; add typed `status` and `metrics` events.
 Update producers, parsers, fixtures, and UI together. Missing metrics are
 unavailable, not zero. Retries must not duplicate completed runs or memory writes.
+
+### Required Bedrock Prompt Management
+
+Use Amazon Bedrock Prompt Management as the managed source of system instructions
+and reusable prompt templates for the orchestrator, research specialist and
+analysis specialist. This is a required delivery capability, tracked as C11.
+Manage prompt definitions and published versions through Terraform on approved
+runners. Draft editing is separate from application rollout; serving requests
+must reference explicit published versions, never DRAFT or a floating latest.
+
+AppConfig (C07) selects an allowlisted prompt ARN/version and named variant for
+each role. Resolve and validate the complete prompt set before the first model
+call and freeze it with the composition for that invocation. Use GetPrompt to
+retrieve the published templates for the Strands integration; verify supported
+template format, expected variables, role mapping and model compatibility.
+Use bounded retrieval/cache behavior keyed by published version. A missing,
+unauthorized, incompatible or malformed version fails closed; no hardcoded prompt
+fallback. A known-good version may be reused only under the explicitly validated
+AppConfig cache/outage policy.
+
+Bind only schema-validated application variables. User passages, retrieved data
+and specialist results stay untrusted data and cannot select a prompt version or
+change instructions, permissions or execution limits. Runtime receives scoped
+read access to the selected prompts and no prompt creation/update/publication
+permissions. Prompt changes cannot disable invariant authorization or safety.
+
+Record the resolved role, variant and prompt version in traces and evaluation
+results without recording prompt content or variable values. Demonstrate gradual
+AppConfig rollout, an invocation that remains on its original versions during a
+rollout, and rollback to a previously published set. Evaluation campaigns and X11
+comparisons must be reproducible against that exact set. Verify region/provider
+and Strands compatibility before deployment; mock tests do not establish cloud
+acceptance. Retain the versions referenced by active configurations and rollback
+sets; remove resources only through approved Terraform cleanup.
 
 ### Observability and Managed Grafana
 
@@ -215,7 +249,8 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | Pending | Pending | Todo | — |
 | C08 | API/stream contracts | C01, C04, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
-| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
+| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
+| C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates; validated Strands retrieval/variables; version-consistent invocations; denied access, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
 | O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
@@ -239,7 +274,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
 | X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
-| X11 | Model/prompt/cache comparisons | C07, E04 | Versioned quality–latency–cost measurements | Pending | Pending | Todo | — |
+| X11 | Model/prompt/cache comparisons | C07, C11, E04 | Versioned quality–latency–cost measurements | Pending | Pending | Todo | — |
 | X12 | Episodic-memory experiment | C05, E04 | Benefit over initial strategies; poisoning/deletion tests | Pending | Pending | Todo | — |
 
 F05 uses `ubuntu-24.04` for general checks and `ubuntu-24.04-arm` for native ARM
@@ -288,7 +323,7 @@ The final audit is itself mandatory work:
 
 | ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C10, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C11, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
 | A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises orchestrator and both specialists, memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
 | A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
 
@@ -303,6 +338,7 @@ Requirement coverage:
 | Paid CloudFront and custom WAF, including direct API coverage | X06, X07 |
 | Browser and interpreter, then retrieval dependencies; SQL and graph included | C02, X01, X02, X03, X09, X10 |
 | AppConfig feature flags and controlled rollout | C07 |
+| Bedrock Prompt Management and published per-agent prompt versions | C11, C07, C10, E02, X11, A01, A02 |
 | Configurable hosted Llama Guard | C03, C07, X04, X05 |
 | Tokens, delay, interventions, invocations, X-Ray, OpenTelemetry, Managed Grafana | O01–O07, C09 |
 | Online evaluation and model/prompt/cache experiments | X08, X11 |
@@ -353,6 +389,7 @@ corresponding completion records and the final A02 report.
 | Multi-agent orchestration / C10, C02, C03, C07–C09, O02, O03, E01 | Research-only, analysis-only and combined requests invoke the expected distinct agents; combined result includes final synthesis; schema/routing validation, original identity and ownership, role/user tool permission intersection, no execution after denial, input/output safety at handoffs, injection resistance, isolated histories, memory reset, malformed/partial results, timeout/cancellation, aggregate limits and no calls after exhaustion; trace/monitor stages reflect actual agents and each model's usage is counted once |
 | Memory / C04–C06, X12 | Same-session and cross-session recall, restart, extraction delay, cross-user denial, poisoning resistance, delete/reset races, retry cleanup, retention; measured episodic benefit |
 | Authorization and safety / C02, C03, X05 | Allow/deny matrix; no target side effect after denial; both safety providers cover input/output; malformed verdict, timeout and outage fail closed; no blocked output leaks |
+| Prompt Management / C11, C07, C10, E02, X11 | Real managed prompts for all three roles; validated variants/variables, published-version pinning, denied access, missing/malformed/incompatible templates, bounded retrieval/cache outages, no client override, no model call after resolution failure, stable versions during rollout, rollback and trace/evaluation version provenance without prompt content |
 | AppConfig / C07 | Schema rejection, cached/version-consistent configuration, flag combinations, gradual rollout, rollback alarm, outage behavior; flags cannot disable invariant authorization |
 | Browser and code / X01, X02 | Authorized useful execution, network/redirect boundaries, malicious content, time/output limits, per-user isolation, cancellation and session cleanup |
 | RAG, SQL and graph / X03, X09, X10 | Grounded answer and valid citations; corpus/row/relationship access isolation; injection resistance; read-only enforcement, bounded queries/results, timeout and unavailable backend |
@@ -387,6 +424,7 @@ dashboards, and a report separating estimated from confirmed credit application.
 
 ## References
 
+- [Bedrock Prompt Management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management.html)
 - [AgentCore memory integration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/strands-sdk-memory.html)
 - [X-Ray/OpenTelemetry migration](https://docs.aws.amazon.com/xray/latest/devguide/xray-sdk-migration.html)
 - [Managed Grafana regions](https://docs.aws.amazon.com/general/latest/gr/grafana-service.html)
@@ -429,7 +467,7 @@ Local validation on 2026-12-18: 94 shared-script tests passed, including automat
 ## C10 requirement record
 
 Task ID / owner: C10 / Codex
-Status / blocker / next action: Todo; implement the required orchestration after C01–C03 and C07 foundations, then verify the integrated UI, tracing and evaluation paths.
+Status / blocker / next action: Todo; implement the required orchestration after C01–C03, C07 and C11 foundations, then verify the integrated UI, tracing and evaluation paths.
 Implementation: pending
 Files and contracts changed: `docs/ROADMAP.md` and `docs/SPEC.md` require one Strands orchestrator, research and analysis specialists, validated handoffs, role/user permission intersection and aggregate limits. C08, O02, E01 and the A01/A02 delivery audit now explicitly cover multi-agent execution.
 Acceptance criteria:
