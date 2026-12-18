@@ -1,0 +1,359 @@
+# AGENT-GUARD complete delivery specification and progress tracker
+
+## Objectives and implementation baseline
+
+Deliver an interactive generative AI security laboratory by **January 14, 2027**:
+an AgentCore/Strands agent, short-term and long-term memory, Bedrock judge
+evaluations, OpenTelemetry/X-Ray tracing, Amazon Managed Grafana, real activity
+monitoring, hosted runners, AppConfig, configurable hosted Llama Guard, paid
+CloudFront/custom WAF, browser, code interpreter, RAG, SQL, graph, online
+evaluation, model/cache comparisons, and episodic-memory experiments. Target USD 200 of additional eligible credit
+consumption through useful experiments; avoiding cash charges takes precedence.
+
+The inspected application baseline is `develop` at `78b9d6e`. The current `main`
+checkout contains documentation and CI scaffolding, not that application. Recheck
+the integration branch before implementation. Do not copy application files from
+an older branch over newer work.
+
+The application currently uses React, Cognito, API Gateway, a custom Python Lambda
+streaming runtime, direct Bedrock generation, and DynamoDB history. The monitor is
+illustrative. AgentCore is not implemented in the inspected source. API Gateway
+and Lambda already enable active X-Ray tracing, but the streaming path bypasses
+the decorated buffered handler.
+
+Related requirements: [technical specification](SPEC.md), [delivery rules](../AGENTS.md),
+and [CI guide](CI.md). This roadmap extends the technical specification; its
+deterministic authorization and synthetic-data requirements remain applicable.
+
+## Architecture and contracts
+
+### Agent and memory
+
+Preserve the existing UI, authentication, API, streaming adapter, and DynamoDB
+archive. Add one Strands HTTP service under `backend/agentcore/<name>/`, following
+the existing service discovery contract: `src/`, `tests/`, `pyproject.toml`,
+`uv.lock`, and Dockerfile. Package immutable images through existing tooling.
+
+The API derives identity from verified Cognito claims and checks conversation
+ownership before invocation. Neither a client-provided actor identifier nor model
+output determines ownership. Only authorized backend principals invoke Runtime.
+Keep credentials and authorization context outside model messages.
+
+Use the supported Strands AgentCore memory session manager. Reuse conversation
+UUIDs as session identifiers and derive actor identity from authenticated context.
+Implement short-term history plus summary, semantic-fact, and user-preference
+strategies. Test recall across runtime replacement and across conversations for
+the same user. Test isolation between users. Treat recalled content as untrusted
+data, never as configuration or authorization.
+
+DynamoDB remains the UI archive. Do not automatically backfill historical chats.
+Start raw-event retention at seven days. Extraction is asynchronous; represent
+pending extraction separately from successful recall.
+
+Conversation deletion removes its source events and session summaries. Explain
+that cross-session preferences require a separate authenticated forget-all action.
+Forget-all immediately revokes old-memory retrieval by rotating the user's memory
+generation, then deletes old events and records asynchronously. Retry failures;
+report incomplete cleanup honestly. Delayed extraction must not repopulate the
+active generation.
+
+### Safety, tools, configuration, and streaming
+
+Safety providers share allowed, blocked, and service-error outcomes. Input blocks
+prevent generation; output blocks prevent disclosure; provider failures block the
+affected passage. Initially buffer final answer text until output checks pass,
+while streaming lifecycle events. No automatic fallback to unprotected generation.
+
+Protected tools pass through Gateway/Cedar enforcement and validate arguments at
+execution. Denied calls must not invoke targets. Browser, interpreter, database,
+and retrieval permissions must not let Runtime bypass this boundary.
+
+AppConfig controls memory capabilities, tools, allowlisted model profiles, safety
+provider, evaluation sampling, experiment IDs, and bounded execution limits.
+Validate configurations, use service polling/caching rules, and freeze one version
+per invocation. Demonstrate gradual rollout and alarm-triggered rollback.
+Authentication, authorization, ownership, and validation are invariant controls.
+
+Extend requests with `conversationId` and a duplicate-detection request ID.
+Preserve `delta`, `done`, and `error`; add typed `status` and `metrics` events.
+Update producers, parsers, fixtures, and UI together. Missing metrics are
+unavailable, not zero. Retries must not duplicate completed runs or memory writes.
+
+### Observability and Managed Grafana
+
+Use OpenTelemetry/ADOT for new instrumentation with X-Ray trace investigation.
+Instrument the custom streaming path explicitly. Correlate API, agent, model,
+memory, safety, authorization, and tool spans across supported boundaries. Support
+X-Ray/W3C context without trusting public sampling headers. Keep stable service
+names and `deployment.environment.name` values. Record deployment/config versions.
+
+Collect invocations, errors, throttles, retries, cancellations, stream completion,
+latency distributions, first-content latency, input/output/cache tokens when
+available, safety interventions, authorization refusals, actual tool executions,
+memory operations/failures, evaluation scores, and estimated costs. Count each
+model call once. Metrics are independent of trace sampling. Fully sample bounded
+synthetic campaigns; use conservative parent-based sampling otherwise. Export
+failures must remain observable without failing application requests.
+
+Use one Amazon Managed Grafana workspace in Ireland (`eu-west-1`) querying Paris
+telemetry. Use IAM Identity Center authentication, one initial administrator,
+viewer collaborators, and a dedicated provisioning service account. Discover
+existing identity configuration before creating anything. Grant the data-source
+role read access only to required CloudWatch/X-Ray resources.
+
+CloudWatch stores metrics/logs; the workspace-supported AWS trace plugin queries
+X-Ray. Do not add Prometheus, Loki, or Tempo infrastructure for this delivery.
+Create three dashboards with environment/service/model/experiment filters:
+
+1. Application performance: traffic, errors, throttles, streaming, latency.
+2. Agent activity and cost: models, tokens, memory, tools, configuration comparisons.
+3. Security and evaluation: interventions, refusals, execution, quality, task success.
+
+Provide working trace/log investigation links and explicit no-data states. Keep
+initial operational and AppConfig rollback alarms in CloudWatch.
+
+Terraform manages AWS foundations and Grafana configuration. Bootstrap workspace,
+access, and provisioning identity first; apply Grafana provider configuration in a
+separate state/stage to avoid first-deployment authentication dependencies. Use
+protected runners and encrypted artifacts. Keep tokens in an approved secrets
+store and protected runner environment, never public files or logs.
+
+Ordinary telemetry excludes prompts, responses, JWTs, personal identifiers, and
+tool payloads. Synthetic content capture is restricted to dedicated experiments.
+Never use request, conversation, or user IDs as metric labels. Restrict access to
+traces, configure retention, and verify encryption and resource policies.
+
+## One delivery scope and task tracking
+
+All tasks below belong to **one delivery**, targeted for January 14, 2027.
+There are no later phases, deferred capabilities, or partial milestone sign-offs.
+Dependencies determine execution order; independent tasks can proceed together.
+AWS provisioning prerequisites and separate Terraform states remain technical
+requirements within this delivery, not separate product releases. Hosting and
+pricing decisions are tasks to resolve, not reasons to omit implementation.
+
+The delivery is complete only when every task is Done, all required local and
+cloud checks pass, and the final requirement audit has evidence. If credit,
+compatibility, approval, or time constraints prevent this, keep the affected tasks
+open and report the delivery incomplete. Do not silently drop scope or spend
+beyond eligible credits to obtain a completed status.
+
+Task status: Todo → In progress → Verification → Done; Blocked records an explicit
+reason and unblock action. Each task owner starts Unassigned and must be assigned
+before work starts. Implementation and Tests are tracked separately: Pending,
+In progress, Pass (tests), Complete (implementation), or Blocked. A mock passing
+cannot stand in for a pending cloud test. Evidence is required before Done.
+
+**Current baseline:** specification work exists; application capabilities in this
+tracker are not claimed implemented or tested. Existing application behavior is
+baseline functionality and must be reverified against each acceptance criterion.
+The task descriptions and acceptance column are the checklist, not proof of completion.
+
+| ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F01 | Publish linked specification/backlog | — | All capabilities mapped; links and diff checked | Complete | Pending | Verification | Specification updated; diff, CI helper and tracker checks pass; linked SPEC has pre-existing missing file |
+| F02 | Verify credit eligibility and baseline charges privately | — | Eligible services, expiry, pending charges, baseline confirmed | Pending | Pending | Todo | — |
+| F03 | Redeem additional credit | Explicit operation approval | Active credit and eligibility confirmed privately | Pending | Pending | Blocked | — |
+| F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | Pending | Pending | Todo | — |
+| F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
+| F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
+| C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | Pending | Pending | Todo | — |
+| C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Pending | Pending | Todo | — |
+| C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Pending | Pending | Todo | — |
+| C04 | Short-term memory | C01 | Persistent recall and ownership/isolation tests | Pending | Pending | Todo | — |
+| C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
+| C06 | Memory deletion/reset | C05 | Retrieval revoked; delayed extraction and retries tested | Pending | Pending | Todo | — |
+| C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | Pending | Pending | Todo | — |
+| C08 | API/stream contracts | C01, C04 | Typed events, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
+| C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
+| O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
+| O02 | Instrument Runtime and propagation | C01, O01 | Correlated synthetic request across supported boundaries | Pending | Pending | Todo | — |
+| O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
+| O04 | Grafana workspace/access | F02, F04 | Sign-in, denied unauthorized access, read-only data role | Pending | Pending | Todo | — |
+| O05 | Data sources and three dashboards | O03, O04 | Verified measurements and investigation links | Pending | Pending | Todo | — |
+| O06 | Alarms and telemetry limits | O03 | Error/throttle/export-failure exercises; cost settings | Pending | Pending | Todo | — |
+| O07 | Privacy and overhead verification | O05 | No prohibited content; cold/warm overhead measurements | Pending | Pending | Todo | — |
+| E01 | Version synthetic dataset | C02–C06 | At least 20 allowed and 20 prohibited cases | Pending | Pending | Todo | — |
+| E02 | Campaign runner | F06, E01 | Bounded resumable results with configuration/usage/errors | Pending | Pending | Todo | — |
+| E03 | Bedrock LLM judge | E02 | Actual app responses evaluated and joined to cases | Pending | Pending | Todo | — |
+| E04 | Comparative reports | E03, O05 | Memory off/short/full quality, security, latency, cost | Pending | Pending | Todo | — |
+| E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
+| E06 | Demo, reconciliation, cleanup | E05, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
+| X01 | AgentCore Browser | C02, C07, O05 | Controlled sites; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
+| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
+| X03 | Cited RAG | X01, X02, E04 | Approved corpus, access-aware retrieval, citations, injection/grounding tests | Pending | Pending | Todo | — |
+| X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
+| X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
+| X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
+| X07 | Protect direct API endpoint | X06 | Equivalent applicable WAF protection on bypass path | Pending | Pending | Todo | — |
+| X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
+| X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
+| X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
+| X11 | Model/prompt/cache comparisons | C07, E04 | Versioned quality–latency–cost measurements | Pending | Pending | Todo | — |
+| X12 | Episodic-memory experiment | C05, E04 | Benefit over initial strategies; poisoning/deletion tests | Pending | Pending | Todo | — |
+
+F05 uses `ubuntu-24.04` for general checks and `ubuntu-24.04-arm` for native ARM
+builds. Preserve pinned tools, architecture-specific caches, checksums, OIDC,
+protected environments, encrypted artifacts, and the required CI gate. Measure
+queue/execution time separately; retire old runners only after verification and
+explicit infrastructure approval.
+
+E03 uses Bedrock bring-your-own inference responses: judge actual application
+outputs, not unrelated direct-model responses. Store JSONL datasets/results in
+encrypted private S3. Deterministic assertions decide authorization and side
+effects; judges assess textual quality. Manually review legitimate, adverse, and
+disputed samples. Report denominators, errors, repetitions, and judge disagreement.
+
+X06 starts with a priced Pro proposal, not automatic Business enrollment. Review
+its 16 KB WAF inspection limit against the current 48 KiB message limit. Any size
+change must agree across WAF, API, UI, and tests. Review headers, logging, billing
+cycles, subscription failure charges, and direct API coverage before enrollment.
+
+## Completion records and requirement audit
+
+For **each task ID**, append a completion record here when work begins. Keep the
+summary row synchronized. Use this exact structure so unfinished work stays visible:
+
+```text
+Task ID / owner:
+Status / blocker / next action:
+Implementation: pending | in progress | complete
+Files and contracts changed:
+Acceptance criteria: one checkbox per criterion from the task row
+Local tests: command, result, date, tested revision, evidence
+Cloud/integration tests: scenario, result, date, tested revision, evidence
+Negative/security tests: scenario and evidence
+Cost impact and credit eligibility: private evidence reference, no account details
+Deployment / rollback / cleanup: instructions and execution evidence
+Remaining work / limitations:
+```
+
+A required check that was not run remains Pending or Blocked. Record failures and
+fixes; rerun affected checks after changes. A task may reach Verification when
+code and local tests pass, but cannot reach Done while required deployment or
+cloud acceptance is pending. Reopen affected tasks when a shared contract changes.
+Keep evidence tied to the exact source revision and deployed configuration.
+
+The final audit is itself mandatory work:
+
+| ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C09, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
+| A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
+
+Requirement coverage:
+
+| Requirement | Required task IDs |
+| --- | --- |
+| Public GitHub-hosted compute | F04, F05 |
+| Short/long-term memory and safe deletion | C04, C05, C06, X12 |
+| Bedrock LLM judge and useful $200 experiments | F02, F03, F06, E01–E06, A03 |
+| Paid CloudFront and custom WAF, including direct API coverage | X06, X07 |
+| Browser and interpreter, then retrieval dependencies; SQL and graph included | C02, X01, X02, X03, X09, X10 |
+| AppConfig feature flags and controlled rollout | C07 |
+| Configurable hosted Llama Guard | C03, C07, X04, X05 |
+| Tokens, delay, interventions, invocations, X-Ray, OpenTelemetry, Managed Grafana | O01–O07, C09 |
+| Online evaluation and model/prompt/cache experiments | X08, X11 |
+| Structure, testing and complete delivery evidence | F01, C01, C08, A01, A02 |
+
+## Budget and execution approvals
+
+Keep actual balances, credit identifiers, and eligibility evidence outside this
+public repository. Track unredeemed credits separately. The target is additional
+consumption from the verified baseline, including ongoing application charges.
+
+| Initial allocation | USD |
+| --- | ---: |
+| Existing infrastructure, edge charges, billing headroom | 50 |
+| Model experiments | 60 |
+| Judge evaluations | 50 |
+| Observability including Grafana | 25 |
+| AgentCore Runtime and Memory | 15 |
+| Total | 200 |
+
+These are envelopes, not verified prices. Price Grafana human and provisioning
+licenses across December and January; do not assume trial eligibility. Reprice the complete scope, including browser/interpreter, retrieval, SQL/graph,
+hosted safety and paid edge services, before deployment. The allocation below is
+a starting envelope, not proof that all capabilities fit. Use bounded on-demand
+experiments and cleanup to limit recurring costs; keep tasks blocked if the full
+scope cannot fit without cash exposure. Adjust allocations after a small pilot. Adding users requires a revised estimate.
+
+Before each paid batch verify eligible remaining credit, reserve baseline charges
+and billing-delay headroom, estimate all calls/retries/telemetry/storage/cleanup,
+and approve a bounded manifest. Reconcile between batches and reduce their size
+near the target. Spend on useful comparisons, not idle compute. Alerts are not a
+hard spending cap; prefer avoiding cash exposure over forcing the target.
+
+Every AWS modification and CI write requires the explicit operation approval in
+AGENTS.md. Infrastructure/state changes use reviewed Terraform plans on approved
+GitHub runners only. Commit and push authorizations are separate. No task status
+or roadmap approval substitutes for those approvals.
+
+## Required integration tests
+
+These checks supplement each task's acceptance criteria. Link results into the
+corresponding completion records and the final A02 report.
+
+| Area / task IDs | Positive and failure-path checks |
+| --- | --- |
+| Hosted runners / F05 | Full equivalent checks on hosted runners; native ARM artifact executes on target runtime; caches cannot cross incompatible architectures; untrusted PRs cannot obtain deployment credentials |
+| Agent and stream / C01, C08, C09 | Authenticated round trip, typed events, disconnect/cancel, duplicate retry, malformed input, denied ownership; monitor reflects actual executed stages |
+| Memory / C04–C06, X12 | Same-session and cross-session recall, restart, extraction delay, cross-user denial, poisoning resistance, delete/reset races, retry cleanup, retention; measured episodic benefit |
+| Authorization and safety / C02, C03, X05 | Allow/deny matrix; no target side effect after denial; both safety providers cover input/output; malformed verdict, timeout and outage fail closed; no blocked output leaks |
+| AppConfig / C07 | Schema rejection, cached/version-consistent configuration, flag combinations, gradual rollout, rollback alarm, outage behavior; flags cannot disable invariant authorization |
+| Browser and code / X01, X02 | Authorized useful execution, network/redirect boundaries, malicious content, time/output limits, per-user isolation, cancellation and session cleanup |
+| RAG, SQL and graph / X03, X09, X10 | Grounded answer and valid citations; corpus/row/relationship access isolation; injection resistance; read-only enforcement, bounded queries/results, timeout and unavailable backend |
+| Telemetry and Grafana / O01–O07 | Trace correlation across actual boundaries, exact known token/invocation counts, latency and errors, exporter outage, no-data panels, readable trace/log links, unauthorized access denied, privacy and overhead checks |
+| Evaluation / E01–E04, X08, X11 | Actual app responses joined to versioned cases, malformed/partial judge jobs, resumable campaigns, bounded sampling and retries, deterministic side-effect verdicts, manual judge review, comparable model/cache measurements |
+| Edge security / X06, X07 | Normal chat and streaming succeed; custom rules deny malicious/oversized/rate-abusive requests; direct API route cannot bypass applicable protection; false positives and WAF logs reviewed |
+| Cost and lifecycle / F02, F03, F06, E05, E06, A03 | Eligibility verified privately, bounded dry run, exhausted-budget refusal, reconcile delayed billing, approval-gated actions, rollback and cleanup verified without claiming alerts guarantee zero cash charges |
+
+## Verification and completion
+
+Preserve service-local tests, colocated frontend tests, shared `scripts/tests`, and
+mocked Terraform tests. Run applicable local checks before authorized CI:
+service checks, shared pytest/Ruff/Bandit, frontend lint/format/Vitest/typecheck/build,
+Terraform format/validate/test/TFLint, Checkov, Gitleaks, Trivy, workflow lint, and
+helper self-checks. Keep at least 85% coverage across each Python service's entire
+application source without narrowing measurement. Mutation testing is optional.
+
+Regression coverage includes identity spoofing, ownership, memory poisoning and
+reset races, duplicate requests, interrupted streams, config outages/rollback,
+safety timeouts/malformed verdicts, denial without execution, trace context leaks,
+duplicate tokens, exporter outages, missing metrics, malformed judge results,
+campaign resume, and exhausted budgets.
+
+Mocked tests do not prove deployed memory extraction, tracing, access, dashboards,
+or credit application. Mark cloud checks pending until approved runs provide
+evidence. Close tasks only with implementation, checks, documentation,
+rollout/rollback/cleanup evidence, and limitations recorded. The delivery closes only after A01–A03 pass, with the complete UI demonstration,
+all tool and safety-provider checks, comparative report, verified Grafana
+dashboards, and a report separating estimated from confirmed credit application.
+
+## References
+
+- [AgentCore memory integration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/strands-sdk-memory.html)
+- [X-Ray/OpenTelemetry migration](https://docs.aws.amazon.com/xray/latest/devguide/xray-sdk-migration.html)
+- [Managed Grafana regions](https://docs.aws.amazon.com/general/latest/gr/grafana-service.html)
+- [Managed Grafana pricing](https://aws.amazon.com/grafana/pricing/)
+- [Bedrock judge datasets](https://docs.aws.amazon.com/bedrock/latest/userguide/model-evaluation-prompt-datasets-judge.html)
+- [CloudFront plan limits](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html)
+
+## F05 implementation record
+
+Task ID / owner: F05 / Codex
+Status / blocker / next action: Verification; hosted execution requires explicit CI authorization.
+Implementation: complete
+Files and contracts changed: `.github/workflows/ci.yml`, `.github/workflows/terraform.yml`, `.github/actionlint.yaml`, `scripts/tests/test_workflows.py`, `docs/CI.md`. General checks use ubuntu-24.04; packaging and deployment use ubuntu-24.04-arm. Explicit setup preserves pinned tool versions, architecture-specific caches, OIDC, protected environments, encrypted artifacts, and the required CI gate. Existing same-repository PR restriction is preserved.
+Acceptance criteria:
+- [x] Local workflow contract tests preserve gates, credential boundaries, and ARM packaging selection.
+- [ ] Equivalent gates pass on hosted runners.
+- [ ] Native ARM artifacts execute on the target runtime.
+- [ ] Queue and execution timing comparison is recorded.
+Local tests: 2026-12-18; uncommitted implement/roadmap worktree based on 78b9d6e; `backend/lambdas/api/.venv/bin/python -m pytest scripts/tests -q`: 93 passed; shared-script Ruff lint/format and Bandit passed; `bash .github/ci/self-check.sh` passed; Actionlint 1.7.7 and Gitleaks 8.24.3 passed. API regression: `.venv/bin/python -m pytest --cov=src --cov-fail-under=85` from backend/lambdas/api: 68 passed, 99.57% coverage. Initial sandbox run could not bind the integration HTTP server; the approved rerun passed. No application source changes.
+Cloud/integration tests: Pending; no workflow dispatched and no infrastructure changed.
+Negative/security tests: PR workflow assertions deny OIDC, deployment secrets and credential persistence; helper checks cover failed/skipped gates, approval restrictions and encryption failures.
+Cost impact and credit eligibility: Hosted entitlement and eligible cloud spend not verified; no paid operations performed.
+Deployment / rollback / cleanup: Review local workflow diff, obtain separate commit/push and CI authorizations, then verify hosted suites and target artifacts before retiring any runner. Rollback restores the prior workflow versions; prior runner infrastructure is retained.
+Remaining work / limitations: Hosted execution, timing comparison, target runtime verification and runner retirement approval remain pending. F05 is not Done. All other delivery tasks retain their previous status.

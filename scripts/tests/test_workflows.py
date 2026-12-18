@@ -41,7 +41,7 @@ def test_mutation_report_is_separate_from_required_gate():
     assert "mutation" not in gate.group(1)
 
 
-# Verify terraform jobs use preinstalled runner tools.
+# Verify ARM packaging and Terraform use explicitly installed pinned tools.
 @pytest.mark.parametrize(
     "workflow,job,python_command",
     [
@@ -50,17 +50,21 @@ def test_mutation_report_is_separate_from_required_gate():
         ("terraform", "apply", "python3 source/scripts/artifacts.py restore"),
     ],
 )
-def test_terraform_jobs_use_preinstalled_runner_tools(workflow, job, python_command):
+def test_terraform_jobs_use_hosted_runner_tools(workflow, job, python_command):
     root = Path(__file__).resolve().parents[2]
     workflow_text = (root / ".github/workflows" / f"{workflow}.yml").read_text()
     block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \w+:\n|\Z)", workflow_text)
     assert block is not None
     steps = block.group(1)
-    assert "runs-on: terraform-arm64" in steps
+    assert "runs-on: ubuntu-24.04-arm" in steps
     assert "docker run" not in steps
     assert "terraform version -json" in steps
-    assert "setup_terraform" not in steps
-    assert "hashicorp/setup-terraform" not in steps
+    assert "hashicorp/setup-terraform@v3" in steps
+    assert "terraform_version: '1.13.5'" in steps
+    assert "terraform_wrapper: false" in steps
+    assert "actions/setup-python@v5" in steps
+    assert "python-version: '3.14.10'" in steps
+    assert "/opt/python/" not in steps
     assert steps.index("Check runner Python") < steps.index(python_command)
     assert "TF_PLUGIN_CACHE_DIR=$GITHUB_WORKSPACE/.ci-cache/terraform-plugins" in steps
     assert "path: .ci-cache/terraform-plugins" in steps
@@ -167,6 +171,10 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
                 "actions/checkout@v4": 10,
                 "actions/cache@v4": 6,
                 "terraform-linters/setup-tflint@v6": 1,
+                "actions/setup-node@v4": 3,
+                "actions/setup-python@v5": 3,
+                "astral-sh/setup-uv@v6": 3,
+                "hashicorp/setup-terraform@v3": 1,
             },
         ),
         (
@@ -180,6 +188,10 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
                 "aws-actions/configure-aws-credentials@v4": 2,
                 "actions/upload-artifact@v4": 1,
                 "actions/download-artifact@v4": 1,
+                "actions/setup-node@v4": 1,
+                "actions/setup-python@v5": 2,
+                "astral-sh/setup-uv@v6": 1,
+                "hashicorp/setup-terraform@v3": 2,
             },
         ),
     ],
@@ -218,3 +230,19 @@ def test_observability_preserves_cache_install_and_deployment_guards():
     assert "-input=false -lock=false" in deployment
     assert "-lock-timeout=60s" in deployment
     assert "sha256sum" in deployment
+
+
+# Verify PR jobs cannot request deployment credentials and use hosted runners.
+def test_hosted_pr_jobs_preserve_credential_boundary():
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/ci.yml").read_text()
+    assert "id-token: write" not in workflow
+    assert "secrets." not in workflow
+    assert "configure-aws-credentials" not in workflow
+    assert "pull_request_target" not in workflow
+    assert 'test "$HEAD_REPO" = "$GITHUB_REPOSITORY"' in workflow
+    jobs = workflow.split("jobs:\n", 1)[1]
+    for job, steps in re.findall(r"(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)", jobs):
+        runner = "ubuntu-24.04-arm" if job == "infra" else "ubuntu-24.04"
+        assert f"runs-on: {runner}\n" in steps
+        assert "persist-credentials: false" in steps

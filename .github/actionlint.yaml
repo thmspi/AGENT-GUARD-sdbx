@@ -1,4 +1,2 @@
 self-hosted-runner:
-  labels:
-    - agentguard-isolated
-    - terraform-arm64
+  labels: []

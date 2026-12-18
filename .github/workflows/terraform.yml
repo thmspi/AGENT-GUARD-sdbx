@@ -26,7 +26,7 @@ jobs:
       artifact: ${{ steps.plan.outputs.artifact }}
       checksum: ${{ steps.plan.outputs.checksum }}
       backend: ${{ steps.plan.outputs.backend }}
-    runs-on: terraform-arm64
+    runs-on: ubuntu-24.04-arm
     environment: ${{ format('{0}-plan', inputs.target) }}
     permissions:
       contents: read
@@ -97,6 +97,10 @@ jobs:
         with:
           path: source/artifacts
           key: ${{ steps.build_inputs.outputs.key }}
+      - uses: actions/setup-node@v4
+        if: steps.build_cache.outputs.cache-hit != 'true'
+        with:
+          node-version: '22.23.5'
       - name: Check runner Node
         if: steps.build_cache.outputs.cache-hit != 'true'
         run: |
@@ -108,10 +112,12 @@ jobs:
         with:
           path: .ci-cache/npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/frontend/package-lock.json') }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
       - name: Check runner Python
         run: |
-          test "$(/opt/python/3.14.10/bin/python3 --version)" = 'Python 3.14.10'
-          echo /opt/python/3.14.10/bin >> "$GITHUB_PATH"
+          test "$(python3 --version)" = 'Python 3.14.10'
       - name: Prepare Terraform provider cache
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.ci-cache/terraform-plugins"
@@ -120,8 +126,17 @@ jobs:
         with:
           path: .ci-cache/terraform-plugins
           key: terraform-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/infra/.terraform.lock.hcl') }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.13.5'
+          terraform_wrapper: false
       - name: Check runner Terraform
         run: terraform version -json | jq -e '.terraform_version == "1.13.5"'
+      - uses: astral-sh/setup-uv@v6
+        if: steps.build_cache.outputs.cache-hit != 'true'
+        with:
+          version: '0.8.17'
+          enable-cache: false
       - name: Check runner uv
         if: steps.build_cache.outputs.cache-hit != 'true'
         run: |
@@ -208,7 +223,7 @@ jobs:
     concurrency:
       group: terraform-${{ inputs.target }}
       cancel-in-progress: false
-    runs-on: terraform-arm64
+    runs-on: ubuntu-24.04-arm
     environment: ${{ inputs.target }}
     permissions:
       contents: read
@@ -246,10 +261,12 @@ jobs:
           ref: ${{ github.sha }}
           path: source
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
       - name: Check runner Python
         run: |
-          test "$(/opt/python/3.14.10/bin/python3 --version)" = 'Python 3.14.10'
-          echo /opt/python/3.14.10/bin >> "$GITHUB_PATH"
+          test "$(python3 --version)" = 'Python 3.14.10'
       - name: Restore approved deployment
         env:
           TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
@@ -271,6 +288,10 @@ jobs:
         with:
           path: .ci-cache/terraform-plugins
           key: terraform-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/infra/.terraform.lock.hcl') }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.13.5'
+          terraform_wrapper: false
       - name: Check runner Terraform
         run: terraform version -json | jq -e '.terraform_version == "1.13.5"'
       - uses: aws-actions/configure-aws-credentials@v4

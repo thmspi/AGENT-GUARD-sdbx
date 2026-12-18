@@ -9,7 +9,7 @@
 | Deploy prod (`deploy-prod.yml`) | Push to `main`; optional manual run on `main` | Plan prod, then wait for manual approval in the same run. |
 | Terraform deployment (`terraform.yml`) | Called by either deployment workflow | Shared build, saved plan, and protected apply jobs. |
 
-There is no required branch naming or promotion sequence. Fork PRs are rejected by the routing job because checks use the repository's custom runners. Edits to a PR's title, description, or target branch trigger CI. No test or lint suite runs on push: deployment builds and Terraform plans are separate from PR validation.
+There is no required branch naming or promotion sequence. Fork PRs remain rejected by the routing job under the existing same-repository policy. PR jobs use read-only repository permissions and never request an OIDC token or deployment secrets. Edits to a PR's title, description, or target branch trigger CI. No test or lint suite runs on push: deployment builds and Terraform plans are separate from PR validation.
 
 Changes select whole component suites rather than individual tests: the frontend, every backend service, or infrastructure. Each Python service must meet the 85% coverage requirement across its full application source. Frontend and backend changes also run deployment packaging and infrastructure checks. Documentation-only changes skip component suites. Renames and deletions select both affected components. Backend checks scan every service and any service image; frontend dependency and image changes select its Trivy scan. CI files select workflow lint and helper self-checks. Gitleaks scans the PR commit range, including secrets removed in later commits.
 
@@ -17,7 +17,9 @@ Changes select whole component suites rather than individual tests: the frontend
 
 ## Component contracts and local checks
 
-Terraform workflow jobs and PR infrastructure checks use the repository's `terraform-arm64` runner pool. Checkov and other Docker-based PR checks use `agentguard-isolated`; the Terraform runner has no Docker access. Both runner images supply Python 3.14.10, Node 22.23.5, uv 0.8.17, Git, Bash, jq, curl, and OpenSSL with PBKDF2 support; `agentguard-isolated` also needs a working Docker daemon and `libsqlite3-0` for pytest. Jobs verify the pinned tool versions and use the image-provided tools. The `terraform-arm64` image supplies Terraform 1.13.5 on PATH. Jobs verify that version and use it directly; they do not download or install Terraform. Terraform jobs assume their environment's AWS role through GitHub OIDC.
+General checks use standard GitHub-hosted `ubuntu-24.04` runners. Terraform deployment jobs and PR infrastructure packaging use `ubuntu-24.04-arm` so Lambda artifacts are built natively for ARM64. Setup actions install Python 3.14.10, Node 22.23.5, uv 0.8.17 and Terraform 1.13.5 explicitly; version checks remain in place. Terraform's command wrapper is disabled so saved plans and output retain their native behavior. Existing architecture-specific dependency, provider and build caches remain separate. Existing Docker-based security checks run on the general runners. Terraform jobs assume their environment's AWS role through GitHub OIDC after the existing environment gates.
+
+The previous runner pools have not been retired. Hosted-runner acceptance remains pending: execute all required suites, verify the ARM artifact on its target, and compare queue and execution timing separately using the protocol below. Any runner retirement requires explicit infrastructure approval.
 
 | Directory | Required layout | Local checks |
 | --- | --- | --- |
