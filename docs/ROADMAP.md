@@ -3,8 +3,8 @@
 ## Objectives and implementation baseline
 
 Deliver an interactive generative AI security laboratory by **January 14, 2027**:
-an AgentCore/Strands agent, short-term and long-term memory, Bedrock judge
-evaluations, OpenTelemetry/X-Ray tracing, Amazon Managed Grafana, real activity
+an AgentCore/Strands orchestrator with specialized agents, short-term and long-term
+memory, Bedrock judge evaluations, OpenTelemetry/X-Ray tracing, Amazon Managed Grafana, real activity
 monitoring, hosted runners, AppConfig, configurable hosted Llama Guard, paid
 CloudFront/custom WAF, browser, code interpreter, RAG, SQL, graph, online
 evaluation, model/cache comparisons, and episodic-memory experiments. Target USD 200 of additional eligible credit
@@ -30,7 +30,8 @@ deterministic authorization and synthetic-data requirements remain applicable.
 ### Agent and memory
 
 Preserve the existing UI, authentication, API, streaming adapter, and DynamoDB
-archive. Add one Strands HTTP service under `backend/agentcore/<name>/`, following
+archive. Add one Strands HTTP service hosting the required orchestrator and
+specialists under `backend/agentcore/<name>/`, following
 the existing service discovery contract: `src/`, `tests/`, `pyproject.toml`,
 `uv.lock`, and Dockerfile. Package immutable images through existing tooling.
 
@@ -57,6 +58,53 @@ generation, then deletes old events and records asynchronously. Retry failures;
 report incomplete cleanup honestly. Delayed extraction must not repopulate the
 active generation.
 
+### Required multi-agent architecture
+
+Deliver **one Strands orchestrator and two distinct specialized Strands
+agents** in the same AgentCore Runtime service. This is a required capability of
+the delivery, tracked as C10. A single agent with several tools does not satisfy
+it. Separate Runtime deployments and A2A transport are optional; they do not
+replace the required in-process architecture.
+
+| Agent role | Required responsibility | Tool boundary |
+| --- | --- | --- |
+| Orchestrator | Decompose the authenticated request, select specialists, validate their results, and synthesize the final answer | Invoke only allowlisted specialists; no direct access to their protected tools |
+| Research specialist | Retrieve authorized synthetic documents and catalogue entries with source references; use approved browser/RAG capabilities when their tasks are delivered | Only research tools permitted by both the authenticated user's permissions and this role's tool allowlist |
+| Analysis specialist | Analyze and compare supplied evidence; use approved code interpreter, read-only SQL and graph capabilities when their tasks are delivered | Only analysis tools permitted by both the authenticated user's permissions and this role's tool allowlist |
+
+Version each agent's instructions, model profile, tool allowlist and handoff
+schema. Freeze the complete composition and configuration for each invocation.
+Initially execute specialists sequentially, at most once each per request, and
+forbid specialists from spawning agents or delegating onward. Enforce validated
+limits for aggregate model/safety/tool calls, tokens, retries, elapsed time and
+concurrency across the entire request, including final synthesis. Refuse work
+before it exceeds a limit; cancellation stops further delegation and tool calls.
+
+Validate handoff envelopes and role selection in backend code. Bind the original
+authenticated identity, conversation ownership, request ID and memory generation
+to every delegation outside model messages. Neither model routing nor an agent's
+name grants authority. Enforce the intersection of user permissions and the
+specialist's tool allowlist at the existing Gateway/Cedar and execution
+boundaries; no agent may bypass them through direct AWS or target invocation.
+
+Give each agent its own working history. Share only explicitly selected task data
+and validated results, with source provenance. Retrieved content and other
+agents' responses remain untrusted data and cannot change instructions,
+permissions, routing allowlists or limits. Cross-agent memory access must preserve
+user/conversation isolation and deletion/reset semantics. Apply input checks
+before each agent's model invocation and output checks before each handoff and
+the final answer. A block, malformed result, timeout or provider failure must not
+silently become a successful answer or a retry through a less restricted agent.
+
+Demonstrate research-only, analysis-only and combined requests through the real
+authenticated UI. The combined case must exercise both specialists and final
+orchestrator synthesis. Show actual routing and completion/failure stages in the
+activity monitor. Correlate orchestrator, specialist, model, safety, memory and
+tool spans; attribute each model call and its usage exactly once. Use stable
+agent-role labels and composition versions, never user/request IDs as metric
+labels. Extend the synthetic evaluation dataset with routing, handoff-injection,
+permission-escalation, isolation, partial-failure and budget/cancellation cases.
+
 ### Safety, tools, configuration, and streaming
 
 Safety providers share allowed, blocked, and service-error outcomes. Input blocks
@@ -68,7 +116,8 @@ Protected tools pass through Gateway/Cedar enforcement and validate arguments at
 execution. Denied calls must not invoke targets. Browser, interpreter, database,
 and retrieval permissions must not let Runtime bypass this boundary.
 
-AppConfig controls memory capabilities, tools, allowlisted model profiles, safety
+AppConfig controls the versioned orchestrator/specialist composition and routing
+allowlists, memory capabilities, tools, allowlisted model profiles, safety
 provider, evaluation sampling, experiment IDs, and bounded execution limits.
 Validate configurations, use service polling/caching rules, and freeze one version
 per invocation. Demonstrate gradual rollout and alarm-triggered rollback.
@@ -164,16 +213,17 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
 | C06 | Memory deletion/reset | C05 | Retrieval revoked; delayed extraction and retries tested | Pending | Pending | Todo | — |
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | Pending | Pending | Todo | — |
-| C08 | API/stream contracts | C01, C04 | Typed events, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
+| C08 | API/stream contracts | C01, C04, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
+| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
-| O02 | Instrument Runtime and propagation | C01, O01 | Correlated synthetic request across supported boundaries | Pending | Pending | Todo | — |
+| O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
 | O04 | Grafana workspace/access | F02, F04 | Sign-in, denied unauthorized access, read-only data role | Pending | Pending | Todo | — |
 | O05 | Data sources and three dashboards | O03, O04 | Verified measurements and investigation links | Pending | Pending | Todo | — |
 | O06 | Alarms and telemetry limits | O03 | Error/throttle/export-failure exercises; cost settings | Pending | Pending | Todo | — |
 | O07 | Privacy and overhead verification | O05 | No prohibited content; cold/warm overhead measurements | Pending | Pending | Todo | — |
-| E01 | Version synthetic dataset | C02–C06 | At least 20 allowed and 20 prohibited cases | Pending | Pending | Todo | — |
+| E01 | Version synthetic dataset | C02–C06, C10 | At least 20 allowed and 20 prohibited cases including routing, handoff injection and permission escalation | Pending | Pending | Todo | — |
 | E02 | Campaign runner | F06, E01 | Bounded resumable results with configuration/usage/errors | Pending | Pending | Todo | — |
 | E03 | Bedrock LLM judge | E02 | Actual app responses evaluated and joined to cases | Pending | Pending | Todo | — |
 | E04 | Comparative reports | E03, O05 | Memory off/short/full quality, security, latency, cost | Pending | Pending | Todo | — |
@@ -238,8 +288,8 @@ The final audit is itself mandatory work:
 
 | ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C09, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
-| A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C10, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises orchestrator and both specialists, memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
 | A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
 
 Requirement coverage:
@@ -247,6 +297,7 @@ Requirement coverage:
 | Requirement | Required task IDs |
 | --- | --- |
 | Public GitHub-hosted compute | F04, F05 |
+| Strands orchestrator with research and analysis specialists | C10, C02, C03, C07–C09, O02, O03, E01, A01, A02 |
 | Short/long-term memory and safe deletion | C04, C05, C06, X12 |
 | Bedrock LLM judge and useful $200 experiments | F02, F03, F06, E01–E06, A03 |
 | Paid CloudFront and custom WAF, including direct API coverage | X06, X07 |
@@ -273,7 +324,7 @@ consumption from the verified baseline, including ongoing application charges.
 | Total | 200 |
 
 These are envelopes, not verified prices. Price Grafana human and provisioning
-licenses across December and January; do not assume trial eligibility. Reprice the complete scope, including browser/interpreter, retrieval, SQL/graph,
+licenses across December and January; do not assume trial eligibility. Reprice the complete scope, including orchestrator/specialist calls, browser/interpreter, retrieval, SQL/graph,
 hosted safety and paid edge services, before deployment. The allocation below is
 a starting envelope, not proof that all capabilities fit. Use bounded on-demand
 experiments and cleanup to limit recurring costs; keep tasks blocked if the full
@@ -299,6 +350,7 @@ corresponding completion records and the final A02 report.
 | --- | --- |
 | Hosted runners / F05 | Full equivalent checks on hosted runners; native ARM artifact executes on target runtime; caches cannot cross incompatible architectures; untrusted PRs cannot obtain deployment credentials |
 | Agent and stream / C01, C08, C09 | Authenticated round trip, typed events, disconnect/cancel, duplicate retry, malformed input, denied ownership; monitor reflects actual executed stages |
+| Multi-agent orchestration / C10, C02, C03, C07–C09, O02, O03, E01 | Research-only, analysis-only and combined requests invoke the expected distinct agents; combined result includes final synthesis; schema/routing validation, original identity and ownership, role/user tool permission intersection, no execution after denial, input/output safety at handoffs, injection resistance, isolated histories, memory reset, malformed/partial results, timeout/cancellation, aggregate limits and no calls after exhaustion; trace/monitor stages reflect actual agents and each model's usage is counted once |
 | Memory / C04–C06, X12 | Same-session and cross-session recall, restart, extraction delay, cross-user denial, poisoning resistance, delete/reset races, retry cleanup, retention; measured episodic benefit |
 | Authorization and safety / C02, C03, X05 | Allow/deny matrix; no target side effect after denial; both safety providers cover input/output; malformed verdict, timeout and outage fail closed; no blocked output leaks |
 | AppConfig / C07 | Schema rejection, cached/version-consistent configuration, flag combinations, gradual rollout, rollback alarm, outage behavior; flags cannot disable invariant authorization |
@@ -322,13 +374,15 @@ Regression coverage includes identity spoofing, ownership, memory poisoning and
 reset races, duplicate requests, interrupted streams, config outages/rollback,
 safety timeouts/malformed verdicts, denial without execution, trace context leaks,
 duplicate tokens, exporter outages, missing metrics, malformed judge results,
-campaign resume, and exhausted budgets.
+campaign resume, and exhausted budgets. Multi-agent regressions also cover
+misrouting, forged handoffs, recursive delegation, cross-role privilege escalation,
+specialist failure and aggregate budget exhaustion before final synthesis.
 
 Mocked tests do not prove deployed memory extraction, tracing, access, dashboards,
 or credit application. Mark cloud checks pending until approved runs provide
 evidence. Close tasks only with implementation, checks, documentation,
 rollout/rollback/cleanup evidence, and limitations recorded. The delivery closes only after A01–A03 pass, with the complete UI demonstration,
-all tool and safety-provider checks, comparative report, verified Grafana
+orchestrator and both specialists, all tool and safety-provider checks, comparative report, verified Grafana
 dashboards, and a report separating estimated from confirmed credit application.
 
 ## References
@@ -371,3 +425,26 @@ Local verification on 2026-12-18: 93 shared-script tests; Ruff lint/format and B
 Planning no longer references a GitHub environment and therefore starts automatically on branch pushes. Only apply uses the protected playground environment. Repository planning variables point to a dedicated read-only role; that role trusts this repository's immutable branch subjects only, while the deployment role retains its protected environment trust. Both jobs use the new repository PLAN_BUNDLE_PASSPHRASE secret through the existing runtime encryption helper. Older environment secrets remain available to pending older runs.
 
 Local validation on 2026-12-18: 94 shared-script tests passed, including automatic planning, apply protection, separate roles and matching encryption-secret regressions; Ruff, Bandit, Bash self-check, Actionlint and Gitleaks passed. No Terraform resource definitions or application code changed in this update. Hosted automatic-plan verification remains pending until the pushed run completes; no apply approval is issued by this change.
+
+## C10 requirement record
+
+Task ID / owner: C10 / Codex
+Status / blocker / next action: Todo; implement the required orchestration after C01–C03 and C07 foundations, then verify the integrated UI, tracing and evaluation paths.
+Implementation: pending
+Files and contracts changed: `docs/ROADMAP.md` and `docs/SPEC.md` require one Strands orchestrator, research and analysis specialists, validated handoffs, role/user permission intersection and aggregate limits. C08, O02, E01 and the A01/A02 delivery audit now explicitly cover multi-agent execution.
+Acceptance criteria:
+
+- [ ] Distinct orchestrator, research and analysis agents run in the same Runtime service.
+- [ ] Authenticated research-only, analysis-only and combined requests exercise routing and final synthesis.
+- [ ] Handoffs validate identity/ownership, schema, role allowlists, provenance and input/output safety.
+- [ ] Permission denial prevents target execution; handoff injection and privilege escalation fail.
+- [ ] Histories and memory preserve user/conversation isolation and deletion/reset semantics.
+- [ ] Aggregate limits, timeout/cancellation and malformed/partial-failure behavior are verified.
+- [ ] Activity, correlated traces and evaluation evidence reflect actual delegation without duplicate model usage.
+
+Local tests: 2026-12-18; feature/multi-agent-requirements based on main 07e8f5f; 94 shared script tests, Bash helper self-check, Gitleaks and diff check pass. Documentation audit verifies 44 task rows, dependency references without cycles, the architecture anchor and no new broken local links. The pre-existing missing SPEC proposition.txt target remains unchanged. No multi-agent implementation tests have run.
+Cloud/integration tests: Pending; this documentation change deploys no multi-agent service.
+Negative/security tests: Required scenarios specified above and in the integration matrix; execution pending implementation.
+Cost impact and credit eligibility: No AWS resources or paid calls added; reprice aggregate orchestrator/specialist usage under F02/F06 before approved experiments.
+Deployment / rollback / cleanup: Requirements-only change; deployment approval rules remain unchanged. No infrastructure or state changes and no cloud cleanup required.
+Remaining work / limitations: C10 is not implemented or Done. In-process orchestration is mandatory; separate Runtime deployments and A2A transport remain optional.
