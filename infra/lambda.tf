@@ -165,9 +165,9 @@ resource "aws_lambda_function" "app" {
       POWERTOOLS_LOGGER_LOG_EVENT        = "false"
       POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
       POWERTOOLS_TRACER_CAPTURE_ERROR    = "false"
-    }, each.key == "api" ? { AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, CHAT_MEMORY_TABLE = aws_dynamodb_table.chat_memory.name } : {})
+    }, each.key == "api" ? { AGENTCORE_RUNTIME_HOST = "bedrock-agentcore.${var.region}.${data.aws_partition.current.dns_suffix}", AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, CHAT_MEMORY_TABLE = aws_dynamodb_table.chat_memory.name } : {})
   }
-  depends_on = [aws_iam_role_policy.lambda, aws_iam_role_policy.invoke_runtime, aws_cloudwatch_log_group.chat_runtime]
+  depends_on = [aws_iam_role_policy.lambda, aws_cloudwatch_log_group.chat_runtime]
 }
 
 ###############################

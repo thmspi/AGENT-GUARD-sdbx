@@ -170,16 +170,32 @@ resource "aws_iam_role_policy" "chat_runtime" {
 }
 
 ###############################
-# IAM-authenticated Runtime endpoint
+# Cognito-authenticated Runtime endpoint
 ###############################
 
-# Default IAM authorization accepts signed backend requests; no public JWT authorizer.
+# Verify Cognito signatures, issuer, expiry, web-client audience and ID-token use before agent execution.
 resource "aws_bedrockagentcore_agent_runtime" "chat" {
   agent_runtime_name = local.chat_runtime_name
   role_arn           = aws_iam_role.chat_runtime.arn
   agent_runtime_artifact {
     container_configuration {
       container_uri = "${aws_ecr_repository.chat.repository_url}:${replace(local.chat_image.image_id, ":", "-")}"
+    }
+  }
+  authorizer_configuration {
+    custom_jwt_authorizer {
+      discovery_url    = "https://${aws_cognito_user_pool.users.endpoint}/.well-known/openid-configuration"
+      allowed_audience = [aws_cognito_user_pool_client.web.id]
+      custom_claim {
+        inbound_token_claim_name       = "token_use"
+        inbound_token_claim_value_type = "STRING"
+        authorizing_claim_match_value {
+          claim_match_operator = "EQUALS"
+          claim_match_value {
+            match_value_string = "id"
+          }
+        }
+      }
     }
   }
   network_configuration {
@@ -210,19 +226,4 @@ resource "aws_bedrockagentcore_agent_runtime_endpoint" "chat" {
   agent_runtime_id      = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_id
   agent_runtime_version = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
   depends_on            = [aws_cloudwatch_log_group.chat_runtime]
-}
-
-# The API may invoke only this Runtime's live endpoint, and cannot call models itself.
-data "aws_iam_policy_document" "invoke_runtime" {
-  provider = aws.policy
-  statement {
-    actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
-    resources = [aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, aws_bedrockagentcore_agent_runtime_endpoint.chat.agent_runtime_endpoint_arn]
-  }
-}
-
-# Grant invocation only to the authenticated API execution role.
-resource "aws_iam_role_policy" "invoke_runtime" {
-  role   = aws_iam_role.lambda["api"].id
-  policy = data.aws_iam_policy_document.invoke_runtime.json
 }

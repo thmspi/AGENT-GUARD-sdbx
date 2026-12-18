@@ -27,7 +27,7 @@ def event(method="POST", body=None, path="/api/v1/chat/history", auth=True):
     return {
         "httpMethod": method,
         "path": path,
-        "headers": {},
+        "headers": {"Authorization": "synthetic.jwt.token"},
         "requestContext": {"authorizer": {"claims": {"sub": "alice"} if auth else {}}},
         "body": json.dumps(body) if body is not None else None,
     }
@@ -144,12 +144,12 @@ def test_stream_events():
             b'event: delta\ndata: {"text": "second"}\n\n',
             b"event: done\ndata: {}\n\n",
         ]
-        reply.assert_called_once_with(message)
+        reply.assert_called_once_with(message, "synthetic.jwt.token")
 
 
 # Verify stream emits sanitized error after partial reply.
 def test_stream_emits_sanitized_error_after_partial_reply():
-    def generate(_message):
+    def generate(_message, _token):
         yield "first"
         raise ValueError("private")
 
@@ -366,7 +366,7 @@ def test_runtime_http_protocol_streams_incrementally(monkeypatch):
     server_thread = threading.Thread(target=server.handle_request)
     server_thread.start()
 
-    def generate(_message):
+    def generate(_message, _token):
         yield "first"
         assert release.wait(5)
         yield "second"

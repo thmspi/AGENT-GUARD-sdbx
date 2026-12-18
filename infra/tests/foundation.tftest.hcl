@@ -50,11 +50,19 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { version = "1" }
   }
+  mock_resource "aws_cognito_user_pool" {
+    override_during = plan
+    defaults        = { endpoint = "cognito-idp.eu-west-3.amazonaws.com/eu-west-3_example" }
+  }
+  mock_resource "aws_cognito_user_pool_client" {
+    override_during = plan
+    defaults        = { id = "webclient123" }
+  }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "000000000000" }
   }
   mock_data "aws_partition" {
-    defaults = { partition = "aws" }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
   mock_data "aws_cloudfront_response_headers_policy" {
     defaults = { id = "67f7725c-6f97-4210-82d7-5512b31e9d03" }
@@ -240,15 +248,13 @@ run "dev_security_boundaries" {
   # AgentCore deployment boundaries
   ###############################
 
-  # Only the Runtime receives model permissions; the API receives scoped invocation.
+  # Only the Runtime receives model permissions; the API forwards the user credential over HTTPS.
   assert {
     condition = (
       aws_iam_role_policy.stream_bedrock.role == aws_iam_role.chat_runtime.id &&
-      aws_iam_role_policy.invoke_runtime.role == aws_iam_role.lambda["api"].id &&
-      toset(data.aws_iam_policy_document.invoke_runtime.statement[0].actions) == toset(["bedrock-agentcore:InvokeAgentRuntime"]) &&
-      toset(data.aws_iam_policy_document.invoke_runtime.statement[0].resources) == toset([aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, aws_bedrockagentcore_agent_runtime_endpoint.chat.agent_runtime_endpoint_arn]) &&
       aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_RUNTIME_ARN == aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn &&
       aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_RUNTIME_ENDPOINT == "live" &&
+      aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_RUNTIME_HOST == "bedrock-agentcore.eu-west-3.amazonaws.com" &&
       !contains(keys(aws_lambda_function.app["api"].environment[0].variables), "BEDROCK_INFERENCE_PROFILE_ARN")
     )
     error_message = "The API must use the live Runtime endpoint without direct Bedrock generation."
@@ -270,16 +276,23 @@ run "dev_security_boundaries" {
     error_message = "Deploy the approved image without rebuilding or using a mutable tag, and pin the endpoint version."
   }
 
-  # Runtime trust is confined to this account and agent; no JWT bypass is configured.
+  # Runtime trust is account-scoped and inbound requests require the configured Cognito ID token.
   assert {
     condition = (
       jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Principal.Service == "bedrock-agentcore.amazonaws.com" &&
       jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "000000000000" &&
       jsondecode(aws_iam_role.chat_runtime.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/agent_guard_dev_chat-*" &&
-      length(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration) == 0 &&
+      one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].discovery_url == "https://cognito-idp.eu-west-3.amazonaws.com/eu-west-3_example/.well-known/openid-configuration" &&
+      toset(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].allowed_audience) == toset([aws_cognito_user_pool_client.web.id]) &&
+      one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].allowed_clients == null &&
+      one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).inbound_token_claim_name == "token_use" &&
+      one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).inbound_token_claim_value_type == "STRING" &&
+      one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).authorizing_claim_match_value[0].claim_match_operator == "EQUALS" &&
+      one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).authorizing_claim_match_value[0].claim_match_value[0].match_value_string == "id" &&
+      length(aws_bedrockagentcore_agent_runtime.chat.request_header_configuration) == 0 &&
       aws_bedrockagentcore_agent_runtime.chat.protocol_configuration[0].server_protocol == "HTTP"
     )
-    error_message = "AgentCore must enforce IAM authentication and the account-scoped service trust."
+    error_message = "AgentCore must require the trusted Cognito issuer, web-client audience and ID-token use before agent execution, with account-scoped service trust."
   }
 
   # Runtime safety uses a published policy, and both endpoint log groups are encrypted.

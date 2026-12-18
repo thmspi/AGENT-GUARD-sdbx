@@ -10,7 +10,8 @@ Responsibilities:
 
 import io
 import json
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -20,44 +21,63 @@ import reply
 
 @pytest.fixture
 def runtime(monkeypatch):
-    monkeypatch.setenv("AGENTCORE_RUNTIME_ARN", "runtime-arn")
+    monkeypatch.setenv("AGENTCORE_RUNTIME_HOST", "runtime.example.invalid")
+    monkeypatch.setenv(
+        "AGENTCORE_RUNTIME_ARN",
+        "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/test",
+    )
     monkeypatch.setenv("AGENTCORE_RUNTIME_ENDPOINT", "live")
-    client = Mock()
-    monkeypatch.setattr(reply, "client", lambda: client)
-    return client
+    conn = Mock()
+    factory = Mock(return_value=conn)
+    monkeypatch.setattr(reply.http.client, "HTTPSConnection", factory)
+    return conn
 
 
 def response(body=b'{"reply":"Checked answer"}', **overrides):
-    return {
-        "statusCode": 200,
-        "contentType": "application/json; charset=utf-8",
-        "response": io.BytesIO(body),
-        **overrides,
-    }
+    stream = overrides.get(
+        "response", Mock(read=Mock(side_effect=io.BytesIO(body).read))
+    )
+    stream.status = overrides.get("statusCode", 200)
+    stream.getheader.return_value = overrides.get(
+        "contentType", "application/json; charset=utf-8"
+    )
+    return stream
 
 
 # Verify only the server-selected endpoint receives prompts in fresh sessions.
 def test_runtime_invocations_are_isolated(runtime):
     responses = [response(), response()]
-    runtime.invoke_agent_runtime.side_effect = responses
+    runtime.getresponse.side_effect = responses
     for _ in range(2):
-        assert list(reply.reply("Synthetic question")) == ["Checked answer"]
-    calls = runtime.invoke_agent_runtime.call_args_list
+        assert list(reply.reply("Synthetic question", "synthetic.jwt.token")) == [
+            "Checked answer"
+        ]
+    calls = runtime.request.call_args_list
     sessions = []
     for call in calls:
-        args = call.kwargs.copy()
-        session = args.pop("runtimeSessionId")
+        assert call.args == (
+            "POST",
+            "/runtimes/"
+            + quote(
+                "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/test", safe=""
+            )
+            + "/invocations?qualifier=live",
+        )
+        assert call.kwargs["body"] == b'{"prompt": "Synthetic question"}'
+        headers = call.kwargs["headers"].copy()
+        session = headers.pop("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id")
         assert str(UUID(session)) == session
         sessions.append(session)
-        assert args == {
-            "agentRuntimeArn": "runtime-arn",
-            "qualifier": "live",
-            "contentType": "application/json",
-            "accept": "application/json",
-            "payload": b'{"prompt": "Synthetic question"}',
+        assert headers == {
+            "Authorization": "Bearer synthetic.jwt.token",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
         }
     assert sessions[0] != sessions[1]
-    assert all(value["response"].closed for value in responses)
+    for stream in responses:
+        stream.getheader.assert_called_once_with("Content-Type", "")
+        stream.close.assert_called_once_with()
+    assert runtime.close.call_count == 2
 
 
 # Verify failures disclose no partial text and always close the response body.
@@ -91,56 +111,103 @@ def test_runtime_invocations_are_isolated(runtime):
 )
 def test_invalid_responses_are_withheld(runtime, body, overrides, error):
     value = response(body, **overrides)
-    runtime.invoke_agent_runtime.return_value = value
+    runtime.getresponse.return_value = value
     with pytest.raises((ValueError, UnicodeError), match=error):
-        next(reply.reply("question"))
-    assert value["response"].closed
+        next(reply.reply("question", "synthetic.jwt.token"))
+    value.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
 
 
 # Verify all Content-Type parameters are ignored after its media type.
 def test_content_type_parameters(runtime):
     value = response(contentType=" application/json ; charset=utf-8; version=1")
-    runtime.invoke_agent_runtime.return_value = value
-    assert list(reply.reply("question")) == ["Checked answer"]
-    assert value["response"].closed
+    runtime.getresponse.return_value = value
+    assert list(reply.reply("question", "synthetic.jwt.token")) == ["Checked answer"]
+    value.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
 
 
 # Verify the exact JSON envelope size limit remains accepted.
 def test_exact_envelope_limit(runtime):
     body = b'{"reply":"ok"}'
     value = response(b" " * (1300000 - len(body)) + body)
-    runtime.invoke_agent_runtime.return_value = value
-    assert list(reply.reply("question")) == ["ok"]
-    assert value["response"].closed
+    runtime.getresponse.return_value = value
+    assert list(reply.reply("question", "synthetic.jwt.token")) == ["ok"]
+    value.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
 
 
 # Verify the largest valid UTF-8 reply can be decoded from escaped JSON.
 def test_utf8_response_limit(runtime):
     value = response(json.dumps({"reply": "é" * 102400}).encode())
-    runtime.invoke_agent_runtime.return_value = value
-    assert list(reply.reply("question")) == ["é" * 102400]
-    assert value["response"].closed
+    runtime.getresponse.return_value = value
+    assert list(reply.reply("question", "synthetic.jwt.token")) == ["é" * 102400]
+    value.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
 
 
 # Verify the adapter bounds reading before parsing even if the body keeps growing.
 def test_body_read_is_bounded(runtime):
     stream = Mock()
     stream.read.return_value = b" " * 1300001
-    runtime.invoke_agent_runtime.return_value = response(response=stream)
+    runtime.getresponse.return_value = response(response=stream)
     with pytest.raises(ValueError, match="too large"):
-        next(reply.reply("question"))
+        next(reply.reply("question", "synthetic.jwt.token"))
     stream.read.assert_called_once_with(1300001)
     stream.close.assert_called_once_with()
 
 
-# Verify the SDK does not retry completed non-idempotent agent runs.
-def test_client_configuration():
-    reply.client.cache_clear()
-    with patch("reply.boto3.client") as client:
-        assert reply.client() == client.return_value
-    assert client.call_args.args == ("bedrock-agentcore",)
-    config = client.call_args.kwargs["config"]
-    assert config.connect_timeout == 3
-    assert config.read_timeout == 50
-    assert config.retries == {"total_max_attempts": 1, "mode": "standard"}
-    reply.client.cache_clear()
+# Verify TLS uses bounded connection/read timeouts and exactly one request.
+def test_connection_configuration(runtime):
+    runtime.getresponse.return_value = response()
+    assert list(reply.reply("question", "synthetic.jwt.token")) == ["Checked answer"]
+    reply.http.client.HTTPSConnection.assert_called_once_with(
+        "runtime.example.invalid", timeout=3
+    )
+    runtime.connect.assert_called_once_with()
+    runtime.sock.settimeout.assert_called_once_with(50)
+    runtime.request.assert_called_once()
+    runtime.close.assert_called_once_with()
+
+
+# Verify redirects cannot forward the user's credential to a different host.
+@pytest.mark.parametrize("status", [301, 302, 307, 308, 401, 403])
+def test_redirects_and_auth_failures_are_not_retried(runtime, status):
+    value = response(statusCode=status)
+    runtime.getresponse.return_value = value
+    with pytest.raises(ValueError, match="^Runtime response failed$"):
+        next(reply.reply("question", "synthetic.jwt.token"))
+    runtime.request.assert_called_once()
+    value.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
+
+
+# Verify transport failures close the connection without repeating a non-idempotent invocation.
+@pytest.mark.parametrize("method", ["connect", "request", "getresponse"])
+def test_transport_failure_cleanup(runtime, method):
+    getattr(runtime, method).side_effect = OSError("private provider detail")
+    with pytest.raises(OSError):
+        next(reply.reply("question", "synthetic.jwt.token"))
+    runtime.close.assert_called_once_with()
+    assert runtime.request.call_count <= 1
+
+
+# Verify the adapter consumes and closes the standard library's actual HTTP response parser.
+def test_real_http_response_parser(runtime):
+    from types import SimpleNamespace
+
+    body = b'{"reply":"Checked answer"}'
+    wire = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+        + str(len(body)).encode()
+        + b"\r\n\r\n"
+        + body
+    )
+    stream = reply.http.client.HTTPResponse(
+        SimpleNamespace(makefile=lambda mode: io.BytesIO(wire))
+    )
+    stream.begin()
+    runtime.getresponse.return_value = stream
+    assert list(reply.reply("question", "synthetic.jwt.token")) == ["Checked answer"]
+    assert stream.closed
+    runtime.close.assert_called_once_with()

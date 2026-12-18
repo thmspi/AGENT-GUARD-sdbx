@@ -38,8 +38,11 @@ the existing service discovery contract: `src/`, `tests/`, `pyproject.toml`,
 
 The API derives identity from verified Cognito claims and checks conversation
 ownership before invocation. Neither a client-provided actor identifier nor model
-output determines ownership. Only authorized backend principals invoke Runtime.
-Keep credentials and authorization context outside model messages.
+output determines ownership. Runtime independently validates the original Cognito ID token against the trusted
+user pool, web-client audience and token use. Keep credentials and authorization
+context outside model messages. JWT acceptance does not enforce API-only routing;
+cover the direct Runtime endpoint in X07 and enforce user/ownership permissions
+before enabling protected tools or persistent memory.
 
 Use the supported Strands AgentCore memory session manager. Reuse conversation
 UUIDs as session identifiers and derive actor identity from authenticated context.
@@ -236,7 +239,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
-| X07 | Protect direct API endpoint | X06 | Equivalent applicable WAF protection on bypass path | Pending | Pending | Todo | — |
+| X07 | Protect direct API and Runtime endpoints | X06, C01 | Equivalent applicable edge protections on API and JWT-authenticated Runtime bypass paths; neither bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
 | X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
@@ -536,3 +539,27 @@ Local evidence (2026-12-18): real frontend/Lambda/ARM64 container packaging pass
 Rollout/rollback and cleanup: see the [Runtime deployment instructions](../backend/agentcore/chat/README.md#approved-deployment). The first migration can briefly interrupt chat while model permissions transfer. Images and published Guardrail versions remain available for rollback and need approved cleanup. Slow invocations fail the bounded API wait; full lifecycle streaming, cancellation and idempotency remain C08. C01/C03 cloud checks and all C10 architecture requirements remain open. The delivery is incomplete.
 
 Final local checks for this deployment change: 123 shared-script tests pass; 82 API tests pass with 99.57% full-source coverage. API mutation reporting reviews 871 mutations: 869 detected, two unchanged, previously documented equivalents, zero unexpected results. Ruff lint/format, Bandit, Actionlint 1.7.7, TFLint 0.66.0, Terraform 1.13.5 format/validation and all three offline mock-provider tests pass. Checkov 3.2.524 reports 238 passed, zero failed and one existing exception; Trivy 0.76.2 reports no API dependency or saved Runtime image vulnerabilities. Gitleaks and Bash helper checks pass. The final complete deployment build succeeds. No remote CI run was dispatched, rerun or approved.
+
+
+## C01 Cognito Runtime authorization follow-up
+
+Runtime inbound authentication changes from IAM SigV4 to the native Cognito JWT
+authorizer. Terraform pins the user-pool discovery URL, web-client audience and
+`token_use == id`; the existing frontend already uses ID tokens. Lambda forwards
+the original API credential over direct HTTPS without redirects, retries or IAM
+fallback, and sends no token or caller-supplied identity into model input. The
+obsolete Lambda IAM invocation grant is removed. API claims remain required.
+
+Local regressions cover credential normalization and ambiguity, header injection,
+size limits, HTTPS endpoint/session construction, token forwarding, HTTP denial,
+redirect refusal, bounded reads/timeouts, sanitized failures and cleanup. Offline
+Terraform tests verify the issuer/audience/token-use configuration. Real valid,
+expired, forged, wrong-pool/audience/token-use and IAM-only invocation tests remain
+pending until a reviewed runner deployment and explicit cloud-test authorization.
+No infrastructure apply or paid invocation is performed by this implementation.
+
+A valid token can invoke the public Runtime directly. C02/C04/C08 business
+permissions and ownership checks, X07 equivalent endpoint protection, and retiring
+old Runtime endpoints/versions remain required; authentication alone does not
+satisfy them. See the [Runtime authorization instructions](../backend/agentcore/chat/README.md#cognito-authorization-boundary)
+for rollout and pending verification. The delivery remains incomplete.
