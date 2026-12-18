@@ -166,6 +166,7 @@ pip-log.txt
 pip-delete-this-directory.txt
 
 # Unit test / coverage reports
+backend/**/mutants/
 htmlcov/
 .tox/
 .nox/
@@ -296,3 +297,9 @@ tfplan-*.binary
 # Terraform state and backups
 *.tfstate
 *.tfstate.*
+
+# Design tooling caches
+.impeccable/cache/
+
+# Local runner configuration reference
+/.local/runner-config/

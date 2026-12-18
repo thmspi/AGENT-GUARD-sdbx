@@ -1,0 +1,168 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "AGENT-GUARD",
+    "version": "1.0.0"
+  },
+  "security": [
+    {
+      "Cognito": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "Cognito": {
+        "type": "apiKey",
+        "name": "Authorization",
+        "in": "header",
+        "x-amazon-apigateway-authtype": "cognito_user_pools",
+        "x-amazon-apigateway-authorizer": {
+          "type": "cognito_user_pools",
+          "providerARNs": [
+            "${pool_arn}"
+          ],
+          "identityValidationExpression": "^${client_id}$"
+        }
+      }
+    }
+  },
+  "x-amazon-apigateway-gateway-responses": {
+    "DEFAULT_4XX": {
+      "responseTemplates": {
+        "application/json": "{\"error\":\"Request rejected\"}"
+      }
+    },
+    "DEFAULT_5XX": {
+      "responseTemplates": {
+        "application/json": "{\"error\":\"Service unavailable\"}"
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/healthz": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Sanitized server error"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "aws_proxy",
+          "httpMethod": "POST",
+          "uri": "arn:${partition}:apigateway:${region}:lambda:path/2015-03-31/functions/${api_arn}/invocations",
+          "timeoutInMillis": 29000
+        },
+        "security": []
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "identity",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Sanitized server error"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "aws_proxy",
+          "httpMethod": "POST",
+          "uri": "arn:${partition}:apigateway:${region}:lambda:path/2015-03-31/functions/${api_arn}/invocations",
+          "timeoutInMillis": 29000
+        }
+      }
+    },
+    "/api/v1/chat/history": {
+      "get": {
+        "operationId": "history",
+        "responses": {
+          "200": { "description": "Conversation history" },
+          "401": { "description": "Authentication required" },
+          "500": { "description": "History unavailable" }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "aws_proxy",
+          "httpMethod": "POST",
+          "uri": "arn:${partition}:apigateway:${region}:lambda:path/2015-03-31/functions/${api_arn}/invocations",
+          "timeoutInMillis": 29000
+        }
+      },
+      "post": {
+        "operationId": "writeHistory",
+        "responses": {
+          "200": { "description": "History updated" },
+          "400": { "description": "Invalid history request" },
+          "401": { "description": "Authentication required" },
+          "500": { "description": "History unavailable" }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "aws_proxy",
+          "httpMethod": "POST",
+          "uri": "arn:${partition}:apigateway:${region}:lambda:path/2015-03-31/functions/${api_arn}/invocations",
+          "timeoutInMillis": 29000
+        }
+      }
+    },
+    "/api/v1/chat/messages/stream": {
+      "post": {
+        "operationId": "message",
+        "responses": {
+          "200": {
+            "description": "SSE events: delta {text}, done {}, error {message}",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Sanitized server error"
+          },
+          "400": {
+            "description": "Invalid message; validation happens before streaming"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "aws_proxy",
+          "httpMethod": "POST",
+          "uri": "arn:${partition}:apigateway:${region}:lambda:path/2021-11-15/functions/${api_arn}/response-streaming-invocations",
+          "timeoutInMillis": 29000,
+          "responseTransferMode": "STREAM"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "At most 49152 UTF-8 bytes"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

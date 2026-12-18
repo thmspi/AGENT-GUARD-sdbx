@@ -2,13 +2,27 @@
 set -euo pipefail
 
 helpers=$(cd "$(dirname "$0")" && pwd)
+if [[ ${1:-} != --fixtures ]]; then
+  source "$helpers/report.sh"
+  log=$(mktemp)
+  trap 'status=$?; rm -f "$log" || printf "::warning::Could not remove self-check log.\n" >&2; exit "$status"' EXIT
+  fixtures() {
+    local code=0
+    bash "$helpers/self-check.sh" --fixtures > "$log" 2>&1 || code=$?
+    if (( code != 0 )); then cat "$log"; fi
+    return "$code"
+  }
+  ci_run 'Check CI helper behavior' 'From repo root: bash .github/ci/self-check.sh' fixtures
+  exit
+fi
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+trap 'status=$?; rm -rf "$scratch" || printf "::warning::Could not remove self-check scratch directory.\n" >&2; exit "$status"' EXIT
+export GITHUB_STEP_SUMMARY="$scratch/summary"
 cd "$scratch"
 git init -q
 git config user.name CI
 git config user.email ci@example.invalid
-mkdir -p frontend/docs backend docs
+mkdir -p frontend/docs backend/lambdas/stream docs
 touch frontend/app backend/app
 git add .
 git commit -qm base
@@ -23,20 +37,20 @@ bash "$helpers/checks.sh" changes "$base" HEAD |
 git mv frontend/app backend/frontend
 git commit -qm move
 bash "$helpers/checks.sh" changes "$base" HEAD |
-  jq -e '.frontend and .backend and (.infra or .workflow | not)' >/dev/null
+  jq -e '.frontend and .backend and .infra and (.workflow | not)' >/dev/null
 
 mkdir -p .github/ci
-touch .github/ci/plan-table.jq
+touch .github/ci/deployment.sh
 git add .
 git commit -qm workflow
 changes=$(bash "$helpers/checks.sh" changes HEAD^ HEAD)
-jq -e '[to_entries[] | select(.value) | .key] == ["workflow"]' <<< "$changes" >/dev/null
+jq -e '.workflow and .backend and (.frontend or .infra | not)' <<< "$changes" >/dev/null
 
 needs=$(jq -cn --arg changes "$changes" '{
   route:{result:"success",outputs:{$changes}}, secrets:{result:"success"},
-  frontend:{result:"skipped"},backend:{result:"skipped"},
-  frontend_scan:{result:"skipped"},backend_scan:{result:"skipped"},
-  infra:{result:"skipped"},workflow:{result:"success"}
+  frontend:{result:"skipped"},backend:{result:"success"},
+  frontend_scan:{result:"skipped"},
+  infra:{result:"skipped"},infra_scan:{result:"skipped"},workflow:{result:"success"}
 }')
 bash "$helpers/checks.sh" gate <<< "$needs"
 for result in failure cancelled skipped; do
@@ -47,69 +61,52 @@ for result in failure cancelled skipped; do
   fi
 done
 
+touch .github/ci/report.sh
+git add .
+git commit -qm reporting
+bash "$helpers/checks.sh" changes HEAD^ HEAD |
+  jq -e 'all(.[]; .)' >/dev/null
+
+for result in failure cancelled skipped; do
+  if jq --arg result "$result" '.backend.result = $result' <<< "$needs" |
+    bash "$helpers/checks.sh" gate; then
+    echo "Gate accepted backend result: $result" >&2
+    exit 1
+  fi
+done
+
 touch .github/ci/trivy.sh
 git add .
 git commit -qm scanner
 bash "$helpers/checks.sh" changes HEAD^ HEAD |
-  jq -e '.workflow and .frontend_scan and .backend_scan and (.frontend or .backend or .infra | not)' >/dev/null
-touch backend/uv.lock
+  jq -e '.workflow and .frontend_scan and .backend and (.frontend or .infra | not)' >/dev/null
+touch backend/lambdas/api.lock
 git add .
 git commit -qm lock
 bash "$helpers/checks.sh" changes HEAD^ HEAD |
-  jq -e '.backend and .backend_scan and (.frontend or .frontend_scan or .workflow or .infra | not)' >/dev/null
+  jq -e '.backend and .infra and (.frontend or .frontend_scan or .workflow | not)' >/dev/null
 touch frontend/Dockerfile
 git add .
 git commit -qm image
 bash "$helpers/checks.sh" changes HEAD^ HEAD |
-  jq -e '.frontend_scan and (.frontend or .backend or .backend_scan or .workflow or .infra | not)' >/dev/null
-
-table=$(jq -n '{
-  resource_changes: ([
-    ["create"], ["create"], ["update"], ["delete"],
-    ["create","delete"], ["delete","create"], ["no-op"]
-  ] | map({mode:"managed", type:"aws_example",address:"private",change:{actions: .,after:"private"}}))
-}' | jq -r -f "$helpers/plan-table.jq")
-[[ "$table" == *'Create | 2 |'* && "$table" == *'Update | 1 |'* &&
-   "$table" == *'Delete | 1 |'* && "$table" == *'Replace (delete first) | 1 |'* &&
-   "$table" == *'Replace (create first) | 1 |'* && "$table" != *private* ]]
-[[ $(jq -nr -f "$helpers/plan-table.jq") == "No managed resource changes." ]]
+  jq -e '.frontend_scan and .frontend and .infra and (.backend or .workflow | not)' >/dev/null
 
 mkdir bin
 export PATH="$scratch/bin:$PATH" GITHUB_REPOSITORY=owner/repo
 
-export fixture_sha=1111111111111111111111111111111111111111
-export fixture_branch=topic/nested/example fixture_event=push fixture_ancestry=ahead
-export fixture_environment=prod
-cat > bin/gh <<'MOCK'
+export GITHUB_REF=refs/heads/main GH_TOKEN=fixture-token GITHUB_API_URL=https://api.github.com
+cat > bin/curl <<'MOCK'
 #!/usr/bin/env bash
 set -eu
-if [[ $1 == run && $2 == download && $3 == 200 && $7 == "terraform-${fixture_operation:-plan}-$fixture_environment-1" ]]; then
-  mkdir -p "${9}"
-  echo encrypted > "${9}/plan.age"
-  hash=$(sha256sum "${9}/plan.age" | cut -d ' ' -f 1)
-  jq -n --arg sha "$fixture_sha" --arg hash "$hash" --arg env "$fixture_environment" \
-    '{$sha,environment:$env,push_run:"100",checksum:$hash,backend:$hash}' > "${9}/manifest.json"
-  if [[ -n ${fixture_operation:-} ]]; then
-    jq --arg op "$fixture_operation" '.operation = $op' "${9}/manifest.json" > "${9}/new.json"
-    mv "${9}/new.json" "${9}/manifest.json"
-  fi
-  exit
-fi
-case "$4" in
-  */actions/workflows/terraform-push.yml) echo '{"id":1}' ;;
-  */actions/workflows/terraform.yml) echo '{"id":2}' ;;
-  */actions/runs/100|*/actions/runs/200)
-    branch=$fixture_branch event=$fixture_event workflow=1
-    if [[ $4 == */200 ]]; then branch=main event=workflow_run workflow=2; fi
-    jq -n --arg branch "$branch" --arg event "$event" --arg sha "$fixture_sha" --argjson workflow "$workflow" \
-      '{workflow_id:$workflow,$event,conclusion:"success",head_repository:{full_name:"owner/repo"},
-        head_branch:$branch,head_sha:$sha,run_attempt:1}' ;;
-  */git/ref/heads/main) jq -n --arg sha "$fixture_sha" '{object:{$sha}}' ;;
-  */compare/*) jq -n --arg status "$fixture_ancestry" '{$status}' ;;
-  *) exit 1 ;;
-esac
+[[ $1 == --fail && $2 == --silent && $3 == --show-error ]]
+[[ $4 == -H && $5 == 'Authorization: Bearer fixture-token' ]]
+[[ $6 == -H && $7 == 'Accept: application/vnd.github+json' ]]
+[[ $8 == https://api.github.com/repos/owner/repo/environments/playground ]]
+[[ ${fixture_http_failure:-false} != true ]] || exit 22
+printf '%s\n' "${fixture_protection:?}"
 MOCK
-chmod +x bin/gh
+chmod +x bin/curl
+export fixture_protection='{"can_admins_bypass":false,"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User"}]}]}'
 deploy() { bash "$helpers/deployment.sh" "$@"; }
 reject() {
   if deploy "$@" >/dev/null 2>&1; then
@@ -117,24 +114,42 @@ reject() {
     exit 1
   fi
 }
-for fixture_branch in topic/nested/example develop main; do
-  [[ $(deploy source dev 100) == "$fixture_sha" ]] || exit 1
-  if [[ "$fixture_branch" != main ]]; then reject source prod 100; fi
+for GITHUB_REF in refs/heads/topic/nested/example refs/heads/develop refs/heads/main; do
+  deploy protection playground
 done
-[[ $(deploy source prod 100) == "$fixture_sha" ]] || exit 1
-deploy plan 200 prod "$scratch/download" apply | grep -qx "sha=$fixture_sha"
-reject plan 200 dev "$scratch/download" apply
-fixture_branch=feature/example reject plan 200 prod "$scratch/download" apply
-fixture_ancestry=diverged reject source prod 100
-fixture_event=pull_request reject source dev 100
-reject source dev invalid
+deploy protection playground
+reject protection invalid
+reject protection dev
+reject protection prod
+fixture_protection='{"protection_rules":[]}' reject protection playground
+fixture_protection='{"can_admins_bypass":false,"protection_rules":[{"type":"required_reviewers","reviewers":[]}]}' reject protection playground
+fixture_protection='{"can_admins_bypass":true,"protection_rules":[{"type":"required_reviewers","reviewers":[{}]}]}' reject protection playground
+fixture_protection='not-json' reject protection playground
+fixture_http_failure=true reject protection playground
+GH_TOKEN='' reject protection playground
+reject operation destroy
 
-reject operation plan
-reject operation plan-destroy
-ENABLE_DESTROY='' reject operation destroy
-ENABLE_DESTROY=false reject operation destroy
-ENABLE_DESTROY=true deploy operation destroy
-reject plan 200 prod "$scratch/download" destroy
-fixture_operation=plan-destroy reject plan 200 prod "$scratch/download" apply
-fixture_operation=plan-destroy deploy plan 200 prod "$scratch/download" destroy | grep -qx "sha=$fixture_sha"
-fixture_operation=plan-destroy fixture_branch=feature/example reject plan 200 prod "$scratch/download" destroy
+# Streaming manifests select backend checks and packaging.
+touch backend/lambdas/stream/package-lock.json
+git add .
+git commit -qm streaming
+bash "$helpers/checks.sh" changes HEAD^ HEAD |
+  jq -e '.backend and .infra and (.frontend or .frontend_scan | not)' >/dev/null
+
+# Ciphertext is checked against the trusted plan-job checksum before decryption.
+export TF_PLAN_PASSPHRASE=ci-fixture-only
+printf 'fixture bundle' > "$scratch/plain"
+deploy encrypt "$scratch/plain" "$scratch/encrypted"
+deploy decrypt "$scratch/encrypted" "$scratch/restored"
+cmp "$scratch/plain" "$scratch/restored"
+TF_PLAN_PASSPHRASE=wrong reject decrypt "$scratch/encrypted" "$scratch/rejected"
+TF_PLAN_PASSPHRASE='' reject encrypt "$scratch/plain" "$scratch/rejected"
+
+infra_needs=$(jq '.route.outputs.changes |= (fromjson | .infra = true | tojson) | .infra.result = "success" | .infra_scan.result = "success"' <<< "$needs")
+bash "$helpers/checks.sh" gate <<< "$infra_needs"
+for result in failure cancelled skipped; do
+  if jq --arg result "$result" '.infra_scan.result = $result' <<< "$infra_needs" | bash "$helpers/checks.sh" gate; then
+    echo "Gate accepted infrastructure scan result: $result" >&2
+    exit 1
+  fi
+done

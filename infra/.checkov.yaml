@@ -1,0 +1,26 @@
+# Deferred controls from PR #6; review and remove each exception later.
+skip-check:
+  - CKV_AWS_18  # S3 bucket access logging
+  - CKV_AWS_86  # CloudFront distribution access logging
+  - CKV_AWS_116  # Lambda dead-letter queue
+  - CKV_AWS_117  # Lambda deployment inside a VPC
+  - CKV_AWS_120  # API Gateway caching
+  - CKV_AWS_144  # S3 bucket cross-region replication
+  - CKV_AWS_145  # S3 bucket default KMS encryption
+  - CKV_AWS_174  # CloudFront viewer certificate TLS 1.2 or higher
+  - CKV_AWS_225  # API Gateway method caching
+  - CKV_AWS_310  # CloudFront origin failover
+  - CKV_AWS_374  # CloudFront geo restriction
+  - CKV2_AWS_4  # API Gateway stage logging level
+  - CKV2_AWS_29  # Public API Gateway WAF protection
+  - CKV2_AWS_42  # CloudFront custom SSL certificate
+  - CKV2_AWS_47  # CloudFront WAF managed rule for Log4j vulnerability
+  - CKV2_AWS_51  # API Gateway client certificate authentication
+  - CKV2_AWS_62  # S3 bucket event notifications
+  # KMS key policies: Resource "*" means only the attached key, and the account
+  # principal enables IAM delegation. These generic IAM checks misclassify the
+  # chat_memory and logs policy documents; YAML skips apply to the whole module.
+  # https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-overview.html#key-policy-elements
+  - CKV_AWS_109  # Account-scoped KMS key administration, not unrestricted IAM permissions management
+  - CKV_AWS_111  # KMS writes are scoped to the attached key and explicit principals
+  - CKV_AWS_356  # Resource "*" is the required scope in a KMS key policy

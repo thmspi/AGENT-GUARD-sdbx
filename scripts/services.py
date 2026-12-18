@@ -1,0 +1,388 @@
+"""Backend service tooling.
+
+Purpose:
+    Discover and validate backend services for CI and deployment packaging.
+
+Responsibilities:
+    - Discover backend services and validate packaging contracts.
+    - Run service checks and report CI test and mutation results.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess  # nosec B404
+import sys
+import tempfile
+import time
+
+# Reports are decoded as UTF-8 and DTD/entity declarations are rejected before parsing.
+import xml.etree.ElementTree as ET  # nosec B405
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCANNER = "aquasec/trivy:0.76.2"
+EQUIVALENT_API_MUTATIONS = {
+    "history.x_valid_id__mutmut_10": (
+        '-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",',
+        '+            r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}",',
+        "The pattern matches case-insensitively.",
+    ),
+    "http_helpers.x_history_request__mutmut_87": (
+        '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
+        '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
+        "Both falsey values allow an empty reply.",
+    ),
+    "reply.x_reply__mutmut_22": (
+        "-    stopped = False",
+        "+    stopped = None",
+        "The stream checks only the truthiness of the stop flag.",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Service:
+    path: Path
+    kind: str
+    language: str | None
+    container: bool
+
+
+def discover(root=ROOT):
+    services = []
+    names = set()
+    for kind in ("lambdas", "agentcore"):
+        directory = root / "backend" / kind
+        if not directory.is_dir():
+            raise ValueError(f"Missing service directory: {directory}")
+        for path in sorted(directory.iterdir()):
+            if path.name == ".gitkeep":
+                continue
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError(f"Expected a service directory: {path}")
+            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", path.name):
+                raise ValueError(f"Invalid service name: {path}")
+            if kind == "lambdas" and path.name in names:
+                raise ValueError(f"Duplicate Lambda artifact name: {path.name}")
+            if kind == "lambdas":
+                names.add(path.name)
+            npm = (path / "package.json").is_file()
+            python = (path / "pyproject.toml").is_file()
+            if npm != (path / "package-lock.json").is_file():
+                raise ValueError(f"npm manifest and lockfile required: {path}")
+            if python != (path / "uv.lock").is_file():
+                raise ValueError(f"Python manifest and lockfile required: {path}")
+            if npm and python:
+                raise ValueError(f"Multiple language manifests: {path}")
+            for source in path.rglob("*.py"):
+                relative = source.relative_to(path)
+                if any(
+                    part in {".venv", "node_modules", "mutants", "__pycache__"}
+                    for part in relative.parts
+                ):
+                    continue
+                if not python:
+                    raise ValueError(
+                        f"Python source requires a Python service: {source}"
+                    )
+                if relative.parts[0] not in {"src", "tests"}:
+                    raise ValueError(f"Python source must be in src or tests: {source}")
+            container = (path / "Dockerfile").is_file()
+            if kind == "agentcore" and not container:
+                raise ValueError(f"AgentCore Dockerfile required: {path}")
+            if kind == "lambdas" and not (npm or python):
+                raise ValueError(f"Unsupported Lambda package: {path}")
+            if npm:
+                manifest = json.loads((path / "package.json").read_text())
+                scripts = manifest.get("scripts", {})
+                if not all(scripts.get(name) for name in ("lint", "test", "build")):
+                    raise ValueError(
+                        f"npm lint, test and build scripts required: {path}"
+                    )
+                files = manifest.get("files")
+                if kind == "lambdas" and (
+                    not isinstance(files, list)
+                    or not files
+                    or not all(isinstance(item, str) and item for item in files)
+                ):
+                    raise ValueError(f"npm Lambda requires a files list: {path}")
+            if python and not all((path / name).is_dir() for name in ("src", "tests")):
+                raise ValueError(f"Python src and tests directories required: {path}")
+            language = "npm" if npm else "python" if python else None
+            services.append(Service(path, kind, language, container))
+    return services
+
+
+def annotation(value):
+    return str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def summary(markdown):
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        try:
+            with open(target, "a") as output:
+                output.write(markdown)
+        except OSError:
+            print(
+                "::warning::Could not append CI execution summary. See the operation log.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+
+def test_summary(name, report):
+    if not os.environ.get("GITHUB_STEP_SUMMARY"):
+        return
+    try:
+        document = Path(report).read_text(encoding="utf-8-sig")
+        if "<!DOCTYPE" in document or "<!ENTITY" in document:
+            raise ValueError(
+                "DTD/entity declarations are not permitted in test reports"
+            )
+        root = ET.fromstring(document)  # nosec B314
+    except (OSError, ValueError, ET.ParseError):
+        print(
+            "::warning::Could not read test results. See the test log.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    counts = Counter()
+    for case in root.iter("testcase"):
+        result = next(
+            (
+                label
+                for tag, label in (
+                    ("failure", "failed"),
+                    ("error", "errored"),
+                    ("skipped", "skipped"),
+                )
+                if case.find(tag) is not None
+            ),
+            "passed",
+        )
+        counts[result] += 1
+    results = (
+        " · ".join(
+            f"{counts[label]} {label}"
+            for label in ("passed", "failed", "errored", "skipped")
+            if counts[label]
+        )
+        or "No tests executed."
+    )
+    summary(f"### {name}\n\n{results}\n\n")
+
+
+@contextmanager
+def operation(name, reproduce):
+    started = time.monotonic()
+    code = 0
+    print(
+        f"::group::{annotation(name)}\nReproduce/context: {annotation(reproduce)}",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        yield
+    except BaseException as error:
+        if isinstance(error, subprocess.CalledProcessError):
+            code = error.returncode
+        elif isinstance(error, KeyboardInterrupt):
+            code = 130
+        elif isinstance(error, SystemExit) and isinstance(error.code, int):
+            code = error.code
+        else:
+            code = 1
+        if code:
+            print(
+                f"::error::{annotation(name)} failed (exit {code}). {annotation(reproduce)}",
+                file=sys.stderr,
+                flush=True,
+            )
+        raise
+    finally:
+        elapsed = time.monotonic() - started
+        status = "failure" if code else "success"
+        print(
+            f"{annotation(name)}: {status} (exit {code}, {elapsed:.3f}s)\n::endgroup::",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def run(*command, cwd=None, capture_output=False):
+    command_text = shlex.join(map(str, command))
+    directory = Path(cwd or Path.cwd())
+    reproduce = f"cd {shlex.quote(str(directory))} && {command_text}"
+    with operation(f"{directory.name}: {command_text}", reproduce):
+        try:
+            # Tool arguments are passed without shell interpolation.
+
+            result = subprocess.run(  # nosec B603
+                command, cwd=cwd, check=True, capture_output=capture_output, text=True
+            )
+        except subprocess.CalledProcessError as error:
+            if capture_output:
+                print(error.stdout or "", end="", flush=True)
+                print(error.stderr or "", end="", file=sys.stderr, flush=True)
+            raise
+        if capture_output:
+            print(result.stdout or "", end="", flush=True)
+            print(result.stderr or "", end="", file=sys.stderr, flush=True)
+        return result
+
+
+def cli(main):
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            error.returncode if error.returncode >= 0 else 128 - error.returncode
+        ) from None
+
+
+def validate(service):
+    path = service.path
+    print(f"Checking {path}", flush=True)
+    if service.language == "npm":
+        run("npm", "ci", "--prefer-offline", "--no-audit", cwd=path)
+        for task in ("lint", "test", "build"):
+            run("npm", "run", task, cwd=path)
+    if service.language == "python":
+        run("uv", "sync", "--locked", cwd=path)
+        for command in (
+            ("bandit", "-r", "src"),
+            ("ruff", "check", "."),
+            ("ruff", "format", "--check", "."),
+            ("pytest", "--cov=src", "--cov-fail-under=85"),
+            ("python", "-m", "compileall", "-q", "src"),
+        ):
+            if command[0] == "pytest":
+                with tempfile.TemporaryDirectory() as temp:
+                    report = Path(temp) / "results.xml"
+                    try:
+                        run(
+                            "uv",
+                            "run",
+                            "--locked",
+                            *command,
+                            "--junitxml",
+                            str(report),
+                            cwd=path,
+                        )
+                    finally:
+                        test_summary(f"{path.name} tests", report)
+            else:
+                run("uv", "run", "--locked", *command, cwd=path)
+    run(
+        "docker",
+        "run",
+        "--rm",
+        "-v",
+        f"{path.resolve()}:/scan:ro",
+        SCANNER,
+        "fs",
+        "--scanners",
+        "vuln",
+        "--include-dev-deps",
+        "--exit-code",
+        "1",
+        "/scan",
+    )
+    if service.container:
+        with tempfile.TemporaryDirectory() as temp:
+            image = f"agent-guard-ci-{Path(temp).name}"
+            run("docker", "build", "--platform", "linux/arm64", "-t", image, str(path))
+            run("docker", "save", image, "-o", f"{temp}/image.tar")
+            run(
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{temp}:/scan:ro",
+                SCANNER,
+                "image",
+                "--scanners",
+                "vuln",
+                "--exit-code",
+                "1",
+                "--input",
+                "/scan/image.tar",
+            )
+
+
+def mutation(service):
+    if service.language != "python":
+        return
+    path = service.path
+    mutmut = ("uv", "run", "--locked", "mutmut")
+    run("uv", "sync", "--locked", cwd=path)
+    run(*mutmut, "run", cwd=path)
+    results = run(*mutmut, "results", cwd=path, capture_output=True).stdout
+    equivalents = (
+        EQUIVALENT_API_MUTATIONS if path == ROOT / "backend/lambdas/api" else {}
+    )
+    unexpected = equivalent = 0
+    for line in results.splitlines():
+        name, _, status = line.strip().partition(": ")
+        diff = run(*mutmut, "show", name, cwd=path, capture_output=True).stdout
+        expected = equivalents.get(name) if status == "survived" else None
+        changes = tuple(
+            row
+            for row in diff.splitlines()
+            if row.startswith(("-", "+")) and not row.startswith(("--- ", "+++ "))
+        )
+        if expected and changes == expected[:2]:
+            equivalent += 1
+            print(f"Ignored equivalent mutation {name}. {expected[2]}", flush=True)
+        else:
+            unexpected += 1
+    result = (
+        f"{unexpected} unexpected mutation results"
+        if unexpected
+        else "No unexpected mutation results."
+    )
+    if equivalent:
+        result += f" {equivalent} reviewed equivalent survivors."
+    summary(f"### {path.name} mutation tests\n\n{result}\n\n")
+    if unexpected:
+        raise RuntimeError(f"Mutation survivors in {path}")
+
+
+def mutation_report(services):
+    failed = False
+    for service in services:
+        try:
+            mutation(service)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(error, file=sys.stderr, flush=True)
+            failed = True
+    if failed:
+        raise SystemExit(1)
+
+
+def main():
+    operation = sys.argv[1]
+    if operation == "test-summary" and len(sys.argv) == 4:
+        test_summary(sys.argv[2], sys.argv[3])
+        return
+    if operation not in {"check", "mutation"}:
+        raise SystemExit(
+            "Usage: services.py {check|mutation} or test-summary <name> <junit-report>"
+        )
+    items = discover()
+    if operation == "mutation":
+        mutation_report(items)
+    else:
+        for item in items:
+            validate(item)
+
+
+if __name__ == "__main__":
+    cli(main)

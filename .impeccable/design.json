@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T20:12:00Z",
+  "title": "Design System: AGENT-GUARD",
+  "extensions": {
+    "motion": [
+      {
+        "name": "feedback",
+        "value": "160ms cubic-bezier(.23,1,.32,1)",
+        "purpose": "Short interaction feedback; disabled with reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main form action.",
+      "html": "<button class=\"primary\">Sign in</button>",
+      "css": ".primary{background:#315d51;color:white;padding:12px 18px;border:0;border-radius:7px;min-height:44px;font-size:14px;font-weight:550}.primary:focus-visible{outline:3px solid #598b7c;outline-offset:4px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A quiet workspace",
+    "overview": "Light neutral surfaces, restrained green accents, and focused interactions.",
+    "keyCharacteristics": [
+      "Light",
+      "Restrained",
+      "Readable"
+    ],
+    "rules": [
+      {
+        "name": "The Honest State Rule",
+        "body": "Label demonstration replies and report interruptions.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Preserve focus visibility and reduced motion."
+    ],
+    "donts": [
+      "Do not render messages as raw HTML."
+    ]
+  }
+}

@@ -1,0 +1,73 @@
+"""API request routing.
+
+Purpose:
+    Route authenticated API requests and expose the Lambda handler.
+
+Responsibilities:
+    - Register health, identity, and chat history routes.
+    - Return sanitized responses for authorization and application failures.
+"""
+
+from aws_lambda_powertools import Logger, Tracer
+from aws_lambda_powertools.event_handler import APIGatewayRestResolver
+from aws_lambda_powertools.utilities.typing import LambdaContext
+
+import history
+from http_helpers import history_request, response
+from services import UnauthorizedError, identity
+
+logger = Logger(service="agent-guard-api")
+tracer = Tracer(service="agent-guard-api")
+app = APIGatewayRestResolver()
+
+
+@app.get("/api/v1/healthz")
+def health():
+    return response(200, {"status": "ok"})
+
+
+@app.get("/api/v1/me")
+def me():
+    try:
+        return response(200, identity(app.current_event.raw_event))
+    except UnauthorizedError:
+        return response(401, {"error": "Authentication required"})
+
+
+@app.get("/api/v1/chat/history")
+@app.post("/api/v1/chat/history")
+def chat_history():
+    event = app.current_event.raw_event
+    try:
+        user = identity(event)["id"]
+    except UnauthorizedError:
+        return response(401, {"error": "Authentication required"})
+    try:
+        if event["httpMethod"] == "GET":
+            return response(200, history.read_history(user))
+        request = history_request(event)
+        if request is None:
+            return response(400, {"error": "Invalid history request"})
+        history.write_history(user, request)
+        return response(200, {"ok": True})
+    except Exception:  # noqa: BLE001 - sanitize history errors at the API boundary
+        return response(500, {"error": "History unavailable"})
+
+
+@logger.inject_lambda_context(
+    correlation_id_path="requestContext.requestId", clear_state=True
+)
+@tracer.capture_lambda_handler(capture_response=False, capture_error=False)
+def lambda_handler(event: dict, context: LambdaContext):
+    try:
+        return app.resolve(event, context)
+    except Exception as error:  # noqa: BLE001 - sanitize all failures at the API boundary
+        logger.error("request_failed", error_type=type(error).__name__)
+        return {
+            "statusCode": 500,
+            "headers": {
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+            },
+            "body": '{"error":"Request failed"}',
+        }

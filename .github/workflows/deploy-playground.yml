@@ -1,0 +1,19 @@
+name: Deploy playground
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  deploy:
+    if: github.event.deleted != true && startsWith(github.ref, 'refs/heads/')
+    uses: ./.github/workflows/terraform.yml
+    with:
+      target: playground
+    secrets:
+      PLAN_BUNDLE_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}

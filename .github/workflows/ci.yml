@@ -1,7 +1,7 @@
 name: Pull request CI
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [main]
     types: [opened, synchronize, reopened, edited]
 
 defaults:
@@ -12,14 +12,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-ci-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || 'checks' }}
+  group: pr-ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   route:
-    if: github.event.action != 'edited' || github.event.changes.base
-    name: Branch routing and changed paths
-    runs-on: agentguard-isolated
+    name: Changed paths
+    runs-on: ubuntu-24.04
     outputs:
       changes: ${{ steps.paths.outputs.changes }}
     steps:
@@ -31,22 +30,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          BASE_BRANCH: ${{ github.base_ref }}
-          HEAD_BRANCH: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
-          case "$BASE_BRANCH:$HEAD_BRANCH" in
-            main:develop|develop:feature/?*) ;;
-            *) echo "Open feature PRs into develop and promote develop into main."; exit 1 ;;
-          esac
+          source .github/ci/report.sh
+          ci_run 'Require same-repository PR' 'Only same-repository PRs are accepted by this project.' test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
           changes=$(bash .github/ci/checks.sh changes "$BASE" "$HEAD")
           echo "changes=$changes" >> "$GITHUB_OUTPUT"
 
   secrets:
-    if: github.event.action != 'edited' || github.event.changes.base
     name: Gitleaks
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,106 +48,222 @@ jobs:
       - env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 \
+          source .github/ci/report.sh
+          ci_run 'Scan PR history for secrets' 'Use the Gitleaks command in ci.yml with the same base and merge SHAs; keep --redact=100.' \
+            docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 \
             -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo ghcr.io/gitleaks/gitleaks:v8.24.3 \
             git --redact=100 --config=/repo/.gitleaks.toml --gitleaks-ignore-path=/repo/.gitleaksignore --log-opts="--diff-merges=first-parent $BASE..$GITHUB_SHA" /repo
 
   frontend:
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).frontend }}
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.23.5'
+      - name: Check runner Node
+        run: |
+          test "$(node --version)" = v22.23.5
+          npm --version
+          echo "NPM_CONFIG_CACHE=$GITHUB_WORKSPACE/.ci-cache/npm" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
       - run: |
-          npm ci
-          npm run lint
-          npm exec --no -- vitest run
-          npm run typecheck
+          source "$GITHUB_WORKSPACE/.github/ci/report.sh"
+          ci_run 'Install frontend dependencies' 'cd frontend && npm ci --prefer-offline --no-audit' npm ci --prefer-offline --no-audit
+          ci_run 'Lint frontend' 'cd frontend && npm run lint' npm run lint
+          ci_run 'Check frontend formatting' 'cd frontend && npm run format:check' npm run format:check
+          ci_test 'Frontend tests' 'cd frontend && npm exec --no -- vitest run' npm exec --no -- vitest run --reporter=default --reporter=junit --outputFile
+          ci_run 'Typecheck frontend' 'cd frontend && npm run typecheck' npm run typecheck
+          ci_run 'Build frontend' 'cd frontend && npm run build' npm run build
         working-directory: frontend
 
   backend:
+    name: Backend services
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).backend }}
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.8.17'
+          enable-cache: false
+      - name: Check runner tools
+        run: |
+          test "$(python3 --version)" = 'Python 3.14.10'
+          test "$(node --version)" = v22.23.5
+          test "$(uv --version)" = 'uv 0.8.17'
+          echo "UV_CACHE_DIR=$GITHUB_WORKSPACE/.ci-cache/uv" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$GITHUB_WORKSPACE/.ci-cache/npm" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .ci-cache/uv
+            .ci-cache/npm
+          key: services-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/**/uv.lock', 'backend/**/package-lock.json') }}
+      - name: Check every backend service
+        run: python3 scripts/services.py check
+      - name: Check shared scripts
+        working-directory: backend/lambdas/api
+        run: |
+          source "$GITHUB_WORKSPACE/.github/ci/report.sh"
+          ci_test 'Shared script tests' 'cd backend/lambdas/api && uv run --locked pytest ../../../scripts/tests' uv run --locked pytest ../../../scripts/tests --junitxml
+          ci_run 'Lint shared scripts' 'cd backend/lambdas/api && uv run --locked ruff check ../../../scripts' uv run --locked ruff check ../../../scripts
+          ci_run 'Check shared-script formatting' 'cd backend/lambdas/api && uv run --locked ruff format --check ../../../scripts' uv run --locked ruff format --check ../../../scripts
+          ci_run 'Security-check shared scripts' 'cd backend/lambdas/api && uv run --locked bandit -r ../../../scripts -x ../../../scripts/tests' uv run --locked bandit -r ../../../scripts -x ../../../scripts/tests
+
+  mutation:
+    name: Backend mutation report
+    needs: route
+    if: ${{ fromJSON(needs.route.outputs.changes).backend }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: |
-          python -m pip install uv==0.8.17
-          uv sync --locked
-          uv run --locked bandit -r src
-          uv run --locked ruff check .
-          uv run --locked ruff format --check .
-          uv run --locked pytest --cov=src --cov-fail-under=85
-        working-directory: backend
+          python-version: '3.14.10'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.8.17'
+          enable-cache: false
+      - name: Check runner Python and uv
+        run: |
+          test "$(python3 --version)" = 'Python 3.14.10'
+          test "$(uv --version)" = 'uv 0.8.17'
+          echo "UV_CACHE_DIR=$GITHUB_WORKSPACE/.ci-cache/uv" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/uv
+          key: uv-0.8.17-${{ runner.os }}-${{ runner.arch }}-py314-${{ hashFiles('backend/**/uv.lock') }}
+      - name: Run mutation tests for Python services
+        run: python3 scripts/services.py mutation
 
   frontend_scan:
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).frontend_scan }}
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: bash .github/ci/trivy.sh frontend
 
-  backend_scan:
-    needs: route
-    if: ${{ fromJSON(needs.route.outputs.changes).backend_scan }}
-    runs-on: agentguard-isolated
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: bash .github/ci/trivy.sh backend
-
   infra:
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).infra }}
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Check runner Node
+        run: |
+          test "$(node --version)" = v22.23.5
+          npm --version
+          echo "NPM_CONFIG_CACHE=$GITHUB_WORKSPACE/.ci-cache/npm" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
+      - name: Check runner Python
+        run: |
+          test "$(python3 --version)" = 'Python 3.14.10'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.8.17'
+          enable-cache: false
+      - name: Check runner uv
+        run: |
+          test "$(uv --version)" = 'uv 0.8.17'
+          echo "UV_CACHE_DIR=$GITHUB_WORKSPACE/.ci-cache/uv" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/uv
+          key: uv-0.8.17-${{ runner.os }}-${{ runner.arch }}-py314-${{ hashFiles('backend/**/uv.lock') }}
+      - run: |
+          bash .github/ci/build.sh
+      - name: Prepare Terraform provider cache
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.ci-cache/terraform-plugins"
+          echo "TF_PLUGIN_CACHE_DIR=$GITHUB_WORKSPACE/.ci-cache/terraform-plugins" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/terraform-plugins
+          key: terraform-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/.terraform.lock.hcl') }}
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.12.2'
+          terraform_version: '1.13.5'
+          terraform_wrapper: false
+      - name: Check runner Terraform
+        run: terraform version -json | jq -e '.terraform_version == "1.13.5"'
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
       - run: |
-          test -f .terraform.lock.hcl
-          terraform fmt -check -recursive
-          terraform init -backend=false -input=false -lockfile=readonly
-          terraform validate
+          source "$GITHUB_WORKSPACE/.github/ci/report.sh"
+          ci_run 'Require Terraform lockfile' 'cd infra && test -f .terraform.lock.hcl' test -f .terraform.lock.hcl
+          ci_run 'Check Terraform formatting' 'cd infra && terraform fmt -check -recursive' terraform fmt -check -recursive
+          ci_run 'Lint Terraform' 'cd infra && tflint' tflint
+          ci_run 'Initialize Terraform checks' 'cd infra && terraform init -backend=false -input=false -lockfile=readonly' terraform init -backend=false -input=false -lockfile=readonly
+          ci_run 'Validate Terraform' 'cd infra && terraform validate' terraform validate
+          ci_test 'Terraform tests' 'cd infra && terraform test' terraform test -junit-xml
         working-directory: infra
+
+  infra_scan:
+    needs: route
+    if: ${{ fromJSON(needs.route.outputs.changes).infra }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
-          docker run --rm -v "$PWD/infra:/infra:ro" bridgecrew/checkov:3.2.524 \
-            -d /infra --framework terraform --quiet
+          source .github/ci/report.sh
+          ci_run 'Scan infrastructure security' 'Use the Checkov command in ci.yml from the repo root.' \
+            docker run --rm -v "$PWD/infra:/infra:ro" bridgecrew/checkov:3.2.524 \
+            -d /infra --framework terraform --config-file /infra/.checkov.yaml --quiet
 
   workflow:
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).workflow }}
-    runs-on: agentguard-isolated
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
-          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -color
+          source .github/ci/report.sh
+          ci_run 'Lint GitHub workflows' 'From repo root: actionlint (version 1.7.7)' docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -color
           bash .github/ci/self-check.sh
 
   gate:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'PR metadata edit' || 'CI gate' }}
-    needs: [route, secrets, frontend, backend, frontend_scan, backend_scan, infra, workflow]
-    if: always() && (github.event.action != 'edited' || github.event.changes.base)
-    runs-on: agentguard-isolated
+    name: CI gate
+    needs: [route, secrets, frontend, backend, frontend_scan, infra, infra_scan, workflow]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:

@@ -155,7 +155,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | F02 | Verify credit eligibility and baseline charges privately | — | Eligible services, expiry, pending charges, baseline confirmed | Pending | Pending | Todo | — |
 | F03 | Redeem additional credit | Explicit operation approval | Active credit and eligibility confirmed privately | Pending | Pending | Blocked | — |
 | F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | Pending | Pending | Todo | — |
-| F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Pending | Pending | Todo | — |
+| F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
 | F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
 | C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | Pending | Pending | Todo | — |
 | C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Pending | Pending | Todo | — |
@@ -339,3 +339,35 @@ dashboards, and a report separating estimated from confirmed credit application.
 - [Managed Grafana pricing](https://aws.amazon.com/grafana/pricing/)
 - [Bedrock judge datasets](https://docs.aws.amazon.com/bedrock/latest/userguide/model-evaluation-prompt-datasets-judge.html)
 - [CloudFront plan limits](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html)
+
+## F05 implementation record
+
+Task ID / owner: F05 / Codex
+Status / blocker / next action: Verification; hosted execution requires explicit CI authorization.
+Implementation: complete
+Files and contracts changed: `.github/workflows/ci.yml`, `.github/workflows/terraform.yml`, `.github/actionlint.yaml`, `scripts/tests/test_workflows.py`, `docs/CI.md`. General checks use ubuntu-24.04; packaging and deployment use ubuntu-24.04-arm. Explicit setup preserves pinned tool versions, architecture-specific caches, OIDC, protected environments, encrypted artifacts, and the required CI gate. Existing same-repository PR restriction is preserved.
+Acceptance criteria:
+- [x] Local workflow contract tests preserve gates, credential boundaries, and ARM packaging selection.
+- [ ] Equivalent gates pass on hosted runners.
+- [ ] Native ARM artifacts execute on the target runtime.
+- [ ] Queue and execution timing comparison is recorded.
+Local tests: 2026-12-18; uncommitted implement/roadmap worktree based on 78b9d6e; `backend/lambdas/api/.venv/bin/python -m pytest scripts/tests -q`: 93 passed; shared-script Ruff lint/format and Bandit passed; `bash .github/ci/self-check.sh` passed; Actionlint 1.7.7 and Gitleaks 8.24.3 passed. API regression: `.venv/bin/python -m pytest --cov=src --cov-fail-under=85` from backend/lambdas/api: 68 passed, 99.57% coverage. Initial sandbox run could not bind the integration HTTP server; the approved rerun passed. No application source changes.
+Cloud/integration tests: Pending; no workflow dispatched and no infrastructure changed.
+Negative/security tests: PR workflow assertions deny OIDC, deployment secrets and credential persistence; helper checks cover failed/skipped gates, approval restrictions and encryption failures.
+Cost impact and credit eligibility: Hosted entitlement and eligible cloud spend not verified; no paid operations performed.
+Deployment / rollback / cleanup: Review local workflow diff, obtain separate commit/push and CI authorizations, then verify hosted suites and target artifacts before retiring any runner. Rollback restores the prior workflow versions; prior runner infrastructure is retained.
+Remaining work / limitations: Hosted execution, timing comparison, target runtime verification and runner retirement approval remain pending. F05 is not Done. All other delivery tasks retain their previous status.
+
+## Playground deployment configuration update
+
+The sandbox now uses one protected GitHub environment, `playground`, for both plan and apply, with deployments allowed from any branch. The branch model is `main` plus short-lived `feature/<topic>` branches; PRs target main. This supersedes older dev/prod workflow instructions for the sandbox only. Legacy Terraform fixtures and existing AWS resources remain unchanged.
+
+The original deployment failure was the missing plan encryption secret, before OIDC authentication. Playground now has a private encryption secret, deployment variables and manual approval protection with administrator bypass disabled. The externally managed deployment role trusts the sandbox's exact immutable playground subject while retaining original-repository trust. State is isolated at `playground/terraform.tfstate`; no state or infrastructure mutation has been performed. The role still has its existing AdministratorAccess policy; workflow plan sessions request read-only restrictions.
+
+Local verification on 2026-12-18: 93 shared-script tests; Ruff lint/format and Bandit; Bash helper self-check; Actionlint 1.7.7; Gitleaks 8.24.3; deployment packaging build; Terraform 1.13.5 format, validation and mocked tests including playground isolation. Hosted planning, application runtime verification and actual apply remain pending. Docker-based scans and TFLint were not run locally. No completion status is claimed for cloud acceptance.
+
+## Automatic read-only planning update
+
+Planning no longer references a GitHub environment and therefore starts automatically on branch pushes. Only apply uses the protected playground environment. Repository planning variables point to a dedicated read-only role; that role trusts this repository's immutable branch subjects only, while the deployment role retains its protected environment trust. Both jobs use the new repository PLAN_BUNDLE_PASSPHRASE secret through the existing runtime encryption helper. Older environment secrets remain available to pending older runs.
+
+Local validation on 2026-12-18: 94 shared-script tests passed, including automatic planning, apply protection, separate roles and matching encryption-secret regressions; Ruff, Bandit, Bash self-check, Actionlint and Gitleaks passed. No Terraform resource definitions or application code changed in this update. Hosted automatic-plan verification remains pending until the pushed run completes; no apply approval is issued by this change.

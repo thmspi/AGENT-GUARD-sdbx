@@ -1,0 +1,13 @@
+#!/bin/sh
+# Lambda runtime bootstrap.
+#
+# Purpose:
+#   Launch the API handler with the bundled Python runtime.
+#
+# Responsibilities:
+#   - Configure Python and shared library paths for the Lambda package.
+#   - Replace the shell with the Lambda Runtime API process.
+
+export PYTHONHOME="$LAMBDA_TASK_ROOT/python-runtime"
+export LD_LIBRARY_PATH="$PYTHONHOME/lib:${LD_LIBRARY_PATH:-}"
+exec "$PYTHONHOME/bin/python3.14" "$LAMBDA_TASK_ROOT/runtime.py"

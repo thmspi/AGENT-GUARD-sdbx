@@ -1,0 +1,34 @@
+[project]
+name = "agent-guard-api"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "aws-lambda-powertools[tracer]>=3.0,<4",
+    "boto3>=1.40,<2",
+]
+
+[dependency-groups]
+dev = [
+    "bandit>=1.8",
+    "mutmut>=3.9,<4",
+    "ruff>=0.11",
+    "pytest>=8",
+    "pytest-cov>=6",
+]
+
+[tool.mutmut]
+source_paths = ["src/"]
+pytest_add_cli_args_test_selection = ["tests/"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src"]
+
+[tool.coverage.report]
+fail_under = 85
+
+[tool.ruff]
+target-version = "py314"
