@@ -22,10 +22,21 @@ Les références `EF`, `D` et `CV` assurent la traçabilité avec les documents 
 
 ## Architecture et contrats
 
-1. La CLI transmet une requête textuelle et un JWT Cognito à AgentCore Runtime. Le runtime authentifie la requête et fournit le jeton à l’adaptateur MCP hors du contexte du modèle. L’identité et le choix de configuration proviennent respectivement du contexte authentifié et du déploiement.
+1. L’interface web transmet le jeton ID Cognito à API Gateway, qui le valide. Lambda exige une identité authentifiée et transmet le jeton original à AgentCore Runtime par HTTPS avec un en-tête Bearer. L’autoriseur JWT natif de Runtime vérifie la signature, l’émetteur du pool, l’expiration, l’audience du client web et `token_use == id` avant l’exécution de l’agent. La CLI peut utiliser un jeton conforme pour appeler le point d’entrée Runtime. L’identité et le choix de configuration proviennent respectivement du contexte authentifié et du déploiement ; aucune identité fournie dans le corps ne remplace le principal authentifié.
 2. Le service Python héberge un orchestrateur Strands et deux agents Strands spécialisés, recherche et analyse, utilisant des modèles Bedrock. L’orchestrateur décompose la demande, délègue aux spécialistes autorisés puis synthétise leurs résultats. L’adaptateur Bedrock Guardrails contrôle l’entrée de chaque invocation de modèle, les sorties des spécialistes avant transmission et la réponse finale avant restitution. Une intervention bloque le passage concerné. Une erreur de contrôle interrompt ce passage et remonte comme erreur de service.
 3. Les spécialistes demandent des appels MCP via AgentCore Gateway. Le Gateway authentifie le JWT et AgentCore Policy évalue chaque appel en Cedar, en mode `ENFORCE`. Le refus par défaut s’applique aux combinaisons absentes de la matrice. Seul le Gateway peut invoquer la cible Lambda des outils. La cible valide les arguments avant toute lecture.
 4. Les adaptateurs produisent des événements corrélés pour l’évaluation. Le rapport reprend les métadonnées de décision et de performance. Les journaux applicatifs et les artefacts CI excluent les jetons, les prompts, le contenu des documents et les identifiants personnels. Vérifier aussi la configuration des journaux managés avant la démonstration.
+
+Le jeton n’est actuellement transmis ni au conteneur de l’agent ni aux messages du
+modèle. La transmission contrôlée vers l’adaptateur MCP/Gateway reste à livrer
+avec C02, hors du contexte du modèle et avec les permissions d’origine. Un jeton
+valide peut appeler directement le point d’entrée public Runtime : cela ne garantit
+pas un passage par l’API. X07 doit couvrir ce chemin ; les contrôles de propriété,
+de permissions utilisateur et d’outils restent obligatoires avant leur activation.
+La recette cloud doit vérifier le refus avant toute invocation du modèle pour un
+jeton absent, expiré, falsifié, d’un autre pool ou client, ou de mauvais type, ainsi
+que pour un appel IAM seul. Ces preuves restent à obtenir après un déploiement
+Terraform approuvé ; les tests locaux ne prouvent pas le contrôle natif déployé.
 
 ### Architecture multi-agents obligatoire
 

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from http_helpers import request_body, valid_text
 from main import lambda_handler
 from reply import reply
-from services import UnauthorizedError, identity
+from services import UnauthorizedError, bearer_token, identity
 
 
 def frame(name, data):
@@ -29,6 +29,7 @@ def stream_response(event):
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
     try:
         identity(event)
+        token = bearer_token(event)
     except UnauthorizedError:
         return (
             401,
@@ -52,7 +53,7 @@ def stream_response(event):
 
     def events():
         try:
-            for text in reply(message):
+            for text in reply(message, token):
                 yield frame("delta", {"text": text})
             yield frame("done", {})
         except Exception:  # noqa: BLE001 - sanitize errors after streaming begins

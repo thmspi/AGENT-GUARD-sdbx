@@ -1,48 +1,64 @@
-"""Bedrock chat response streaming.
+"""Safety-checked AgentCore replies.
 
 Purpose:
-    Stream chat replies from the configured Bedrock inference profile.
+    Connect authenticated chat requests to the deployed Strands Runtime.
 
 Responsibilities:
-    - Invoke the configured Bedrock profile for streamed chat replies.
-    - Validate stream completion and close model response streams.
+    - Invoke only the deployment-selected Runtime endpoint using the caller's Cognito bearer token.
+    - Isolate requests in fresh sessions and validate bounded JSON replies.
+    - Withhold all text on failed responses and close response streams.
 """
 
+import http.client
+import json
 import os
-from functools import lru_cache
+from contextlib import closing
+from urllib.parse import quote_plus, urlencode
+from uuid import uuid4
 
-import boto3
-
-
-@lru_cache
-def client():
-    return boto3.client("bedrock-runtime")
+from http_helpers import valid_text
 
 
-def reply(message):
-    result = client().converse_stream(
-        modelId=os.environ["BEDROCK_INFERENCE_PROFILE_ARN"],
-        messages=[{"role": "user", "content": [{"text": message}]}],
-        inferenceConfig={"maxTokens": 2048},
-    )
-    stopped = False
-    stream = result["stream"]
+def reply(message, token):
+    conn = http.client.HTTPSConnection(os.environ["AGENTCORE_RUNTIME_HOST"], timeout=3)
     try:
-        for event in stream:
-            text = event.get("contentBlockDelta", {}).get("delta", {}).get("text")
-            if text:
-                yield text
-            if "messageStop" in event:
-                if event["messageStop"]["stopReason"] not in {
-                    "end_turn",
-                    "max_tokens",
-                    "stop_sequence",
-                }:
-                    raise ValueError("Model response interrupted")
-                stopped = True
-            if any(key.endswith("Exception") for key in event):
-                raise ValueError("Model stream failed")
-        if not stopped:
-            raise ValueError("Incomplete model response")
+        conn.connect()
+        conn.sock.settimeout(50)
+        path = (
+            "/runtimes/"
+            + quote_plus(os.environ["AGENTCORE_RUNTIME_ARN"])
+            + "/invocations?"
+            + urlencode({"qualifier": os.environ["AGENTCORE_RUNTIME_ENDPOINT"]})
+        )
+        conn.request(
+            "POST",
+            path,
+            body=json.dumps({"prompt": message}).encode(),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": str(uuid4()),
+            },
+        )
+        with closing(conn.getresponse()) as stream:
+            if (
+                stream.status != 200
+                or stream.getheader("Content-Type", "").partition(";")[0].strip()
+                != "application/json"
+            ):
+                raise ValueError("Runtime response failed")
+            # JSON may escape each UTF-8 character; cap the envelope before decoding.
+            body = stream.read(1300001)
+            if len(body) > 1300000:
+                raise ValueError("Runtime response too large")
+            value = json.loads(body)
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"reply"}
+                or not valid_text(value["reply"], 200 * 1024)
+            ):
+                raise ValueError("Invalid Runtime response")
+            yield value["reply"]
     finally:
-        stream.close()
+        conn.close()

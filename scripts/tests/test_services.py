@@ -163,11 +163,17 @@ def test_agentcore_build_and_scan(tmp_path, monkeypatch, temporary_name):
 @pytest.mark.parametrize(
     ("mutant", "status", "new_value", "service_path", "ignored"),
     [
-        ("reply.x_reply__mutmut_22", "survived", "None", "api", True),
-        ("reply.x_reply__mutmut_22", "survived", "True", "api", False),
-        ("reply.x_reply__mutmut_22", "no tests", "None", "api", False),
-        ("reply.x_reply__mutmut_23", "survived", "None", "api", False),
-        ("reply.x_reply__mutmut_22", "survived", "None", "mock", False),
+        ("http_helpers.x_history_request__mutmut_87", "survived", "None", "api", True),
+        ("http_helpers.x_history_request__mutmut_87", "survived", "True", "api", False),
+        ("http_helpers.x_history_request__mutmut_87", "no tests", "None", "api", False),
+        ("http_helpers.x_history_request__mutmut_88", "survived", "None", "api", False),
+        (
+            "http_helpers.x_history_request__mutmut_87",
+            "survived",
+            "None",
+            "mock",
+            False,
+        ),
     ],
 )
 def test_mutation_ignores_only_reviewed_survivors(
@@ -176,8 +182,9 @@ def test_mutation_ignores_only_reviewed_survivors(
     path = services.ROOT / "backend/lambdas" / service_path
     service = services.Service(path, "lambdas", "python", False)
     diff = (
-        f"# {mutant}: {status}\n--- src/reply.py\n+++ src/reply.py\n"
-        f"@@ -1 +1 @@\n-    stopped = False\n+    stopped = {new_value}\n"
+        f"# {mutant}: {status}\n--- src/http_helpers.py\n+++ src/http_helpers.py\n"
+        '@@ -1 +1 @@\n-        or not valid_text(t.get("reply"), 200 * 1024, False)\n'
+        f'+        or not valid_text(t.get("reply"), 200 * 1024, {new_value})\n'
     )
 
     def run(*command, **kwargs):

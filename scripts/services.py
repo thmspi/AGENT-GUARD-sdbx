@@ -37,11 +37,6 @@ EQUIVALENT_API_MUTATIONS = {
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",
     ),
-    "reply.x_reply__mutmut_22": (
-        "-    stopped = False",
-        "+    stopped = None",
-        "The stream checks only the truthiness of the stop flag.",
-    ),
 }
 
 

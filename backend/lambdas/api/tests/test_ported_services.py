@@ -1,11 +1,11 @@
-"""Ported services tests.
+"""Chat history service tests.
 
 Purpose:
-    Verify identity validation, Bedrock replies, and history service behavior.
+    Verify user-partitioned chat history storage and retrieval.
 
 Responsibilities:
     - Verify history partitioning, pagination, and conversation updates.
-    - Check identity validation and Bedrock stream completion and cleanup.
+    - Check database configuration and reject invalid history identifiers.
 """
 
 from unittest.mock import MagicMock, patch
@@ -15,7 +15,6 @@ import pytest
 from boto3.dynamodb.conditions import Attr, Key
 
 import history
-import reply
 
 ID = "01234567-89ab-cdef-0123-456789abcdef"
 OTHER_ID = "fedcba98-7654-3210-fedc-ba9876543210"
@@ -184,66 +183,3 @@ def test_invalid_history_identifiers():
         history.list_turns("alice", "bad")
     with pytest.raises(ValueError, match="^Missing user identity$"):
         history.query("", "CONV#")
-
-
-class Stream(list):
-    def close(self):
-        self.closed = True
-
-
-# Verify reply streams and closes.
-@pytest.mark.parametrize("stop_reason", ["end_turn", "max_tokens", "stop_sequence"])
-def test_reply_streams_and_closes(monkeypatch, stop_reason):
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "profile")
-    stream = Stream(
-        [
-            {"contentBlockDelta": {"delta": {"text": "hi"}}},
-            {"messageStop": {"stopReason": stop_reason}},
-        ]
-    )
-    with patch("reply.client") as client:
-        client.return_value.converse_stream.return_value = {"stream": stream}
-        assert list(reply.reply("hello")) == ["hi"]
-        assert stream.closed
-        client.return_value.converse_stream.assert_called_once_with(
-            modelId="profile",
-            messages=[{"role": "user", "content": [{"text": "hello"}]}],
-            inferenceConfig={"maxTokens": 2048},
-        )
-
-
-# Verify the cached reply client uses Bedrock Runtime.
-def test_reply_client():
-    reply.client.cache_clear()
-    with patch("reply.boto3.client") as client:
-        assert reply.client() == client.return_value
-        client.assert_called_once_with("bedrock-runtime")
-    reply.client.cache_clear()
-
-
-# Verify reply rejects incomplete or failed streams.
-@pytest.mark.parametrize(
-    ("events", "error"),
-    [
-        ([], "Incomplete model response"),
-        (
-            [{"messageStop": {"stopReason": "guardrail_intervened"}}],
-            "Model response interrupted",
-        ),
-        (
-            [
-                {"messageStop": {"stopReason": "end_turn"}},
-                {"internalServerException": {}},
-            ],
-            "Model stream failed",
-        ),
-    ],
-)
-def test_reply_rejects_incomplete_or_failed_streams(monkeypatch, events, error):
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "profile")
-    stream = Stream(events)
-    with patch("reply.client") as client:
-        client.return_value.converse_stream.return_value = {"stream": stream}
-        with pytest.raises(ValueError, match=f"^{error}$"):
-            list(reply.reply("hello"))
-    assert stream.closed

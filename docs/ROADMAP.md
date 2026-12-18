@@ -17,7 +17,8 @@ over newer work.
 
 The application currently uses React, Cognito, API Gateway, a custom Python Lambda
 streaming runtime, direct Bedrock generation, and DynamoDB history. The monitor is
-illustrative. AgentCore is not implemented in the inspected source. API Gateway
+illustrative. PR #3 added a local Strands Runtime foundation; the deployment
+implementation below connects it to the API but still needs cloud acceptance. API Gateway
 and Lambda already enable active X-Ray tracing, but the streaming path bypasses
 the decorated buffered handler.
 
@@ -37,8 +38,11 @@ the existing service discovery contract: `src/`, `tests/`, `pyproject.toml`,
 
 The API derives identity from verified Cognito claims and checks conversation
 ownership before invocation. Neither a client-provided actor identifier nor model
-output determines ownership. Only authorized backend principals invoke Runtime.
-Keep credentials and authorization context outside model messages.
+output determines ownership. Runtime independently validates the original Cognito ID token against the trusted
+user pool, web-client audience and token use. Keep credentials and authorization
+context outside model messages. JWT acceptance does not enforce API-only routing;
+cover the direct Runtime endpoint in X07 and enforce user/ownership permissions
+before enabling protected tools or persistent memory.
 
 Use the supported Strands AgentCore memory session manager. Reuse conversation
 UUIDs as session identifiers and derive actor identity from authenticated context.
@@ -235,7 +239,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
-| X07 | Protect direct API endpoint | X06 | Equivalent applicable WAF protection on bypass path | Pending | Pending | Todo | — |
+| X07 | Protect direct API and Runtime endpoints | X06, C01 | Equivalent applicable edge protections on API and JWT-authenticated Runtime bypass paths; neither bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
 | X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
@@ -519,3 +523,54 @@ On 2026-12-18, PR #3's mutation report completed but found 22 surviving mutation
 The follow-up adds these regressions without changing application code, mutation configuration, exclusions or equivalence rules. Runtime tests now pass 63 cases with 100% full-source line coverage. `mutmut run --max-children 2` detects all 253 mutations with zero survivors, timeouts or untested mutations; the same `scripts.services.mutation` wrapper used by CI reports no unexpected results. The 100 shared tests, Ruff lint/format, Bandit, Bash helper self-check, Gitleaks and diff check pass. An initial shared-test attempt used the restored host's system Python 3.9; rerunning with the pinned Python 3.14.10 environment passes. Hosted verification of this follow-up remains pending.
 
 The runner plan in deployment run 50273024899 reported "No changes. Your infrastructure matches the configuration." This was expected for the current PR: it changes no Terraform definitions, and no resource under `infra/` references the packaged AgentCore image. Packaging an image does not provision ECR, an AgentCore Runtime or endpoint, execution/invocation permissions, guardrail resources, or API integration. These C01/C03 deployment steps remain unfinished; this plan is not evidence that the new service is deployed. No infrastructure or state changes are made by this test fix.
+
+
+## C01 Runtime deployment and API integration
+
+Task ID / owner: C01 / Codex
+Status / next action: In progress; review the feature's runner plan and approve deployment separately, then verify the real authenticated UI and rollback.
+
+The implementation now manages ECR, image/safety encryption, a published Bedrock Guardrail, a Cognito JWT-authenticated AgentCore Runtime, encrypted default/live logs and a version-pinned live endpoint. Terraform apply publishes the exact plan-bundled ARM64 archive before creating/updating Runtime. Its immutable image-ID tag is verified against the registry manifest's configuration digest. Planning remains read-only. No bootstrap apply, targeted apply, external image push or rebuild-on-apply is required.
+
+The API invokes the configured live endpoint with a fresh server-created session, validates the bounded JSON response, and emits only safety-checked answer text. Lambda no longer receives direct model permissions; those move to Runtime. Cognito validation occurs at both API Gateway and Runtime. The original ID token is forwarded only as an HTTPS Bearer credential; it is not sent to the agent container or model input. No caller-supplied identity, session, model or permission field is forwarded. Existing DynamoDB archive behavior is preserved. Persistent memory and conversation/session ownership binding are not enabled by this change and remain required under C04/C08.
+
+Local evidence (2026-12-18): real frontend/Lambda/ARM64 container packaging passes; API coverage and mutation checks, publisher security regressions, offline Terraform assertions and static checks are recorded in the accompanying PR description. These tests use synthetic data and mocked AWS; they do not prove cloud IAM, Guardrail availability, Runtime startup or UI behavior. No infrastructure/state mutation or paid invocation was performed locally.
+
+Rollout/rollback and cleanup: see the [Runtime deployment instructions](../backend/agentcore/chat/README.md#approved-deployment). The first migration can briefly interrupt chat while model permissions transfer. Images and published Guardrail versions remain available for rollback and need approved cleanup. Slow invocations fail the bounded API wait; full lifecycle streaming, cancellation and idempotency remain C08. C01/C03 cloud checks and all C10 architecture requirements remain open. The delivery is incomplete.
+
+Initial local checks before the Cognito follow-up: 123 shared-script tests passed; 82 API tests passed with 99.57% full-source coverage. API mutation reporting reviewed 871 mutations: 869 detected, two unchanged, previously documented equivalents, zero unexpected results. Ruff lint/format, Bandit, Actionlint 1.7.7, TFLint 0.66.0, Terraform 1.13.5 format/validation and all three offline mock-provider tests pass. Checkov 3.2.524 reports 238 passed, zero failed and one existing exception; Trivy 0.76.2 reports no API dependency or saved Runtime image vulnerabilities. Gitleaks and Bash helper checks pass. The final complete deployment build succeeds. No remote CI run was dispatched, rerun or approved.
+
+
+## C01 Cognito Runtime authorization follow-up
+
+Runtime inbound authentication changes from IAM SigV4 to the native Cognito JWT
+authorizer. Terraform pins the user-pool discovery URL, web-client audience and
+`token_use == id`; the existing frontend already uses ID tokens. Lambda forwards
+the original API credential over direct HTTPS without redirects, retries or IAM
+fallback, and sends no token or caller-supplied identity into model input. The
+obsolete Lambda IAM invocation grant is removed. API claims remain required.
+
+Local regressions cover credential normalization and ambiguity, header injection,
+size limits, HTTPS endpoint/session construction, token forwarding, HTTP denial,
+redirect refusal, bounded reads/timeouts, sanitized failures and cleanup. Offline
+Terraform tests verify the issuer/audience/token-use configuration. Real valid,
+expired, forged, wrong-pool/audience/token-use and IAM-only invocation tests remain
+pending until a reviewed runner deployment and explicit cloud-test authorization.
+No infrastructure apply or paid invocation is performed by this implementation.
+
+A valid token can invoke the public Runtime directly. C02/C04/C08 business
+permissions and ownership checks, X07 equivalent endpoint protection, and retiring
+old Runtime endpoints/versions remain required; authentication alone does not
+satisfy them. See the [Runtime authorization instructions](../backend/agentcore/chat/README.md#cognito-authorization-boundary)
+for rollout and pending verification. The delivery remains incomplete.
+
+
+Cognito follow-up evidence (2026-12-18, implementation commit `8df57e6`): 120
+shared-script tests and 123 API tests pass; API full-source coverage is 99.61%.
+Mutation reporting detects 958 of 960 mutations, with only the two previously
+reviewed equivalents in unchanged helpers. Ruff, Bandit, Gitleaks, Actionlint,
+Bash helper checks, full artifact packaging, Terraform format/validation, three
+offline tests and TFLint pass. Checkov reports 228 passed, zero failed and one
+existing exception; the API dependency scan has no vulnerabilities.
+[Hosted CI](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/50303115285)
+passes. Native cloud authorization checks and deployment approval remain pending.
