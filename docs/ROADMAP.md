@@ -10,10 +10,10 @@ CloudFront/custom WAF, browser, code interpreter, RAG, SQL, graph, online
 evaluation, model/cache comparisons, and episodic-memory experiments. Target USD 200 of additional eligible credit
 consumption through useful experiments; avoiding cash charges takes precedence.
 
-The inspected application baseline is `develop` at `78b9d6e`. The current `main`
-checkout contains documentation and CI scaffolding, not that application. Recheck
-the integration branch before implementation. Do not copy application files from
-an older branch over newer work.
+The application baseline from `develop` at `78b9d6e` was integrated into `main`
+by PR #1 at `07e8f5f`. Continue from the merged `main` on `feature/<topic>` branches.
+Recheck the integration branch before implementation; do not copy older files
+over newer work.
 
 The application currently uses React, Cognito, API Gateway, a custom Python Lambda
 streaming runtime, direct Bedrock generation, and DynamoDB history. The monitor is
@@ -203,12 +203,12 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | F01 | Publish linked specification/backlog | — | All capabilities mapped; links and diff checked | Complete | Pending | Verification | Specification updated; diff, CI helper and tracker checks pass; linked SPEC has pre-existing missing file |
 | F02 | Verify credit eligibility and baseline charges privately | — | Eligible services, expiry, pending charges, baseline confirmed | Pending | Pending | Todo | — |
 | F03 | Redeem additional credit | Explicit operation approval | Active credit and eligibility confirmed privately | Pending | Pending | Blocked | — |
-| F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | Pending | Pending | Todo | — |
+| F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | In progress | In progress | In progress | Owner: Codex; Python/Strands/ARM compatibility verified locally; remaining provider and cloud checks pending |
 | F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
 | F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
-| C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | Pending | Pending | Todo | — |
+| C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | In progress | In progress | In progress | Owner: Codex; HTTP service and immutable image packaging implemented; provisioning and API integration pending |
 | C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Pending | Pending | Todo | — |
-| C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Pending | Pending | Todo | — |
+| C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; local input/output blocking and failure tests pass; deployed verification pending |
 | C04 | Short-term memory | C01 | Persistent recall and ownership/isolation tests | Pending | Pending | Todo | — |
 | C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
 | C06 | Memory deletion/reset | C05 | Retrieval revoked; delayed extraction and retries tested | Pending | Pending | Todo | — |
@@ -448,3 +448,65 @@ Negative/security tests: Required scenarios specified above and in the integrati
 Cost impact and credit eligibility: No AWS resources or paid calls added; reprice aggregate orchestrator/specialist usage under F02/F06 before approved experiments.
 Deployment / rollback / cleanup: Requirements-only change; deployment approval rules remain unchanged. No infrastructure or state changes and no cloud cleanup required.
 Remaining work / limitations: C10 is not implemented or Done. In-process orchestration is mandatory; separate Runtime deployments and A2A transport remain optional.
+
+
+## Runtime service implementation records
+
+Task ID / owner: F04 / Codex
+Status / blocker / next action: In progress; finish region/access, ADOT, Terraform and Grafana compatibility checks before provisioning.
+Implementation: in progress
+Files and contracts changed: `backend/agentcore/chat/pyproject.toml`, `uv.lock`, Dockerfile. Local/CI tooling remains Python 3.14.10. The Runtime image uses the patched Wolfi Python 3.14.11 package; Strands 1.70.0, Starlette 1.10.0 and uv 0.8.17 resolve and run on ARM64. Container bases are pinned to public registry digests.
+Acceptance criteria:
+- [x] Python/SDK and ARM container compatibility verified locally.
+- [ ] Deployed region/model access verified for the new service.
+- [ ] ADOT, Terraform resources and Grafana plugins verified.
+Local tests: 2026-12-18; feature/agentcore-runtime based on merged main 07e8f5f; locked container dependency installation and synthetic real-SDK invocation pass.
+Cloud/integration tests: Pending; no paid model calls or new resource provisioning performed.
+Negative/security tests: Installed Strands content redaction verified for message, system-instruction and tool attributes; automatic context tools disabled and absence verified by the synthetic model.
+Cost impact and credit eligibility: No new AWS costs; eligibility still requires F02.
+Deployment / rollback / cleanup: No infrastructure change. Image publication and Runtime provisioning require reviewed runner plans and approvals.
+Remaining work / limitations: F04 is not Done; remaining compatibility checks are prerequisites for cloud deployment.
+
+Task ID / owner: C01 / Codex
+Status / blocker / next action: In progress; implement Terraform ECR/Runtime provisioning and authenticated API integration.
+Implementation: in progress
+Files and contracts changed: `backend/agentcore/chat/`, `scripts/build.py`, packaging regressions, and backend CI runner selection. HTTP `/ping` and `/invocations` implement bounded prompts and buffered responses. A fresh agent is created per request. Image archives are saved by inspected immutable ARM64 ID and checksummed inside the existing encrypted plan bundle. Backend container checks now use a native ARM runner.
+Acceptance criteria:
+- [ ] Authenticated UI round trip through deployed Runtime.
+- [x] Local container health without credentials or network access.
+- [ ] Deployed health and rollback exercised.
+Local tests: 2026-12-18; feature/agentcore-runtime working tree based on 07e8f5f; 52 Runtime tests pass with 100% full-source coverage; 100 shared tooling tests pass; Ruff, Bandit, Bash self-check, Actionlint and Gitleaks pass. Pinned ARM image build succeeds; non-root/read-only/no-network container verifies health, invalid input and fail-closed invocation. Final verification evidence is recorded below.
+Cloud/integration tests: Pending; existing API generation path remains unchanged and new service is not yet deployed.
+Negative/security tests: Reject actor/model/tools/messages overrides, oversized or malformed UTF-8 input, malformed/interrupted/oversized model replies; create agents without automatic context tools or tool-directory loading. Real Strands loop test proves request histories are isolated and content is not printed. Packaging rejects non-ARM images and mutable image references; approved bundle round-trip preserves exact image archive.
+Cost impact and credit eligibility: Local synthetic tests only; no new paid AWS resources or invocations.
+Deployment / rollback / cleanup: Provision ECR/Runtime through Terraform on protected approved runners, then publish the exact reviewed image and wire API ownership checks. Preserve previous image digest and API configuration for rollback. No AWS cleanup required by this code change.
+Remaining work / limitations: No IAM inbound Runtime provisioning or authenticated API adapter yet. No persistent memory. Full streaming/idempotency/cancellation remains C08. C01 is not Done.
+
+Task ID / owner: C03 / Codex
+Status / blocker / next action: Verification; run deployed input/output checks after approved C01 provisioning and integration.
+Implementation: complete
+Files and contracts changed: `backend/agentcore/chat/src/safety.py`, HTTP invocation ordering and synthetic safety regressions. Shared decision contract is allowed/blocked/service_error. Deployment selects a published Bedrock guardrail; input checks precede agent creation and output checks precede all answer disclosure.
+Acceptance criteria:
+- [x] Input blocks prevent generation.
+- [x] Output blocks prevent disclosure.
+- [x] Missing configuration, malformed verdicts and outages fail closed.
+- [ ] Deployed behavior verified through the authenticated application.
+Local tests: 2026-12-18; 52 Runtime tests including both passage sources, blocked/error outcomes, missing/empty configuration, unpublished versions and timeout errors; 100% coverage across all service source.
+Cloud/integration tests: Pending; no model or guardrail API calls made.
+Negative/security tests: Error responses contain no provider exception details or unchecked passages. Safety service errors remain distinct from policy blocks. Missing guardrail never enables unprotected generation.
+Cost impact and credit eligibility: Real guardrail and model usage must be priced and approved under F02/F06; none incurred locally.
+Deployment / rollback / cleanup: Keep the existing application path until approved Runtime deployment and end-to-end verification. Rollback restores its prior API configuration.
+Remaining work / limitations: Hosted Llama Guard switching remains X05. Cloud acceptance and the complete delivery remain open.
+
+
+### Final local verification for the Runtime feature
+
+2026-12-18, feature/agentcore-runtime working tree based on 07e8f5f:
+
+- 52 Runtime tests pass with 100% full-source line coverage, including real Strands orchestration with a synthetic model stream; 100 shared script tests pass.
+- Ruff lint/format, Bandit, Bash helper self-check, Actionlint 1.7.7 and Gitleaks 8.24.3 pass.
+- Complete deployment build succeeds and archives the exact inspected ARM image. The final non-root, read-only, no-network container passes health, fail-closed HTTP invocation and synthetic Strands orchestration on Python 3.14.11.
+- Trivy 0.76.2 dependency and image scans pass with zero findings. Initial Debian and Alpine image scans failed; the final pinned Wolfi base and patched Python package resolve those findings. No ignore rules or severity reductions were added.
+- Checkov 3.2.524 Dockerfile scan passes 65 checks with zero failures or skips; this scan is now part of the required infrastructure scan job.
+- Terraform 1.13.5 format, backend-disabled initialization, validation and all three mocked tests pass. No Terraform resource definitions changed and no remote state operation was performed.
+- Hosted checks for this feature, real AWS Runtime/guardrail behavior and the authenticated UI round trip remain pending. Optional mutation testing was not run locally. F04/C01 remain In progress; C03 remains Verification and the complete delivery remains incomplete.

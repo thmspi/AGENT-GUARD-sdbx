@@ -4,7 +4,7 @@ Purpose:
     Build immutable deployment inputs from the checked-out commit.
 
 Responsibilities:
-    - Build frontend, OpenAPI, and Lambda deployment artifacts.
+    - Build frontend, OpenAPI, Lambda, and AgentCore deployment artifacts.
     - Package locked dependencies and the custom Python runtime.
 """
 
@@ -194,6 +194,36 @@ def npm_package(service, stage, temporary):
     shutil.rmtree(stage / "node_modules/.bin", ignore_errors=True)
 
 
+def container_package(service, output):
+    target = output / "agentcore" / service.path.name
+    target.mkdir(parents=True)
+    tag = f"agent-guard-build-{service.path.name}"
+    run("docker", "build", "--platform", "linux/arm64", "-t", tag, str(service.path))
+    result = run("docker", "image", "inspect", tag, capture_output=True)
+    image = json.loads(result.stdout)[0]
+    if (
+        image["Os"] != "linux"
+        or image["Architecture"] != "arm64"
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", image["Id"])
+    ):
+        raise ValueError(f"Invalid AgentCore image: {service.path}")
+    archive = target / "image.tar"
+    run("docker", "save", image["Id"], "--output", str(archive))
+    with archive.open("rb") as source:
+        checksum = hashlib.file_digest(source, "sha256").hexdigest()
+    (target / "image.json").write_text(
+        json.dumps(
+            {
+                "image_id": image["Id"],
+                "platform": "linux/arm64",
+                "archive_sha256": checksum,
+            },
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
 def main():
     output = ROOT / "artifacts"
     frontend = output / "frontend"
@@ -204,7 +234,12 @@ def main():
             shutil.rmtree(frontend)
         shutil.copytree(ROOT / "frontend/dist", frontend)
     for service in discover(ROOT):
-        if service.kind != "lambdas":
+        if service.kind == "agentcore":
+            with operation(
+                f"Archive AgentCore {service.path.name}",
+                "From repo root: bash .github/ci/build.sh",
+            ):
+                container_package(service, output)
             continue
         with tempfile.TemporaryDirectory(dir=output) as temp:
             temporary = Path(temp)
