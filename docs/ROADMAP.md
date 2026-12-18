@@ -510,3 +510,12 @@ Remaining work / limitations: Hosted Llama Guard switching remains X05. Cloud ac
 - Checkov 3.2.524 Dockerfile scan passes 65 checks with zero failures or skips; this scan is now part of the required infrastructure scan job.
 - Terraform 1.13.5 format, backend-disabled initialization, validation and all three mocked tests pass. No Terraform resource definitions changed and no remote state operation was performed.
 - Hosted checks for this feature, real AWS Runtime/guardrail behavior and the authenticated UI round trip remain pending. Optional mutation testing was not run locally. F04/C01 remain In progress; C03 remains Verification and the complete delivery remains incomplete.
+
+
+## Runtime mutation regression follow-up
+
+On 2026-12-18, PR #3's mutation report completed but found 22 surviving mutations in the Runtime service. Tests did not distinguish valid bodies at the size boundary from oversized JSON, verify immediate abort of an overflowing chunked body, check error-response security headers, assert both model timeouts, exercise every accepted completion reason, or accept replies at the exact UTF-8 limit.
+
+The follow-up adds these regressions without changing application code, mutation configuration, exclusions or equivalence rules. Runtime tests now pass 63 cases with 100% full-source line coverage. `mutmut run --max-children 2` detects all 253 mutations with zero survivors, timeouts or untested mutations; the same `scripts.services.mutation` wrapper used by CI reports no unexpected results. The 100 shared tests, Ruff lint/format, Bandit, Bash helper self-check, Gitleaks and diff check pass. An initial shared-test attempt used the restored host's system Python 3.9; rerunning with the pinned Python 3.14.10 environment passes. Hosted verification of this follow-up remains pending.
+
+The runner plan in deployment run 50273024899 reported "No changes. Your infrastructure matches the configuration." This was expected for the current PR: it changes no Terraform definitions, and no resource under `infra/` references the packaged AgentCore image. Packaging an image does not provision ECR, an AgentCore Runtime or endpoint, execution/invocation permissions, guardrail resources, or API integration. These C01/C03 deployment steps remain unfinished; this plan is not evidence that the new service is deployed. No infrastructure or state changes are made by this test fix.

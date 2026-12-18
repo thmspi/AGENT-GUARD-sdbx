@@ -8,15 +8,22 @@ Responsibilities:
     - Verify safety ordering, sanitized errors, and deployment-only configuration.
 """
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from starlette.requests import Request
 from starlette.testclient import TestClient
 
 import main
 from safety import Decision
+
+
+def assert_private_headers(response):
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.fixture
@@ -54,8 +61,10 @@ def test_health(runtime):
 
 
 # Verify each request creates a fresh agent with deployment configuration and no tools.
-def test_success_and_request_isolation(runtime):
+@pytest.mark.parametrize("reason", ["end_turn", "max_tokens", "stop_sequence"])
+def test_success_and_request_isolation(runtime, reason):
     client, factory, agent, model, check = runtime
+    agent.invoke_async.return_value.stop_reason = reason
     for prompt in ("Synthetic first", "Synthetic second"):
         result = client.post("/invocations", json={"prompt": prompt})
         assert result.status_code == 200
@@ -83,6 +92,8 @@ def test_success_and_request_isolation(runtime):
     assert config["model_id"] == "configured-profile"
     assert config["region_name"] == "eu-west-3"
     assert config["max_tokens"] == 2048
+    assert config["boto_client_config"].connect_timeout == 3
+    assert config["boto_client_config"].read_timeout == 20
     assert config["boto_client_config"].retries["total_max_attempts"] == 2
 
 
@@ -113,6 +124,7 @@ def test_invalid_input(runtime, body):
     result = client.post("/invocations", content=body)
     assert result.status_code == 400
     assert result.json() == {"error": "invalid_request"}
+    assert_private_headers(result)
     factory.assert_not_called()
     check.assert_not_called()
 
@@ -139,6 +151,7 @@ def test_input_safety(runtime, decision, status, error):
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == status
     assert result.json() == {"error": error}
+    assert_private_headers(result)
     factory.assert_not_called()
     model.assert_not_called()
 
@@ -157,6 +170,7 @@ def test_output_safety(runtime, decision, status, error):
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == status
     assert result.json() == {"error": error}
+    assert_private_headers(result)
     agent.invoke_async.assert_awaited_once()
     assert "Synthetic" not in result.text
 
@@ -168,6 +182,7 @@ def test_model_exception(runtime):
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == 503
     assert result.json() == {"error": "generation_unavailable"}
+    assert_private_headers(result)
     check.assert_called_once_with("Synthetic input", "INPUT")
 
 
@@ -202,6 +217,7 @@ def test_empty_model_configuration(runtime, monkeypatch):
         ("end_turn", [{"text": " "}]),
         ("end_turn", [{"toolUse": {}}]),
         ("end_turn", [{"text": "x" * (200 * 1024 + 1)}]),
+        ("end_turn", [{"text": "é" * (100 * 1024 + 1)}]),
         ("end_turn", [{"text": "\ud800"}]),
     ],
 )
@@ -213,6 +229,7 @@ def test_invalid_model_response(runtime, reason, content):
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == 503
     assert result.json() == {"error": "generation_unavailable"}
+    assert_private_headers(result)
     check.assert_called_once_with("Synthetic input", "INPUT")
 
 
@@ -274,3 +291,71 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     ):
         assert history == [{"role": "user", "content": [{"text": prompt}]}]
     assert "Synthetic" not in capsys.readouterr().out + caplog.text
+
+
+# Verify valid JSON is accepted at the body limit and rejected immediately above it.
+@pytest.mark.parametrize(
+    "size,status", [(299999, 200), (300000, 200), (300001, 400), (300002, 400)]
+)
+def test_request_body_limit(runtime, size, status):
+    client, factory, _, _, check = runtime
+    body = b'{"prompt":"Synthetic input"}'
+    body += b" " * (size - len(body))
+    result = client.post("/invocations", content=body)
+    assert result.status_code == status
+    assert_private_headers(result)
+    if status == 400:
+        factory.assert_not_called()
+        check.assert_not_called()
+    else:
+        assert result.json() == {"reply": "Synthetic reply"}
+
+
+# Verify cumulative chunk overflow stops reading before the remainder of the request.
+@pytest.mark.parametrize("size,status", [(300000, 200), (300001, 400)])
+def test_chunked_request_body_limit(runtime, size, status):
+    _, factory, _, _, check = runtime
+    body = b'{"prompt":"Synthetic input"}'
+    body += b" " * (size - len(body))
+    messages = [body[offset : offset + 100000] for offset in range(0, size, 100000)]
+    expected_reads = len(messages)
+    if status == 400:
+        messages.append(b"unread tail")
+    index = 0
+
+    async def receive():
+        nonlocal index
+        chunk = messages[index]
+        index += 1
+        return {
+            "type": "http.request",
+            "body": chunk,
+            "more_body": index < len(messages),
+        }
+
+    result = asyncio.run(main.invoke(Request({"type": "http"}, receive)))
+    assert index == expected_reads
+    assert result.status_code == status
+    assert_private_headers(result)
+    if status == 400:
+        factory.assert_not_called()
+        check.assert_not_called()
+    else:
+        assert json.loads(result.body) == {"reply": "Synthetic reply"}
+
+
+# Verify replies at the exact UTF-8 byte limit reach output safety and remain usable.
+@pytest.mark.parametrize(
+    "reply", ["x" * (200 * 1024), "é" * (100 * 1024)], ids=["ascii", "multibyte"]
+)
+def test_reply_size_limit(runtime, reply):
+    client, _, agent, _, check = runtime
+    agent.invoke_async.return_value.message = {"content": [{"text": reply}]}
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == 200
+    assert result.json() == {"reply": reply}
+    assert_private_headers(result)
+    assert [call.args for call in check.call_args_list] == [
+        ("Synthetic input", "INPUT"),
+        (reply, "OUTPUT"),
+    ]
