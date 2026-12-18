@@ -29,6 +29,16 @@ def test_backend_job_checks_discovered_services_and_shared_scripts():
     assert "python3 scripts/services.py check" in steps
 
 
+# Verify Runtime Dockerfile policies are enforced by the required infrastructure scan.
+def test_runtime_dockerfiles_are_security_scanned():
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/ci.yml").read_text()
+    block = re.search(r"(?ms)^  infra_scan:\n(.*?)(?=^  \w+:\n|\Z)", workflow)
+    assert block is not None
+    assert "backend/agentcore:/agentcore:ro" in block.group(1)
+    assert "-d /agentcore --framework dockerfile --quiet" in block.group(1)
+
+
 # Verify mutation report is separate from required gate.
 def test_mutation_report_is_separate_from_required_gate():
     root = Path(__file__).resolve().parents[2]
@@ -247,7 +257,7 @@ def test_hosted_pr_jobs_preserve_credential_boundary():
     assert 'test "$HEAD_REPO" = "$GITHUB_REPOSITORY"' in workflow
     jobs = workflow.split("jobs:\n", 1)[1]
     for job, steps in re.findall(r"(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)", jobs):
-        runner = "ubuntu-24.04-arm" if job == "infra" else "ubuntu-24.04"
+        runner = "ubuntu-24.04-arm" if job in {"backend", "infra"} else "ubuntu-24.04"
         assert f"runs-on: {runner}\n" in steps
         assert "persist-credentials: false" in steps
 

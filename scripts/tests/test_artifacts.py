@@ -8,6 +8,7 @@ Responsibilities:
     - Reject tampering, unsafe archive members, and dependency collisions.
 """
 
+import hashlib
 import io
 import json
 import subprocess
@@ -15,6 +16,7 @@ import sys
 import tarfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -215,6 +217,120 @@ def test_build_discovers_multiple_lambdas(tmp_path, monkeypatch):
     for name in ("first", "mock"):
         with zipfile.ZipFile(tmp_path / "artifacts" / f"{name}.zip") as archive:
             assert archive.namelist() == ["main.py", "nested/module.py"]
+
+
+# Verify AgentCore packaging saves the inspected immutable ARM image and restores it with the approved plan.
+def test_container_package_round_trip(tmp_path, monkeypatch):
+    from services import Service
+
+    output = tmp_path / "source/artifacts"
+    output.mkdir(parents=True)
+    service = Service(tmp_path / "backend/agentcore/chat", "agentcore", "python", True)
+    image_id = "sha256:" + "a" * 64
+    calls = []
+
+    def run(*command, **kwargs):
+        calls.append(command)
+        if command[:3] == ("docker", "image", "inspect"):
+            return SimpleNamespace(
+                stdout=json.dumps(
+                    [{"Id": image_id, "Os": "linux", "Architecture": "arm64"}]
+                )
+            )
+        if command[:2] == ("docker", "save"):
+            Path(command[-1]).write_bytes(b"exact reviewed container archive")
+
+    monkeypatch.setattr(build, "run", run)
+    build.container_package(service, output)
+    assert calls == [
+        (
+            "docker",
+            "build",
+            "--platform",
+            "linux/arm64",
+            "-t",
+            "agent-guard-build-chat",
+            str(service.path),
+        ),
+        ("docker", "image", "inspect", "agent-guard-build-chat"),
+        (
+            "docker",
+            "save",
+            image_id,
+            "--output",
+            str(output / "agentcore/chat/image.tar"),
+        ),
+    ]
+    manifest = json.loads((output / "agentcore/chat/image.json").read_text())
+    assert manifest == {
+        "image_id": image_id,
+        "platform": "linux/arm64",
+        "archive_sha256": hashlib.sha256(
+            b"exact reviewed container archive"
+        ).hexdigest(),
+    }
+    plan = tmp_path / "plan"
+    plan.write_bytes(b"approved plan")
+    bundle = tmp_path / "bundle"
+    pack(output.parent, plan, bundle)
+    restore(bundle, tmp_path / "restored", tmp_path / "restored-plan")
+    assert (
+        tmp_path / "restored/artifacts/agentcore/chat/image.tar"
+    ).read_bytes() == b"exact reviewed container archive"
+    assert (
+        json.loads(
+            (tmp_path / "restored/artifacts/agentcore/chat/image.json").read_text()
+        )
+        == manifest
+    )
+
+
+# Verify an incompatible platform or mutable image reference is rejected before archival.
+@pytest.mark.parametrize(
+    "field,value",
+    [("Architecture", "amd64"), ("Os", "windows"), ("Id", "mutable:latest")],
+)
+def test_container_package_rejects_invalid_image(tmp_path, monkeypatch, field, value):
+    from services import Service
+
+    metadata = {
+        "Id": "sha256:" + "a" * 64,
+        "Os": "linux",
+        "Architecture": "arm64",
+        field: value,
+    }
+    calls = []
+
+    def run(*command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(stdout=json.dumps([metadata]))
+
+    monkeypatch.setattr(build, "run", run)
+    with pytest.raises(ValueError, match="Invalid AgentCore image"):
+        build.container_package(
+            Service(tmp_path / "chat", "agentcore", "python", True),
+            tmp_path / "artifacts",
+        )
+    assert not any(command[:2] == ("docker", "save") for command in calls)
+    assert not list((tmp_path / "artifacts").rglob("image.json"))
+
+
+# Verify discovered AgentCore services enter deployment packaging rather than being silently skipped.
+def test_build_discovers_agentcore(tmp_path, monkeypatch):
+    from services import Service
+
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    service = Service(tmp_path / "backend/agentcore/chat", "agentcore", "python", True)
+    monkeypatch.setattr(build, "discover", lambda _: [service])
+    packaged = []
+    monkeypatch.setattr(build, "container_package", lambda *args: packaged.append(args))
+    (tmp_path / "frontend/dist").mkdir(parents=True)
+    (tmp_path / "frontend/dist/index.html").write_text("app")
+    (tmp_path / "infra/openapi").mkdir(parents=True)
+    (tmp_path / "infra/openapi/openapi.json.tftpl").write_text("{}")
+    build.prepare()
+    build.main()
+    assert packaged == [(service, tmp_path / "artifacts")]
 
 
 def runtime_archive():

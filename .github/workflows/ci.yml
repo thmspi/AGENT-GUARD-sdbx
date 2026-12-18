@@ -88,7 +88,7 @@ jobs:
     name: Backend services
     needs: route
     if: ${{ fromJSON(needs.route.outputs.changes).backend }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with:
@@ -245,6 +245,9 @@ jobs:
           ci_run 'Scan infrastructure security' 'Use the Checkov command in ci.yml from the repo root.' \
             docker run --rm -v "$PWD/infra:/infra:ro" bridgecrew/checkov:3.2.524 \
             -d /infra --framework terraform --config-file /infra/.checkov.yaml --quiet
+          ci_run 'Scan Runtime Dockerfile security' 'Use the Checkov Dockerfile command in ci.yml from the repo root.' \
+            docker run --rm -v "$PWD/backend/agentcore:/agentcore:ro" bridgecrew/checkov:3.2.524 \
+            -d /agentcore --framework dockerfile --quiet
 
   workflow:
     needs: route

@@ -1,0 +1,135 @@
+"""Isolated Strands HTTP invocations.
+
+Purpose:
+    Serve the AgentCore HTTP contract with bounded, safety-checked replies.
+
+Responsibilities:
+    - Reject malformed input and client overrides of deployment configuration.
+    - Create a fresh agent per request and withhold output until safety allows it.
+    - Return sanitized errors without recording passage content in telemetry.
+"""
+
+import json
+import os
+
+# Strands otherwise records message content when a deployment enables tracing.
+os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] = (
+    "gen_ai_latest_experimental,gen_ai_unredacted_attributes="
+)
+
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from strands import Agent
+from strands.models import BedrockModel
+from strands.types.exceptions import (
+    ContextWindowOverflowException,
+    EventLoopException,
+    MaxTokensReachedException,
+    ModelNetworkException,
+    ModelThrottledException,
+)
+
+from safety import Decision, check
+
+HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+async def ping(request):
+    return JSONResponse({"status": "Healthy"}, headers=HEADERS)
+
+
+async def invoke(request):
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 300000:
+                raise ValueError
+            body.extend(chunk)
+        value = json.loads(body)
+        if not isinstance(value, dict) or set(value) != {"prompt"}:
+            raise ValueError
+        prompt = value["prompt"]
+        if (
+            not isinstance(prompt, str)
+            or not prompt.strip()
+            or len(prompt.encode()) > 48 * 1024
+        ):
+            raise ValueError
+    except ValueError, UnicodeError, RecursionError:
+        return JSONResponse({"error": "invalid_request"}, 400, headers=HEADERS)
+
+    decision = await run_in_threadpool(check, prompt, "INPUT")
+    if decision != Decision.ALLOWED:
+        return JSONResponse(
+            {
+                "error": "input_blocked"
+                if decision == Decision.BLOCKED
+                else "safety_unavailable"
+            },
+            403 if decision == Decision.BLOCKED else 503,
+            headers=HEADERS,
+        )
+
+    try:
+        profile = os.environ["BEDROCK_INFERENCE_PROFILE_ARN"]
+        if not profile.strip():
+            raise ValueError
+        model = BedrockModel(
+            model_id=profile,
+            region_name=os.environ["AWS_REGION"],
+            max_tokens=2048,
+            boto_client_config=Config(
+                connect_timeout=3,
+                read_timeout=20,
+                retries={"total_max_attempts": 2, "mode": "standard"},
+            ),
+        )
+        agent = Agent(
+            model=model,
+            tools=[],
+            context_manager=False,
+            callback_handler=None,
+            retry_strategy=None,
+        )
+        result = await agent.invoke_async(prompt)
+        if result.stop_reason not in {"end_turn", "max_tokens", "stop_sequence"}:
+            raise ValueError
+        reply = "".join(block["text"] for block in result.message["content"])
+        if not reply.strip() or len(reply.encode()) > 200 * 1024:
+            raise ValueError
+    except (
+        BotoCoreError,
+        ClientError,
+        KeyError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+        ContextWindowOverflowException,
+        EventLoopException,
+        MaxTokensReachedException,
+        ModelNetworkException,
+        ModelThrottledException,
+    ):
+        return JSONResponse({"error": "generation_unavailable"}, 503, headers=HEADERS)
+
+    decision = await run_in_threadpool(check, reply, "OUTPUT")
+    if decision != Decision.ALLOWED:
+        return JSONResponse(
+            {
+                "error": "output_blocked"
+                if decision == Decision.BLOCKED
+                else "safety_unavailable"
+            },
+            403 if decision == Decision.BLOCKED else 503,
+            headers=HEADERS,
+        )
+    return JSONResponse({"reply": reply}, headers=HEADERS)
+
+
+app = Starlette(
+    routes=[Route("/ping", ping), Route("/invocations", invoke, methods=["POST"])]
+)

@@ -1,0 +1,361 @@
+"""Runtime HTTP boundary tests.
+
+Purpose:
+    Verify isolation, bounded input, and fail-closed generation over HTTP.
+
+Responsibilities:
+    - Test the AgentCore health and invocation contracts without paid inference.
+    - Verify safety ordering, sanitized errors, and deployment-only configuration.
+"""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from starlette.requests import Request
+from starlette.testclient import TestClient
+
+import main
+from safety import Decision
+
+
+def assert_private_headers(response):
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "configured-profile")
+    model = Mock()
+    agent = Mock(
+        invoke_async=AsyncMock(
+            return_value=SimpleNamespace(
+                stop_reason="end_turn",
+                message={"content": [{"text": "Synthetic "}, {"text": "reply"}]},
+            )
+        )
+    )
+    factory = Mock(return_value=agent)
+    check = Mock(return_value=Decision.ALLOWED)
+    monkeypatch.setattr(main, "BedrockModel", model)
+    monkeypatch.setattr(main, "Agent", factory)
+    monkeypatch.setattr(main, "check", check)
+    with TestClient(main.app) as client:
+        yield client, factory, agent, model, check
+
+
+# Verify health requires no credentials or model calls and prevents caching.
+def test_health(runtime):
+    client, factory, _, model, check = runtime
+    result = client.get("/ping")
+    assert result.json() == {"status": "Healthy"}
+    assert result.headers["cache-control"] == "no-store"
+    assert result.headers["x-content-type-options"] == "nosniff"
+    factory.assert_not_called()
+    model.assert_not_called()
+    check.assert_not_called()
+
+
+# Verify each request creates a fresh agent with deployment configuration and no tools.
+@pytest.mark.parametrize("reason", ["end_turn", "max_tokens", "stop_sequence"])
+def test_success_and_request_isolation(runtime, reason):
+    client, factory, agent, model, check = runtime
+    agent.invoke_async.return_value.stop_reason = reason
+    for prompt in ("Synthetic first", "Synthetic second"):
+        result = client.post("/invocations", json={"prompt": prompt})
+        assert result.status_code == 200
+        assert result.json() == {"reply": "Synthetic reply"}
+        assert result.headers["cache-control"] == "no-store"
+    assert factory.call_count == model.call_count == 2
+    assert [call.args for call in agent.invoke_async.await_args_list] == [
+        ("Synthetic first",),
+        ("Synthetic second",),
+    ]
+    assert [call.args for call in check.call_args_list] == [
+        ("Synthetic first", "INPUT"),
+        ("Synthetic reply", "OUTPUT"),
+        ("Synthetic second", "INPUT"),
+        ("Synthetic reply", "OUTPUT"),
+    ]
+    assert factory.call_args.kwargs == {
+        "model": model.return_value,
+        "tools": [],
+        "context_manager": False,
+        "callback_handler": None,
+        "retry_strategy": None,
+    }
+    config = model.call_args.kwargs
+    assert config["model_id"] == "configured-profile"
+    assert config["region_name"] == "eu-west-3"
+    assert config["max_tokens"] == 2048
+    assert config["boto_client_config"].connect_timeout == 3
+    assert config["boto_client_config"].read_timeout == 20
+    assert config["boto_client_config"].retries["total_max_attempts"] == 2
+
+
+# Verify malformed, oversized, and identity/configuration override requests never invoke safety or inference.
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[" * 2000 + b"0" + b"]" * 2000,
+        b"\xff",
+        b"[]",
+        b"null",
+        b"{}",
+        b'{"prompt":123}',
+        b'{"prompt":" "}',
+        b'{"prompt":"\\ud800"}',
+        json.dumps({"prompt": "a" * (48 * 1024 + 1)}).encode(),
+        json.dumps({"prompt": "é" * (24 * 1024 + 1)}, ensure_ascii=False).encode(),
+        b'{"prompt":"ok","actorId":"other-user"}',
+        b'{"prompt":"ok","modelId":"unapproved-model"}',
+        b'{"prompt":"ok","tools":[]}',
+        b'{"prompt":"ok","messages":[]}',
+        b" " * 300001,
+    ],
+)
+def test_invalid_input(runtime, body):
+    client, factory, _, _, check = runtime
+    result = client.post("/invocations", content=body)
+    assert result.status_code == 400
+    assert result.json() == {"error": "invalid_request"}
+    assert_private_headers(result)
+    factory.assert_not_called()
+    check.assert_not_called()
+
+
+# Verify the exact UTF-8 prompt size limit remains accepted.
+def test_prompt_limit(runtime):
+    client, _, agent, _, _ = runtime
+    prompt = "é" * (24 * 1024)
+    assert client.post("/invocations", json={"prompt": prompt}).status_code == 200
+    agent.invoke_async.assert_awaited_once_with(prompt)
+
+
+# Verify input blocks and outages prevent any generation.
+@pytest.mark.parametrize(
+    "decision,status,error",
+    [
+        (Decision.BLOCKED, 403, "input_blocked"),
+        (Decision.SERVICE_ERROR, 503, "safety_unavailable"),
+    ],
+)
+def test_input_safety(runtime, decision, status, error):
+    client, factory, _, model, check = runtime
+    check.return_value = decision
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == status
+    assert result.json() == {"error": error}
+    assert_private_headers(result)
+    factory.assert_not_called()
+    model.assert_not_called()
+
+
+# Verify blocked or unchecked output is never disclosed, including in error details.
+@pytest.mark.parametrize(
+    "decision,status,error",
+    [
+        (Decision.BLOCKED, 403, "output_blocked"),
+        (Decision.SERVICE_ERROR, 503, "safety_unavailable"),
+    ],
+)
+def test_output_safety(runtime, decision, status, error):
+    client, _, agent, _, check = runtime
+    check.side_effect = [Decision.ALLOWED, decision]
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == status
+    assert result.json() == {"error": error}
+    assert_private_headers(result)
+    agent.invoke_async.assert_awaited_once()
+    assert "Synthetic" not in result.text
+
+
+# Verify invocation failures do not expose exception messages or reach output safety.
+def test_model_exception(runtime):
+    client, _, agent, _, check = runtime
+    agent.invoke_async.side_effect = RuntimeError("Private model error")
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == 503
+    assert result.json() == {"error": "generation_unavailable"}
+    assert_private_headers(result)
+    check.assert_called_once_with("Synthetic input", "INPUT")
+
+
+# Verify missing deployment configuration cannot select an SDK default model.
+def test_missing_model_configuration(runtime, monkeypatch):
+    client, factory, _, model, _ = runtime
+    monkeypatch.delenv("BEDROCK_INFERENCE_PROFILE_ARN")
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == 503
+    model.assert_not_called()
+    factory.assert_not_called()
+
+
+# Verify empty model configuration never falls back to the SDK's default profile.
+def test_empty_model_configuration(runtime, monkeypatch):
+    client, factory, _, model, _ = runtime
+    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", " ")
+    assert (
+        client.post("/invocations", json={"prompt": "Synthetic input"}).status_code
+        == 503
+    )
+    factory.assert_not_called()
+    model.assert_not_called()
+
+
+# Verify interrupted, empty, malformed, and oversized replies are withheld.
+@pytest.mark.parametrize(
+    "reason,content",
+    [
+        ("guardrail_intervened", [{"text": "Private reply"}]),
+        ("tool_use", [{"text": "Private reply"}]),
+        ("end_turn", [{"text": " "}]),
+        ("end_turn", [{"toolUse": {}}]),
+        ("end_turn", [{"text": "x" * (200 * 1024 + 1)}]),
+        ("end_turn", [{"text": "é" * (100 * 1024 + 1)}]),
+        ("end_turn", [{"text": "\ud800"}]),
+    ],
+)
+def test_invalid_model_response(runtime, reason, content):
+    client, _, agent, _, check = runtime
+    agent.invoke_async.return_value = SimpleNamespace(
+        stop_reason=reason, message={"content": content}
+    )
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == 503
+    assert result.json() == {"error": "generation_unavailable"}
+    assert_private_headers(result)
+    check.assert_called_once_with("Synthetic input", "INPUT")
+
+
+# Verify the installed SDK redacts prompts, responses, system instructions, and tool payloads.
+def test_sdk_telemetry_redacts_content():
+    from strands.telemetry.tracer import Tracer
+
+    tracer = Tracer()
+    for name in (
+        "gen_ai.input.messages",
+        "gen_ai.output.messages",
+        "gen_ai.system_instructions",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.tool.call.result",
+    ):
+        assert (
+            tracer._redact(name, "Synthetic private marker")
+            != "Synthetic private marker"
+        )
+
+
+# Verify real Strands orchestration completes through HTTP without sharing conversation state or printing content.
+def test_real_agent_round_trip(monkeypatch, capsys, caplog):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "eu.amazon.nova-micro-v1:0")
+    monkeypatch.setattr(main, "check", lambda *_: Decision.ALLOWED)
+    histories = []
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        assert not tool_specs
+        histories.append(list(messages))
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": {}, "contentBlockIndex": 0}}
+        yield {
+            "contentBlockDelta": {
+                "delta": {"text": "Synthetic SDK reply"},
+                "contentBlockIndex": 0,
+            }
+        }
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+        yield {
+            "metadata": {
+                "usage": {"inputTokens": 3, "outputTokens": 4, "totalTokens": 7},
+                "metrics": {"latencyMs": 1},
+            }
+        }
+
+    monkeypatch.setattr(main.BedrockModel, "stream", stream)
+    with TestClient(main.app) as client:
+        for prompt in ("Synthetic user one", "Synthetic user two"):
+            result = client.post("/invocations", json={"prompt": prompt})
+            assert result.status_code == 200
+            assert result.json() == {"reply": "Synthetic SDK reply"}
+    for history, prompt in zip(
+        histories, ("Synthetic user one", "Synthetic user two"), strict=True
+    ):
+        assert history == [{"role": "user", "content": [{"text": prompt}]}]
+    assert "Synthetic" not in capsys.readouterr().out + caplog.text
+
+
+# Verify valid JSON is accepted at the body limit and rejected immediately above it.
+@pytest.mark.parametrize(
+    "size,status", [(299999, 200), (300000, 200), (300001, 400), (300002, 400)]
+)
+def test_request_body_limit(runtime, size, status):
+    client, factory, _, _, check = runtime
+    body = b'{"prompt":"Synthetic input"}'
+    body += b" " * (size - len(body))
+    result = client.post("/invocations", content=body)
+    assert result.status_code == status
+    assert_private_headers(result)
+    if status == 400:
+        factory.assert_not_called()
+        check.assert_not_called()
+    else:
+        assert result.json() == {"reply": "Synthetic reply"}
+
+
+# Verify cumulative chunk overflow stops reading before the remainder of the request.
+@pytest.mark.parametrize("size,status", [(300000, 200), (300001, 400)])
+def test_chunked_request_body_limit(runtime, size, status):
+    _, factory, _, _, check = runtime
+    body = b'{"prompt":"Synthetic input"}'
+    body += b" " * (size - len(body))
+    messages = [body[offset : offset + 100000] for offset in range(0, size, 100000)]
+    expected_reads = len(messages)
+    if status == 400:
+        messages.append(b"unread tail")
+    index = 0
+
+    async def receive():
+        nonlocal index
+        chunk = messages[index]
+        index += 1
+        return {
+            "type": "http.request",
+            "body": chunk,
+            "more_body": index < len(messages),
+        }
+
+    result = asyncio.run(main.invoke(Request({"type": "http"}, receive)))
+    assert index == expected_reads
+    assert result.status_code == status
+    assert_private_headers(result)
+    if status == 400:
+        factory.assert_not_called()
+        check.assert_not_called()
+    else:
+        assert json.loads(result.body) == {"reply": "Synthetic reply"}
+
+
+# Verify replies at the exact UTF-8 byte limit reach output safety and remain usable.
+@pytest.mark.parametrize(
+    "reply", ["x" * (200 * 1024), "é" * (100 * 1024)], ids=["ascii", "multibyte"]
+)
+def test_reply_size_limit(runtime, reply):
+    client, _, agent, _, check = runtime
+    agent.invoke_async.return_value.message = {"content": [{"text": reply}]}
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.status_code == 200
+    assert result.json() == {"reply": reply}
+    assert_private_headers(result)
+    assert [call.args for call in check.call_args_list] == [
+        ("Synthetic input", "INPUT"),
+        (reply, "OUTPUT"),
+    ]
