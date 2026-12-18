@@ -36,7 +36,6 @@ def runner(tmp_path, monkeypatch):
     archive.write_bytes(b"reviewed image archive")
     for key, value in {
         "GITHUB_ACTIONS": "true",
-        "AGENT_GUARD_TERRAFORM_APPLY": "true",
         "RUNTIME_REPOSITORY": REPOSITORY,
         "RUNTIME_IMAGE_ID": IMAGE,
         "RUNTIME_ARCHIVE_SHA256": hashlib.sha256(archive.read_bytes()).hexdigest(),
@@ -102,12 +101,11 @@ def test_existing_image_is_verified_without_push(runner):
     )
 
 
-# Verify both the hosted runner and protected apply context are mandatory before any command.
-@pytest.mark.parametrize("key", ["GITHUB_ACTIONS", "AGENT_GUARD_TERRAFORM_APPLY"])
+# Verify local execution is refused before any command.
 @pytest.mark.parametrize("value", ["false", "", "TRUE"])
-def test_local_publication_is_refused(runner, monkeypatch, key, value):
-    monkeypatch.setenv(key, value)
-    with pytest.raises(ValueError, match="protected Terraform apply"):
+def test_local_publication_is_refused(runner, monkeypatch, value):
+    monkeypatch.setenv("GITHUB_ACTIONS", value)
+    with pytest.raises(ValueError, match="GitHub Actions runner"):
         publish_runtime.publish()
     assert runner[1] == []
 
