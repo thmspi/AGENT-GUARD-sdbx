@@ -1,5 +1,7 @@
 # Spécification technique AGENT-GUARD2
 
+Le [plan de développement et backlog](ROADMAP.md) précise les extensions AgentCore, mémoire, évaluation et observabilité ainsi que leurs dépendances et critères de recette.
+
 ## Besoin et utilisateurs
 
 AGENT-GUARD2 est une plateforme pédagogique d’expérimentation. Elle sert à mesurer l’efficacité et les limites de protections appliquées à un agent qui interroge un modèle, consulte des données et utilise des outils. L’équipe compare les comportements de référence, les protections prises individuellement et leur combinaison. Elle mesure aussi l’effet sur les tâches légitimes, les temps de réponse et les coûts. Le métier de démonstration se limite à la consultation de documents et d’un catalogue fictifs. Une interface avancée, la montée en charge et l’industrialisation sont facultatives.
