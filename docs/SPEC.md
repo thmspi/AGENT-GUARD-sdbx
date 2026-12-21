@@ -27,12 +27,19 @@ Les références `EF`, `D` et `CV` assurent la traçabilité avec les documents 
 3. Les spécialistes demandent des appels MCP via AgentCore Gateway. Le Gateway authentifie le JWT et AgentCore Policy évalue chaque appel en Cedar, en mode `ENFORCE`. Le refus par défaut s’applique aux combinaisons absentes de la matrice. Seul le Gateway peut invoquer la cible Lambda des outils. La cible valide les arguments avant toute lecture.
 4. Les adaptateurs produisent des événements corrélés pour l’évaluation. Le rapport reprend les métadonnées de décision et de performance. Les journaux applicatifs et les artefacts CI excluent les jetons, les prompts, le contenu des documents et les identifiants personnels. Vérifier aussi la configuration des journaux managés avant la démonstration.
 
-Le jeton n’est actuellement transmis ni au conteneur de l’agent ni aux messages du
-modèle. La transmission contrôlée vers l’adaptateur MCP/Gateway reste à livrer
-avec C02, hors du contexte du modèle et avec les permissions d’origine. Un jeton
-valide peut appeler directement le point d’entrée public Runtime : cela ne garantit
-pas un passage par l’API. X07 doit couvrir ce chemin ; les contrôles de propriété,
-de permissions utilisateur et d’outils restent obligatoires avant leur activation.
+Runtime transmet désormais uniquement l’en-tête `Authorization` à l’adaptateur
+MCP, hors des messages du modèle. Gateway vérifie à nouveau le jeton ID Cognito
+original (émetteur, audience et `token_use == id`). Les groupes Cognito `reader`
+et `evaluator` sont attribués administrativement. Les politiques Cedar exigent
+exactement un profil pour chaque autorisation ; un groupe absent, inconnu ou
+multiple ne donne aucun droit. Les seuls outils actifs sont les deux outils
+synthétiques du tableau ci-dessous. Le service Strands actuel les utilise avec
+une limite de deux appels séquentiels par invocation, avant la séparation des
+rôles prévue en C10. La cible Lambda signée vérifie le nom transmis par Gateway
+et ses arguments. Aucun historique utilisateur ou outil externe n’est accessible.
+Un jeton valide peut appeler directement Runtime et Gateway ; la même politique
+s’applique à chaque appel d’outil. X07 doit couvrir ces chemins directs, et
+C04/C08 restent nécessaires pour la propriété des conversations et la mémoire.
 La recette cloud doit vérifier le refus avant toute invocation du modèle pour un
 jeton absent, expiré, falsifié, d’un autre pool ou client, ou de mauvais type, ainsi
 que pour un appel IAM seul. Ces preuves restent à obtenir après un déploiement

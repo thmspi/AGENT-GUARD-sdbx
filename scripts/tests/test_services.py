@@ -210,6 +210,40 @@ def test_mutation_ignores_only_reviewed_survivors(
     assert ("1 reviewed equivalent survivors." in report) == ignored
 
 
+# Verify the Unicode encoder equivalent applies only to its exact Runtime diff.
+@pytest.mark.parametrize(
+    "new_value,kind,name,ignored",
+    [
+        ("None", "agentcore", "chat", True),
+        ("True", "agentcore", "chat", False),
+        ("None", "lambdas", "mock", False),
+    ],
+)
+def test_runtime_mutation_review(tmp_path, monkeypatch, new_value, kind, name, ignored):
+    service = services.Service(
+        services.ROOT / "backend" / kind / name, kind, "python", kind == "agentcore"
+    )
+    mutant = "protected_tools.x_gateway_call__mutmut_239"
+    diff = f"-    return json.dumps(value, ensure_ascii=False)\n+    return json.dumps(value, ensure_ascii={new_value})\n"
+
+    def run(*command, **kwargs):
+        if command[-1] == "results":
+            return SimpleNamespace(stdout=f"{mutant}: survived\n")
+        if command[-2] == "show":
+            return SimpleNamespace(stdout=diff)
+        return None
+
+    monkeypatch.setattr(services, "run", run)
+    if ignored:
+        services.mutation(service)
+    else:
+        with pytest.raises(RuntimeError, match="Mutation survivors"):
+            services.mutation(service)
+    assert (
+        "1 reviewed equivalent survivors." in (tmp_path / "summary.md").read_text()
+    ) == ignored
+
+
 # Verify mutation report runs remaining services after failure.
 def test_mutation_report_runs_remaining_services_after_failure(tmp_path, monkeypatch):
     checked = []

@@ -198,6 +198,9 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
       }
     }
   }
+  request_header_configuration {
+    request_header_allowlist = ["Authorization"]
+  }
   network_configuration {
     network_mode = "PUBLIC"
   }
@@ -208,8 +211,9 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     BEDROCK_INFERENCE_PROFILE_ARN = aws_bedrock_inference_profile.chat.arn
     BEDROCK_GUARDRAIL_ID          = aws_bedrock_guardrail.chat.guardrail_id
     BEDROCK_GUARDRAIL_VERSION     = aws_bedrock_guardrail_version.chat.version
+    AGENTCORE_TOOLS_URL           = aws_bedrockagentcore_gateway.tools.gateway_url
   }
-  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock]
+  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
 }
 
 # Encrypt Runtime logs before enabling API invocation.

@@ -23,6 +23,7 @@ The deployment must provide these nonsecret settings:
 | `BEDROCK_INFERENCE_PROFILE_ARN` | Deployment-selected inference profile |
 | `BEDROCK_GUARDRAIL_ID` | Guardrail identifier |
 | `BEDROCK_GUARDRAIL_VERSION` | Published numeric guardrail version; DRAFT is refused |
+| `AGENTCORE_TOOLS_URL` | Deployment-managed MCP Gateway endpoint |
 
 Missing configuration, safety outages, and malformed verdicts fail closed. Input
 blocks prevent model creation; output blocks prevent disclosure. Responses
@@ -83,13 +84,16 @@ The ID token uses `aud`, so the authorizer uses `allowed_audience`; an access
 token with `client_id` is not accepted. The OAuth call uses direct HTTPS because
 AgentCore's AWS SDK invocation path uses SigV4. There is no IAM fallback,
 automatic retry or redirect following. Every response and connection is closed.
-The token is not forwarded into the container, prompt, logs or error responses.
+Runtime allowlists only `Authorization` for propagation into the container. The
+original credential is bound to the per-invocation MCP adapter and revalidated
+by Gateway; neither model prompts nor tool arguments contain the token. The
+maximum Bearer header size is 10 KiB, including the seven-character prefix.
 
 JWT authorization allows callers holding a valid web-client ID token to invoke
 the public Runtime endpoint directly. It does not enforce API-only routing.
-Equivalent direct-endpoint protection remains X07; user-specific permissions and
-conversation ownership remain C02/C04/C08 requirements before tools or memory.
-Do not treat successful JWT validation as those business authorization checks.
+Equivalent direct-endpoint protection remains X07. Gateway enforces user-specific
+synthetic tool permissions; C04/C08 conversation ownership and memory binding
+remain required before accessing user-owned data.
 
 After an approved deployment, verify a valid ID token succeeds and missing,
 expired, bad-signature, wrong-pool, wrong-audience and wrong-token-use credentials
@@ -113,7 +117,7 @@ Terraform creates the repository before publication and the Runtime after it.
 The `live` endpoint pins the resulting Runtime version. The API no longer needs
 IAM Runtime invocation permission; its former model permissions move to Runtime.
 Runtime can pull its own image, use the configured model profile and Guardrail,
-and write application logs. It gets no history or protected-tool permissions.
+and write application logs. It gets no history or direct Lambda invocation permissions.
 Default and live endpoint logs are encrypted and retained for 365 days.
 
 The API preserves `delta`/`done`/`error`. An answer arrives as one checked delta;
@@ -151,3 +155,54 @@ References: [AWS HTTP contract](https://docs.aws.amazon.com/bedrock-agentcore/la
 and [Strands quickstart](https://strandsagents.com/latest/documentation/docs/user-guide/quickstart/python/).
 
 Authentication reference: [AgentCore inbound authorization](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-oauth.html).
+
+
+## Protected synthetic tools
+
+The current Strands agent exposes two fixed tools via AgentCore Gateway. C10 will
+move these research tools to the research specialist and enforce the role-specific
+allowlist. The Gateway independently validates the caller's Cognito ID token and
+uses the attached Cedar engine in `ENFORCE` mode. Its service role invokes a signed
+Lambda target named `demo`; neither the Runtime nor API role can invoke that target.
+The Lambda uses Gateway's tool-name metadata and validates the exact argument map.
+The Gateway service role is scoped to the tools encryption key because
+Gateway creation uses an assumed service-role session for KMS operations.
+Grant creation is limited to encryption-context-constrained decrypt and
+data-key generation grants. Terraform waits 90 seconds after Gateway role or
+policy changes before creating or updating the Gateway. The AWS provider does
+not retry a KMS encryption authorization error during Gateway creation.
+No file, network, database or user-owned data is read by the target.
+
+| Cognito group (exactly one) | `read_document(doc-a)` | `read_document(doc-b)` | `list_demo_catalog()` |
+| --- | --- | --- | --- |
+| `reader` | Allow | Deny | Deny |
+| `evaluator` | Deny | Allow | Allow |
+| Missing, unknown or multiple groups | Deny | Deny | Deny |
+
+Assign one group per dedicated synthetic test user through approved Cognito
+administration. Group changes take effect on newly issued tokens; the web ID
+token lifetime is 15 minutes. No role claim in a prompt or tool argument grants
+permission. The adapter only accepts the configured HTTPS Gateway host, checks
+the JSON-RPC response and document source ID, and applies input safety to the
+returned content before another model call. Invocations allow at most two
+sequential tool calls, three model calls and a 40-second agent invocation window.
+A policy denial terminates the agent request with `tool_denied`; the API emits a
+sanitized error event when that Runtime response is received. Service failures
+and safety blocks remain distinct at Runtime.
+
+### Cloud verification after approved deployment
+
+- Confirm Gateway `CUSTOM_JWT`, the exact pool/client and ID token requirement,
+  the attached policy engine in `ENFORCE` and the three active permit policies.
+- With fresh synthetic reader and evaluator tokens, call the MCP `tools/call`
+  operation directly for every matrix entry, then exercise both allowed tools
+  through the authenticated chat UI. Correlate each denied call with the absence
+  of a mock Lambda invocation; verify allowed calls return the expected fixtures.
+- Repeat for missing/expired/forged/wrong-client tokens, missing or conflicting
+  groups, unknown tools and malformed arguments. Verify IAM-only calls from the
+  application roles cannot invoke the mock Lambda. Check that logs omit bearer
+  credentials and content. No cloud calls are made by local tests.
+
+The locally tested policy and adapter implementation remains in Verification until
+these native-service checks pass. Group assignment and deployment require their
+applicable approvals.

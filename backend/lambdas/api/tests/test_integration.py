@@ -162,6 +162,20 @@ def test_stream_emits_sanitized_error_after_partial_reply():
         ]
 
 
+# Verify an explicit Gateway denial produces an error event without answer text.
+def test_stream_tool_denial():
+    with patch(
+        "runtime.reply", side_effect=runtime.ToolDeniedError("Private policy detail")
+    ):
+        status, _, chunks = runtime.stream_response(
+            event(body={"message": "Read doc-b"})
+        )
+        assert status == 200
+        assert list(chunks) == [
+            b'event: error\ndata: {"message": "Tool access denied."}\n\n'
+        ]
+
+
 # Verify runtime posts stream and buffered.
 def test_runtime_posts_stream_and_buffered(monkeypatch):
     conn = Mock()

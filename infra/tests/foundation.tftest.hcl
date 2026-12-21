@@ -27,6 +27,25 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { id = "legacy-headers-policy" }
   }
+  mock_resource "aws_bedrockagentcore_gateway" {
+    override_during = plan
+    defaults = {
+      gateway_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:gateway/demo-gateway-abcdefghij"
+      gateway_id  = "demo-gateway-abcdefghij"
+      gateway_url = "https://demo-gateway-abcdefghij.gateway.bedrock-agentcore.eu-west-3.amazonaws.com/mcp"
+    }
+  }
+  mock_resource "aws_bedrockagentcore_policy_engine" {
+    override_during = plan
+    defaults = {
+      policy_engine_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:policy-engine/demo_engine-abcdefghij"
+      policy_engine_id  = "demo_engine-abcdefghij"
+    }
+  }
+  mock_resource "aws_lambda_function" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:lambda:eu-west-3:000000000000:function:mock-function" }
+  }
   mock_resource "aws_bedrockagentcore_agent_runtime" {
     override_during = plan
     defaults = {
@@ -52,7 +71,7 @@ mock_provider "aws" {
   }
   mock_resource "aws_cognito_user_pool" {
     override_during = plan
-    defaults        = { endpoint = "cognito-idp.eu-west-3.amazonaws.com/eu-west-3_example" }
+    defaults        = { endpoint = "cognito-idp.eu-west-3.amazonaws.com/eu-west-3_example", id = "eu-west-3_example" }
   }
   mock_resource "aws_cognito_user_pool_client" {
     override_during = plan
@@ -119,6 +138,11 @@ run "dev_security_boundaries" {
     target          = aws_iam_role.lambda["api"]
     override_during = plan
     values          = { id = "api-role", arn = "arn:aws:iam::000000000000:role/api-role" }
+  }
+  override_resource {
+    target          = aws_kms_key.tools
+    override_during = plan
+    values          = { arn = "arn:aws:kms:eu-west-3:000000000000:key/tools-key" }
   }
   override_resource {
     target          = aws_kms_key.chat_images
@@ -289,10 +313,86 @@ run "dev_security_boundaries" {
       one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).inbound_token_claim_value_type == "STRING" &&
       one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).authorizing_claim_match_value[0].claim_match_operator == "EQUALS" &&
       one(one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer[0].custom_claim).authorizing_claim_match_value[0].claim_match_value[0].match_value_string == "id" &&
-      length(aws_bedrockagentcore_agent_runtime.chat.request_header_configuration) == 0 &&
+      toset(one(aws_bedrockagentcore_agent_runtime.chat.request_header_configuration).request_header_allowlist) == toset(["Authorization"]) &&
       aws_bedrockagentcore_agent_runtime.chat.protocol_configuration[0].server_protocol == "HTTP"
     )
     error_message = "AgentCore must require the trusted Cognito issuer, web-client audience and ID-token use before agent execution, with account-scoped service trust."
+  }
+
+  # Gateway revalidates the caller ID token and enforces the policy engine.
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway.tools.authorizer_type == "CUSTOM_JWT" &&
+      one(aws_bedrockagentcore_gateway.tools.authorizer_configuration).custom_jwt_authorizer == one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer &&
+      one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).mode == "ENFORCE" &&
+      one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).arn == aws_bedrockagentcore_policy_engine.tools.policy_engine_arn &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_TOOLS_URL == aws_bedrockagentcore_gateway.tools.gateway_url &&
+      toset(keys(aws_cognito_user_group.tools)) == toset(["reader", "evaluator"])
+    )
+    error_message = "The original Cognito credential must be checked by the enforcing Gateway."
+  }
+
+  # Gateway is the only application role granted invocation of the signed mock target.
+  assert {
+    condition = (
+      aws_lambda_function.mock.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
+      aws_lambda_function.mock.runtime == "python3.14" &&
+      one(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == aws_lambda_function.mock.arn &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "lambda:InvokeFunction")]) &&
+      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"])
+    )
+    error_message = "The Gateway must invoke only the signed synthetic Lambda with the two specified tools."
+  }
+
+  # Give IAM policy changes time to propagate before Gateway creation.
+  assert {
+    condition     = time_sleep.tools_gateway_iam_propagation.create_duration == "90s"
+    error_message = "Gateway creation needs the bounded IAM propagation delay."
+  }
+
+  # Gateway role can encrypt using its own key even when KMS receives a direct assumed-role call.
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.tools_gateway.statement[3].actions) == toset(["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKey"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[3].resources) == toset([aws_kms_key.tools.arn]) &&
+      length(data.aws_iam_policy_document.tools_gateway.statement[3].condition) == 0 &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Principal.Service == "bedrock-agentcore.amazonaws.com" &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "000000000000" &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == local.tools_gateway_arn
+    )
+    error_message = "The dedicated Gateway service role needs direct crypto access to the tools key only, with account- and Gateway-scoped trust."
+  }
+
+  # Grant creation is limited to the documented encryption-context constraint and crypto operations.
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.tools_gateway.statement[4].actions) == toset(["kms:CreateGrant"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[4].resources) == toset([aws_kms_key.tools.arn]) &&
+      length(data.aws_iam_policy_document.tools_gateway.statement[4].condition) == 3 &&
+      { for condition in data.aws_iam_policy_document.tools_gateway.statement[4].condition : "${condition.test}:${condition.variable}" => toset(condition.values) } == {
+        "StringEquals:kms:GrantConstraintType"          = toset(["EncryptionContextSubset"])
+        "ForAllValues:StringEquals:kms:GrantOperations" = toset(["Decrypt", "GenerateDataKey"])
+        "Null:kms:GrantOperations"                      = toset(["false"])
+      }
+    )
+    error_message = "Gateway grants must be limited to the tooling key and documented cryptographic operations."
+  }
+
+  # The deployed matrix must use the same policy templates evaluated by the Cedar tests.
+  assert {
+    condition = (
+      toset(keys(aws_bedrockagentcore_policy.read_document)) == toset(["reader", "evaluator"]) &&
+      alltrue([for profile, document in { reader = "doc-a", evaluator = "doc-b" } :
+        one(one(aws_bedrockagentcore_policy.read_document[profile].definition).cedar).statement == templatefile("${path.module}/policies/read_document.cedar.tftpl", {
+          target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode([profile])), document_id = document
+        })
+      ]) &&
+      one(one(aws_bedrockagentcore_policy.catalogue.definition).cedar).statement == templatefile("${path.module}/policies/list_demo_catalog.cedar.tftpl", {
+        target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["evaluator"]))
+      })
+    )
+    error_message = "Cedar permissions must implement the specified reader/evaluator matrix."
   }
 
   # Runtime safety uses a published policy, and both endpoint log groups are encrypted.

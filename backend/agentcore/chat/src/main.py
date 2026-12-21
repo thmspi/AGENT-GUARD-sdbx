@@ -9,6 +9,7 @@ Responsibilities:
     - Return sanitized errors without recording passage content in telemetry.
 """
 
+import asyncio
 import json
 import os
 
@@ -25,6 +26,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from strands import Agent
 from strands.models import BedrockModel
+from strands.tools.executors import SequentialToolExecutor
 from strands.types.exceptions import (
     ContextWindowOverflowException,
     EventLoopException,
@@ -33,6 +35,12 @@ from strands.types.exceptions import (
     ModelThrottledException,
 )
 
+from protected_tools import (
+    ProtectedTools,
+    ToolDeniedError,
+    ToolSafetyError,
+    authorization,
+)
 from safety import Decision, check
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -62,6 +70,12 @@ async def invoke(request):
     except ValueError, UnicodeError, RecursionError:
         return JSONResponse({"error": "invalid_request"}, 400, headers=HEADERS)
 
+    try:
+        credential = authorization(request.headers)
+    except ValueError:
+        return JSONResponse({"error": "authentication_required"}, 401, headers=HEADERS)
+
+    protected = ProtectedTools(credential)
     decision = await run_in_threadpool(check, prompt, "INPUT")
     if decision != Decision.ALLOWED:
         return JSONResponse(
@@ -90,12 +104,17 @@ async def invoke(request):
         )
         agent = Agent(
             model=model,
-            tools=[],
+            tools=protected.tools(),
+            hooks=[protected],
+            tool_executor=SequentialToolExecutor(),
             context_manager=False,
             callback_handler=None,
             retry_strategy=None,
         )
-        result = await agent.invoke_async(prompt)
+        async with asyncio.timeout(40):
+            result = await agent.invoke_async(prompt)
+        if protected.failure is not None:
+            raise protected.failure
         if result.stop_reason not in {"end_turn", "max_tokens", "stop_sequence"}:
             raise ValueError
         reply = "".join(block["text"] for block in result.message["content"])
@@ -104,6 +123,9 @@ async def invoke(request):
     except (
         BotoCoreError,
         ClientError,
+        TimeoutError,
+        ToolDeniedError,
+        ToolSafetyError,
         KeyError,
         ValueError,
         TypeError,
@@ -113,7 +135,11 @@ async def invoke(request):
         MaxTokensReachedException,
         ModelNetworkException,
         ModelThrottledException,
-    ):
+    ) as error:
+        if isinstance(protected.failure or error, ToolDeniedError):
+            return JSONResponse({"error": "tool_denied"}, 403, headers=HEADERS)
+        if isinstance(protected.failure or error, ToolSafetyError):
+            return JSONResponse({"error": "input_blocked"}, 403, headers=HEADERS)
         return JSONResponse({"error": "generation_unavailable"}, 503, headers=HEADERS)
 
     decision = await run_in_threadpool(check, reply, "OUTPUT")

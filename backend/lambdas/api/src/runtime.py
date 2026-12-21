@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from http_helpers import request_body, valid_text
 from main import lambda_handler
-from reply import reply
+from reply import ToolDeniedError, reply
 from services import UnauthorizedError, bearer_token, identity
 
 
@@ -56,6 +56,8 @@ def stream_response(event):
             for text in reply(message, token):
                 yield frame("delta", {"text": text})
             yield frame("done", {})
+        except ToolDeniedError:
+            yield frame("error", {"message": "Tool access denied."})
         except Exception:  # noqa: BLE001 - sanitize errors after streaming begins
             yield frame("error", {"message": "Response interrupted. Please try again."})
 

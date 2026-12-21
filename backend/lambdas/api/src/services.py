@@ -44,7 +44,7 @@ def bearer_token(event):
         raise UnauthorizedError
     if value[:7].lower() == "bearer ":
         value = value[7:]
-    if len(value) > 16384 or not re.fullmatch(
+    if len(value) > 10233 or not re.fullmatch(
         r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", value
     ):
         raise UnauthorizedError
