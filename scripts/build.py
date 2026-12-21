@@ -198,7 +198,24 @@ def container_package(service, output):
     target = output / "agentcore" / service.path.name
     target.mkdir(parents=True)
     tag = f"agent-guard-build-{service.path.name}"
-    run("docker", "build", "--platform", "linux/arm64", "-t", tag, str(service.path))
+    archive = target / "image.tar"
+
+    # Normalize image and layer timestamps so fresh checkouts retain the same identity.
+    run(
+        "docker",
+        "buildx",
+        "build",
+        "--platform",
+        "linux/arm64",
+        "--build-arg",
+        "SOURCE_DATE_EPOCH=0",
+        "--output",
+        f"type=docker,dest={archive},rewrite-timestamp=true",
+        "-t",
+        tag,
+        str(service.path),
+    )
+    run("docker", "load", "--input", str(archive))
     result = run("docker", "image", "inspect", tag, capture_output=True)
     image = json.loads(result.stdout)[0]
     if (
@@ -207,8 +224,6 @@ def container_package(service, output):
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", image["Id"])
     ):
         raise ValueError(f"Invalid AgentCore image: {service.path}")
-    archive = target / "image.tar"
-    run("docker", "save", image["Id"], "--output", str(archive))
     with archive.open("rb") as source:
         checksum = hashlib.file_digest(source, "sha256").hexdigest()
     (target / "image.json").write_text(

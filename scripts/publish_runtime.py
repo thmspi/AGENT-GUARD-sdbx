@@ -6,7 +6,7 @@ Purpose:
 Responsibilities:
     - Require a GitHub Actions runner before any external operation.
     - Verify the plan-bound archive checksum, immutable image ID and architecture.
-    - Publish an immutable ECR tag and verify its image configuration on retries.
+    - Publish an immutable ECR tag and verify its content identity on retries.
 """
 
 import hashlib
@@ -94,10 +94,12 @@ def publish():
             run("docker", "push", f"{repository}:{tag}", env=env)
         existing = remote_image()
     images = existing["images"]
-    if (
-        len(images) != 1
-        or json.loads(images[0]["imageManifest"])["config"]["digest"] != image_id
-    ):
+
+    # Docker engines identify images by either their configuration or manifest digest.
+    if len(images) != 1 or image_id not in {
+        json.loads(images[0]["imageManifest"])["config"]["digest"],
+        "sha256:" + hashlib.sha256(images[0]["imageManifest"].encode()).hexdigest(),
+    }:
         raise ValueError("Published image does not match the approved image ID")
 
 

@@ -165,6 +165,7 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
                 "actions/setup-python@v5": 3,
                 "astral-sh/setup-uv@v6": 3,
                 "hashicorp/setup-terraform@v3": 1,
+                "docker/setup-buildx-action@v3": 1,
             },
         ),
         (
@@ -182,6 +183,7 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
                 "actions/setup-python@v5": 2,
                 "astral-sh/setup-uv@v6": 1,
                 "hashicorp/setup-terraform@v3": 2,
+                "docker/setup-buildx-action@v3": 1,
             },
         ),
     ],
@@ -290,3 +292,14 @@ def test_runtime_publication_requires_protected_apply():
         in step
     )
     assert "publish_runtime.py" not in workflow
+
+
+# Verify jobs that package Runtime images initialize an archive-capable Buildx builder first.
+@pytest.mark.parametrize("workflow,job", [("ci", "infra"), ("terraform", "plan")])
+def test_runtime_packaging_initializes_buildx(workflow, job):
+    root = Path(__file__).resolve().parents[2]
+    content = (root / ".github/workflows" / f"{workflow}.yml").read_text()
+    steps = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \w+:\n|\Z)", content).group(1)
+    assert steps.index("docker/setup-buildx-action@v3") < steps.index(
+        "bash .github/ci/build.sh"
+    )

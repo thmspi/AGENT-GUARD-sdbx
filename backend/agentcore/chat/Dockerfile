@@ -1,6 +1,9 @@
 FROM ghcr.io/astral-sh/uv:0.8.17@sha256:e4644cb5bd56fdc2c5ea3ee0525d9d21eed1603bccd6a21f887a938be7e85be1 AS uv
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:a3d83c66a74e1b56efd55040a69a92e1f7b6d23176636e404379be291b7902f2 AS python
-RUN apk add --no-cache python-3.14=3.14.11_git20261216-r0
+
+# Discard the linker's machine-specific auxiliary cache after installation.
+RUN apk add --no-cache python-3.14=3.14.11_git20261216-r0 \
+    && rm -f /var/cache/ldconfig/aux-cache
 
 FROM python AS builder
 COPY --from=uv /uv /usr/local/bin/uv

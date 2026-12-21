@@ -20,6 +20,34 @@ General checks use `ubuntu-24.04`; backend container checks, Terraform and nativ
 
 Each Python service under `backend/lambdas/<name>` or `backend/agentcore/<name>` has `src/`, `tests/`, `pyproject.toml` and `uv.lock`; AgentCore services also have a Dockerfile. Python application coverage must reach 85% across its entire source. Node services have package manifests, lint/test/build scripts and explicit packaged files. Service discovery and packaging remain managed by `scripts/services.py` and `scripts/build.py`. AgentCore images are packaged as inspected ARM64 image archives with an image-ID/checksum manifest inside the encrypted plan bundle. The required infrastructure scan also runs Checkov Dockerfile policies over AgentCore services. See the [Runtime service guide](../backend/agentcore/chat/README.md) for its HTTP contract and remaining deployment prerequisites.
 
+## Repeatable Runtime images
+
+The CI build and planning jobs initialize Buildx with the standard Docker action.
+Local builds need a Buildx `docker-container` builder or the containerd image store
+for Docker archive export. Runtime packaging uses BuildKit's `SOURCE_DATE_EPOCH=0` and
+`rewrite-timestamp=true` Docker archive export. It inspects the image loaded from
+that exact archive, then records its image ID and archive checksum as before.
+Publication verifies the approved configuration or manifest digest against ECR,
+covering both Docker image-store formats.
+The Docker context excludes local Python bytecode, and the OS installation removes
+its machine-specific linker auxiliary cache. Identical source and resolved
+dependencies therefore retain the same deployment identity across fresh checkouts;
+branch-scoped GitHub caches remain a build optimization.
+
+The regression scenario is two `--no-cache` ARM builds of identical source in
+separate directories, with different checkout timestamps and stale local bytecode.
+Both image IDs and archive SHA-256 checksums must match. Changing source must
+change the image identity. Native timestamp normalization is described in the
+[Docker reproducible-build guide](https://docs.docker.com/build/building/reproducible-builds/).
+OS repository/dependency updates remain real image changes; this does not freeze
+unpinned transitive OS packages.
+
+The first approved deployment of this fix replaces the previously non-normalized
+image once. Repeating the same inputs should then leave the image publication
+helper, Runtime and endpoint unchanged. Existing image/archive verification,
+immutable tags, encrypted plan bundles and manual apply protection remain in place.
+No Terraform change suppression or new artifact storage is introduced.
+
 ## Local validation
 
 Run applicable checks before pushing:
