@@ -15,10 +15,6 @@
 
 mock_provider "aws" {
   alias = "mocked"
-  mock_resource "aws_dynamodb_table" {
-    override_during = plan
-    defaults        = { arn = "arn:aws:dynamodb:eu-west-3:000000000000:table/chat-memory" }
-  }
   mock_resource "aws_bedrockagentcore_memory" {
     override_during = plan
     defaults = {
@@ -250,20 +246,7 @@ run "dev_security_boundaries" {
   # Chat storage and model access
   ###############################
 
-  # Retain recoverable storage until retirement, with deletion protection disabled.
-  assert {
-    condition = (
-      aws_dynamodb_table.chat_memory.hash_key == "user_partition_key" &&
-      aws_dynamodb_table.chat_memory.range_key == "record_sort_key" &&
-      aws_dynamodb_table.chat_memory.billing_mode == "PAY_PER_REQUEST" &&
-      !aws_dynamodb_table.chat_memory.deletion_protection_enabled &&
-      aws_dynamodb_table.chat_memory.point_in_time_recovery[0].enabled &&
-      aws_dynamodb_table.chat_memory.server_side_encryption[0].kms_key_arn == aws_kms_key.chat_memory.arn
-    )
-    error_message = "The disposable archive must be recoverable and unlocked for approved retirement."
-  }
-
-  # Provision the separate encrypted archive before migrating existing history.
+  # Preserve the separate encrypted AgentCore archive without extraction.
   assert {
     condition = (
       aws_bedrockagentcore_memory.archive.event_expiry_duration == 365 &&

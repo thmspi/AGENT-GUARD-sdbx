@@ -63,9 +63,9 @@ retirée et le nettoyage peut être relancé. L’interface indique la rétentio
 
 Pour le playground, le propriétaire a autorisé un historique vide au basculement.
 Le basculement retire l’accès des rôles applicatifs et désactive la protection
-contre la suppression de la table DynamoDB. Après validation du nouvel historique,
-un plan Terraform distinct retire définitivement la table. La recette cloud et
-les deux applications Terraform restent soumises aux approbations d’AGENTS.md. Pour tout environnement
+contre la suppression de la table DynamoDB. La configuration Terraform finale
+retire la table ; son plan de destruction distinct reste soumis à validation de
+la recette cloud et à une approbation explicite selon AGENTS.md. Pour tout environnement
 contenant des données à conserver, une migration autorisée, reprenable et
 réconciliée en privé est exigée avant le basculement.
 
