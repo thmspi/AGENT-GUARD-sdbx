@@ -132,13 +132,13 @@ data "aws_iam_policy_document" "chat_runtime_trust" {
   }
 }
 
-# Runtime receives no DynamoDB, protected-tool, or downstream delegation permissions.
+# Runtime checks archive ownership but cannot modify the archive or invoke tool targets.
 resource "aws_iam_role" "chat_runtime" {
   name               = "${local.name}-chat-runtime"
   assume_role_policy = data.aws_iam_policy_document.chat_runtime_trust.json
 }
 
-# Permit image pulls, published safety checks and application logs only.
+# Permit image pulls, safety checks, owned recall and sanitized application logs.
 data "aws_iam_policy_document" "chat_runtime" {
   provider = aws.policy
   statement {
@@ -156,6 +156,18 @@ data "aws_iam_policy_document" "chat_runtime" {
   statement {
     actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.chat_images.arn]
+  }
+  statement {
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+    resources = [aws_kms_key.chat_memory.arn]
+  }
+  statement {
+    actions   = ["dynamodb:GetItem"]
+    resources = [aws_dynamodb_table.chat_memory.arn]
+  }
+  statement {
+    actions   = ["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]
+    resources = [aws_bedrockagentcore_memory.chat.arn]
   }
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
@@ -212,6 +224,8 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     BEDROCK_GUARDRAIL_ID          = aws_bedrock_guardrail.chat.guardrail_id
     BEDROCK_GUARDRAIL_VERSION     = aws_bedrock_guardrail_version.chat.version
     AGENTCORE_TOOLS_URL           = aws_bedrockagentcore_gateway.tools.gateway_url
+    AGENTCORE_MEMORY_ID           = aws_bedrockagentcore_memory.chat.id
+    CHAT_MEMORY_TABLE             = aws_dynamodb_table.chat_memory.name
   }
   depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
 }

@@ -23,7 +23,7 @@ class ToolDeniedError(ValueError):
     pass
 
 
-def reply(message, token):
+def reply(message, token, conversation_id=None):
     conn = http.client.HTTPSConnection(os.environ["AGENTCORE_RUNTIME_HOST"], timeout=3)
     try:
         conn.connect()
@@ -37,7 +37,16 @@ def reply(message, token):
         conn.request(
             "POST",
             path,
-            body=json.dumps({"prompt": message}).encode(),
+            body=json.dumps(
+                {
+                    "prompt": message,
+                    **(
+                        {"conversation_id": conversation_id}
+                        if conversation_id is not None
+                        else {}
+                    ),
+                }
+            ).encode(),
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",

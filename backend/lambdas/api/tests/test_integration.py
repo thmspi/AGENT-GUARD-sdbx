@@ -425,3 +425,48 @@ def test_invalid_unicode_and_state_are_rejected():
         )["statusCode"]
         == 400
     )
+
+
+# Require ownership before invoking Runtime and pass only the authenticated conversation identifier.
+@pytest.mark.parametrize("owned", [True, False])
+def test_owned_conversation_stream(owned):
+    with (
+        patch("history.owns_conversation", return_value=owned) as owns,
+        patch("runtime.reply", return_value=iter(["answer"])) as generate,
+    ):
+        status, headers, chunks = runtime.stream_response(
+            event(body={"message": "Recall", "conversationId": ID})
+        )
+        payload = b"".join(chunks)
+        if not owned:
+            assert headers == {
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            }
+            assert json.loads(payload) == {"error": "Conversation unavailable"}
+        owns.assert_called_once_with("alice", ID)
+        assert status == (200 if owned else 403)
+        if owned:
+            generate.assert_called_once_with("Recall", "synthetic.jwt.token", ID)
+        else:
+            generate.assert_not_called()
+
+
+# Withhold inference and private details when the ownership store is unavailable.
+def test_ownership_store_unavailable():
+    with (
+        patch("history.owns_conversation", side_effect=RuntimeError("private detail")),
+        patch("runtime.reply") as generate,
+    ):
+        status, headers, chunks = runtime.stream_response(
+            event(body={"message": "Recall", "conversationId": ID})
+        )
+        assert status == 503
+        assert headers == {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        assert json.loads(b"".join(chunks)) == {"error": "History unavailable"}
+        generate.assert_not_called()

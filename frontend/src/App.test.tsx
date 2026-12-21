@@ -254,10 +254,24 @@ it("warns only above 48 KiB, preserves pasted drafts, and stops generation", asy
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/chat/messages/stream",
       expect.objectContaining({
-        body: JSON.stringify({ message: pasted.slice(0, -2) }),
+        body: expect.stringContaining(JSON.stringify(pasted.slice(0, -2))),
       }),
     ),
   );
+  const streamCall = vi
+    .mocked(fetch)
+    .mock.calls.find(([url]) => url === "/api/v1/chat/messages/stream");
+  const savedCall = vi
+    .mocked(fetch)
+    .mock.calls.find(
+      ([url, init]) =>
+        url === "/api/v1/chat/history" && init?.method === "POST",
+    );
+  const saved = JSON.parse(savedCall![1]!.body as string);
+  expect(JSON.parse(streamCall![1]!.body as string)).toEqual({
+    message: pasted.slice(0, -2),
+    conversationId: saved.conversation.id,
+  });
   await screen.findByRole("button", { name: "Stop generation" });
   fireEvent.click(screen.getByRole("button", { name: "Stop generation" }));
   expect(

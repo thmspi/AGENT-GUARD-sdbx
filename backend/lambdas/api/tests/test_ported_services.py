@@ -57,7 +57,8 @@ def test_history_queries_all_pages_with_user_and_conversation_prefixes(table):
 
 
 # Verify history saves summary and full turn atomically.
-def test_history_saves_summary_and_full_turn_atomically(table):
+def test_history_saves_summary_and_full_turn_atomically(table, monkeypatch):
+    monkeypatch.setattr(history, "uuid4", lambda: OTHER_ID)
     turn = chat_turn(OTHER_ID, "A prompt", "A reply")
     history.save_turn("alice", {"id": ID, "title": "Conversation title"}, turn)
     table.meta.client.transact_write_items.assert_called_once_with(
@@ -69,11 +70,12 @@ def test_history_saves_summary_and_full_turn_atomically(table):
                         "user_partition_key": "USER#alice",
                         "record_sort_key": f"CONV#{ID}",
                     },
-                    "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title)",
+                    "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title), memory_generation = if_not_exists(memory_generation, :generation)",
                     "ExpressionAttributeNames": {"#id": "id", "#title": "title"},
                     "ExpressionAttributeValues": {
                         ":id": ID,
                         ":title": "Conversation title",
+                        ":generation": OTHER_ID,
                     },
                 },
             },
@@ -183,3 +185,20 @@ def test_invalid_history_identifiers():
         history.list_turns("alice", "bad")
     with pytest.raises(ValueError, match="^Missing user identity$"):
         history.query("", "CONV#")
+
+
+# Resolve ownership using a consistent read scoped to the authenticated user partition.
+@pytest.mark.parametrize("item,expected", [({"id": ID}, True), (None, False)])
+def test_conversation_ownership(table, item, expected):
+    table.get_item.return_value = {"Item": item}
+    assert history.owns_conversation("alice", ID) is expected
+    table.get_item.assert_called_once_with(
+        Key={"user_partition_key": "USER#alice", "record_sort_key": f"CONV#{ID}"},
+        ConsistentRead=True,
+    )
+
+
+# Reject invalid conversation identifiers without touching DynamoDB.
+def test_invalid_conversation_ownership(table):
+    assert history.owns_conversation("alice", "invalid") is False
+    table.get_item.assert_not_called()

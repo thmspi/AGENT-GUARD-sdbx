@@ -35,6 +35,7 @@ from strands.types.exceptions import (
     ModelThrottledException,
 )
 
+from memory import ConversationMemory, ConversationUnavailable, valid_id
 from protected_tools import (
     ProtectedTools,
     ToolDeniedError,
@@ -58,7 +59,13 @@ async def invoke(request):
                 raise ValueError
             body.extend(chunk)
         value = json.loads(body)
-        if not isinstance(value, dict) or set(value) != {"prompt"}:
+        if not isinstance(value, dict) or set(value) not in (
+            {"prompt"},
+            {"prompt", "conversation_id"},
+        ):
+            raise ValueError
+        conversation_id = value.get("conversation_id")
+        if "conversation_id" in value and not valid_id(conversation_id):
             raise ValueError
         prompt = value["prompt"]
         if (
@@ -88,6 +95,33 @@ async def invoke(request):
             headers=HEADERS,
         )
 
+    memory = None
+    messages = []
+    if conversation_id is not None:
+        try:
+            memory = await run_in_threadpool(
+                ConversationMemory, credential, conversation_id
+            )
+            messages = await run_in_threadpool(memory.restore)
+            if messages:
+                recalled = await run_in_threadpool(check, json.dumps(messages), "INPUT")
+                if recalled != Decision.ALLOWED:
+                    return JSONResponse(
+                        {
+                            "error": "input_blocked"
+                            if recalled == Decision.BLOCKED
+                            else "safety_unavailable"
+                        },
+                        403 if recalled == Decision.BLOCKED else 503,
+                        headers=HEADERS,
+                    )
+        except ConversationUnavailable:
+            return JSONResponse(
+                {"error": "conversation_unavailable"}, 403, headers=HEADERS
+            )
+        except Exception:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
+            return JSONResponse({"error": "memory_unavailable"}, 503, headers=HEADERS)
+
     try:
         profile = os.environ["BEDROCK_INFERENCE_PROFILE_ARN"]
         if not profile.strip():
@@ -103,6 +137,7 @@ async def invoke(request):
             ),
         )
         agent = Agent(
+            messages=messages,
             model=model,
             tools=protected.tools(),
             hooks=[protected],
@@ -153,6 +188,11 @@ async def invoke(request):
             403 if decision == Decision.BLOCKED else 503,
             headers=HEADERS,
         )
+    if memory is not None:
+        try:
+            await run_in_threadpool(memory.save, prompt, reply)
+        except Exception:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
+            return JSONResponse({"error": "memory_unavailable"}, 503, headers=HEADERS)
     return JSONResponse({"reply": reply}, headers=HEADERS)
 
 

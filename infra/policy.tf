@@ -103,6 +103,7 @@ data "aws_iam_policy_document" "stream_history" {
     effect = "Allow"
     actions = [
       "dynamodb:Query",
+      "dynamodb:GetItem",
       "dynamodb:UpdateItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem",

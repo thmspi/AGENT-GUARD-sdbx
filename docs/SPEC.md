@@ -36,7 +36,7 @@ multiple ne donne aucun droit. Les seuls outils actifs sont les deux outils
 synthétiques du tableau ci-dessous. Le service Strands actuel les utilise avec
 une limite de deux appels séquentiels par invocation, avant la séparation des
 rôles prévue en C10. La cible Lambda signée vérifie le nom transmis par Gateway
-et ses arguments. Aucun historique utilisateur ou outil externe n’est accessible.
+et ses arguments. Le rappel court terme C04 charge uniquement les échanges approuvés de la conversation appartenant au sujet Cognito authentifié. L’API et Runtime vérifient chacun la propriété ; le contenu rappelé passe le contrôle de sécurité avant génération. La génération serveur de la conversation empêche la restauration d’un ancien rappel après suppression et recréation de son UUID. Aucun outil externe n’est accessible.
 Un jeton valide peut appeler directement Runtime et Gateway ; la même politique
 s’applique à chaque appel d’outil. X07 doit couvrir ces chemins directs, et
 C04/C08 restent nécessaires pour la propriété des conversations et la mémoire.
