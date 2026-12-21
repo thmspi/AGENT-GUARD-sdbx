@@ -62,9 +62,10 @@ l’historique affiché. Une extraction tardive reste isolée dans une générat
 retirée et le nettoyage peut être relancé. L’interface indique la rétention.
 
 Pour le playground, le propriétaire a autorisé un historique vide au basculement.
-La table DynamoDB protégée demeure temporairement pour le retour arrière, sans
-accès par les rôles applicatifs. Son retrait Terraform et la validation de la
-recette cloud restent soumis aux approbations d’AGENTS.md. Pour tout environnement
+Le basculement retire l’accès des rôles applicatifs et désactive la protection
+contre la suppression de la table DynamoDB. Après validation du nouvel historique,
+un plan Terraform distinct retire définitivement la table. La recette cloud et
+les deux applications Terraform restent soumises aux approbations d’AGENTS.md. Pour tout environnement
 contenant des données à conserver, une migration autorisée, reprenable et
 réconciliée en privé est exigée avant le basculement.
 

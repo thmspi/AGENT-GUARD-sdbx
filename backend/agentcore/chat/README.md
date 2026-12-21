@@ -271,8 +271,10 @@ is pending; the UI currently has no extraction completion indicator.
 Raw source events expire after seven days. Extracted records are separate and do not
 inherit this expiry. C06 deletes per-conversation source events and summaries, and
 provides a user-wide reset that revokes all old recall before retryable cleanup.
-The archive is stored solely in AgentCore Memory. The old DynamoDB table is protected
-for the approved playground rollback period, with no application access.
+The archive is stored solely in AgentCore Memory. The playground cutover plan
+disables deletion protection for the disposable DynamoDB table and removes all
+application access. After verifying the new archive, retire the unlocked table
+through a separately approved Terraform plan.
 
 After an approved apply, verify with bounded synthetic data:
 

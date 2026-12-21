@@ -17,13 +17,13 @@ resource "aws_kms_key" "chat_memory" {
   policy              = data.aws_iam_policy_document.chat_memory.json
 }
 
-# Preserve the former archive only until the approved cutover and rollback review.
+# Unlock the disposable archive for removal after approved cutover verification.
 resource "aws_dynamodb_table" "chat_memory" {
   name                        = "${local.name}-chat-memory"
   billing_mode                = "PAY_PER_REQUEST"
   hash_key                    = "user_partition_key"
   range_key                   = "record_sort_key"
-  deletion_protection_enabled = true
+  deletion_protection_enabled = false
 
   attribute {
     name = "user_partition_key"
