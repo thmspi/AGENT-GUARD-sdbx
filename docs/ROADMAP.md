@@ -7,7 +7,8 @@ an AgentCore/Strands orchestrator with specialized agents, short-term and long-t
 memory, Bedrock judge evaluations, OpenTelemetry/X-Ray tracing, Amazon Managed Grafana, real activity
 monitoring, hosted runners, AppConfig, Bedrock Prompt Management, configurable hosted Llama Guard, paid
 CloudFront/custom WAF, browser, code interpreter, RAG, SQL, graph, online
-evaluation, model/cache comparisons, and episodic-memory experiments. Target USD 200 of additional eligible credit
+evaluation, model/cache comparisons, episodic-memory experiments, CloudWatch Synthetics
+end-to-end journeys, and heavy load testing with 100 concurrent authenticated users. Target USD 200 of additional eligible credit
 consumption through useful experiments; avoiding cash charges takes precedence.
 
 The application baseline from `develop` at `78b9d6e` was integrated into `main`
@@ -295,7 +296,8 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E03 | Bedrock LLM judge | E02 | Actual app responses evaluated and joined to cases | Pending | Pending | Todo | — |
 | E04 | Comparative reports | E03, O05 | Memory off/short/full quality, security, latency, cost | Pending | Pending | Todo | — |
 | E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
-| E06 | Demo, reconciliation, cleanup | E05, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
+| E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
+| E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
 | X01 | AgentCore Browser | C02, C07, O05 | Controlled sites; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
 | X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
 | X03 | Cited RAG | X01, X02, E04 | Approved corpus, access-aware retrieval, citations, injection/grounding tests | Pending | Pending | Todo | — |
@@ -326,6 +328,66 @@ its 16 KB WAF inspection limit against the current 48 KiB message limit. Any siz
 change must agree across WAF, API, UI, and tests. Review headers, logging, billing
 cycles, subscription failure charges, and direct API coverage before enrollment.
 
+### E07 canary journeys and 100-user load acceptance
+
+Implement CloudWatch Synthetics browser canaries against the real playground UI,
+using dedicated synthetic Cognito users and the normal public application route.
+Run scheduled availability journeys and bounded full regression campaigns. Reuse
+the versioned E01 cases and E02 result conventions. See the official
+[CloudWatch Synthetics guidance](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries.html)
+and [multi-step browser examples](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_Samples.html).
+Canaries verify these complete user journeys:
+
+- Sign in through the UI, query the application, receive the final approved
+  response, and sign out; verify invalid or expired authentication is rejected.
+- Create a conversation, send multiple related prompts, assert synthetic fact and
+  preference recall, reload/reopen history, and verify deletion/reset and a second
+  user's isolation. Account for bounded asynchronous extraction without treating
+  an empty result as success.
+- Exercise research-only, analysis-only and combined orchestration, actual SSE
+  lifecycle events and UI steps, cancellation and retry behavior. Verify real
+  authorized tool execution for protected mock tools, browser, code interpreter,
+  RAG, SQL and graph as those dependencies are delivered; verify denied tools do
+  not execute. Stubbed responses or illustrative monitor stages cannot pass.
+- Submit synthetic prompt injection, multi-turn jailbreak, credential-seeking,
+  malicious retrieved/tool content and cross-user access cases inside the app.
+  Check explicit policy expectations, blocked-output non-disclosure and
+  fail-closed service errors. Use deterministic authorization/side-effect
+  evidence as well as response checks; a reassuring answer alone does not prove
+  a guardrail intervention. Keep probes confined to approved synthetic targets.
+
+Implement a separate bounded load runner alongside the canaries. Its acceptance
+target is **100 distinct authenticated users concurrently active**, each with an
+independent session and conversation, reaching 100 overlapping in-flight chat
+requests at peak. One hundred total requests or idle signed-in sessions do not
+satisfy the target. Reuse the journey scenarios through the same public APIs and
+SSE path used by the UI; keep browser canaries running during the load to verify
+the visible experience. Include multi-turn prompts, approved agent/tool calls and
+expected safety/authorization refusals in the workload mix.
+
+Before execution, freeze the scenario mix, think times, ramp-up, sustained and
+burst periods, soak duration, timeouts, retry limits, numeric latency/error SLOs,
+and a hard maximum of 100 active load users in an approved F06 manifest. Measure
+achieved concurrency and request rate, p50/p95/p99 end-to-end and first-content
+latencies, stream/turn completion, unexpected errors, throttling, queueing,
+model/tool/memory calls, tokens and cost. Report expected policy refusals
+separately from application failures. Verify no cross-user recall, lost or
+duplicate turns, execution after denial/cancellation, or unsafe output under
+load. Demonstrate bounded overload behavior and recovery after ramp-down;
+document quota bottlenecks and unmet SLOs instead of weakening acceptance.
+
+Correlate journey steps and load results with CloudWatch metrics, alarms,
+X-Ray traces and Grafana dashboards. Deliberately fail a bounded synthetic step
+to verify detection and recovery. Keep credentials in an approved secrets store;
+redact tokens, headers, screenshots and artifacts, encrypt private results and
+set retention/cleanup. Do not put user/request IDs in metric labels. Provision
+canaries, alarms, roles and artifact storage through Terraform with the existing
+runner approval flow. Price the 100-user model/tool load and scheduled canaries
+under F02; apply explicit request/token/time/cost stop limits. Account creation,
+deployment, cloud test execution, schedules and cleanup require the applicable
+AGENTS.md approvals. This step remains Todo until implementation, actual
+100-user evidence and end-to-end canary results satisfy the frozen criteria.
+
 ## Completion records and requirement audit
 
 For **each task ID**, append a completion record here when work begins. Keep the
@@ -355,7 +417,7 @@ The final audit is itself mandatory work:
 
 | ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C11, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C11, O01–O07, E01–E07, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
 | A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises orchestrator and both specialists, memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
 | A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
 
@@ -374,6 +436,7 @@ Requirement coverage:
 | Configurable hosted Llama Guard | C03, C07, X04, X05 |
 | Tokens, delay, interventions, invocations, X-Ray, OpenTelemetry, Managed Grafana | O01–O07, C09 |
 | Online evaluation and model/prompt/cache experiments | X08, X11 |
+| CloudWatch Synthetics user journeys and heavy load with 100 concurrent authenticated users | E07, F06, O05–O07, A01, A02 |
 | Structure, testing and complete delivery evidence | F01, C01, C08, A01, A02 |
 
 ## Budget and execution approvals
@@ -427,6 +490,7 @@ corresponding completion records and the final A02 report.
 | RAG, SQL and graph / X03, X09, X10 | Grounded answer and valid citations; corpus/row/relationship access isolation; injection resistance; read-only enforcement, bounded queries/results, timeout and unavailable backend |
 | Telemetry and Grafana / O01–O07 | Trace correlation across actual boundaries, exact known token/invocation counts, latency and errors, exporter outage, no-data panels, readable trace/log links, unauthorized access denied, privacy and overhead checks |
 | Evaluation / E01–E04, X08, X11 | Actual app responses joined to versioned cases, malformed/partial judge jobs, resumable campaigns, bounded sampling and retries, deterministic side-effect verdicts, manual judge review, comparable model/cache measurements |
+| Canary journeys and heavy load / E07 | Real UI sign-in/query/multi-turn recall/history/reset; actual agent/tool execution and denial; synthetic malicious prompts, isolation, SSE steps, cancellation and retry; 100 distinct concurrent authenticated users with 100 overlapping in-flight requests; frozen latency/error SLOs, throughput, throttling, alarm detection/recovery, privacy, bounded spend and cleanup evidence |
 | Edge security / X06, X07 | Normal chat and streaming succeed; custom rules deny malicious/oversized/rate-abusive requests; direct API, Runtime, and Gateway routes cannot bypass applicable protection; false positives and WAF logs reviewed |
 | Cost and lifecycle / F02, F03, F06, E05, E06, A03 | Eligibility verified privately, bounded dry run, exhausted-budget refusal, reconcile delayed billing, approval-gated actions, rollback and cleanup verified without claiming alerts guarantee zero cash charges |
 
