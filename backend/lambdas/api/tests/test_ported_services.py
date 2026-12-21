@@ -415,3 +415,236 @@ def test_partial_generation_write(memory_service):
 def test_clock_milliseconds(monkeypatch):
     monkeypatch.setattr(history.time, "time_ns", lambda: 1_800_000_000_000_999_999)
     assert history.now_ms() == 1_800_000_000_000
+
+
+def event_request(service, kind, session=None):
+    return [
+        call.kwargs
+        for call in service.client.create_event.call_args_list
+        if call.kwargs["metadata"]["kind"]["stringValue"] == kind
+        and (session is None or call.kwargs["sessionId"] == session)
+    ]
+
+
+def token(user, session, value):
+    return archive.digest(archive.encode([archive.actor(user), session, value]))
+
+
+# Stable event keys, timestamps and non-conversational metadata match the service contract.
+def test_lifecycle_write_contract(memory_service):
+    turn = chat_turn()
+    history.save_turn("alice", CONV, turn)
+    prof = history.active_profile("alice")
+    create = event_request(memory_service, "create")[0]
+    profile = event_request(memory_service, "profile")[0]
+    saved = event_request(memory_service, "turn")[0]
+    assert profile["clientToken"] == token("alice", "profile", "initialize-initial")
+    assert profile["eventTimestamp"] == datetime.fromtimestamp(
+        prof["issued"] / 1000, UTC
+    )
+    assert archive.content(profile) == {}
+    assert create["clientToken"] == token("alice", ID, "create")
+    assert create["eventTimestamp"] == datetime.fromtimestamp(NOW / 1000, UTC)
+    assert archive.content(create) == {"title": CONV["title"], "titleVersion": 0}
+    assert saved["eventTimestamp"] == datetime.fromtimestamp(NOW / 1000, UTC)
+    assert saved["metadata"]["turnId"] == {"stringValue": OTHER_ID}
+    assert saved["metadata"]["createdAt"] == {"stringValue": str(NOW)}
+    ledger = memory_service.client.batch_create_memory_records.call_args.kwargs[
+        "records"
+    ][0]
+    assert ledger["timestamp"] == datetime.fromtimestamp(prof["issued"] / 1000, UTC)
+    assert ledger["requestIdentifier"] == "generation"
+    # Retrying the identical turn must not emit a duplicate revision.
+    history.save_turn("alice", CONV, turn)
+    assert len(event_request(memory_service, "turn")) == 1
+    refreshed = event_request(memory_service, "profile")[-1]
+    day = NOW // 86400000
+    assert refreshed["clientToken"] == token(
+        "alice", "profile", f"refresh-{prof['generation']}-{day}"
+    )
+    assert refreshed["eventTimestamp"] == datetime.fromtimestamp(
+        day * 86400000 / 1000, UTC
+    )
+    assert archive.content(refreshed) == {}
+    history.rename_conversation("alice", ID, "first")
+    history.rename_conversation("alice", ID, "second")
+    assert (
+        archive.content(event_request(memory_service, "rename")[-1])["titleVersion"]
+        == NOW + 1
+    )
+    history.delete_conversation("alice", ID)
+    deleted = event_request(memory_service, "delete")[0]
+    assert deleted["clientToken"] == token("alice", ID, "delete")
+    assert archive.content(deleted) == {}
+    history.forget("alice")
+    reset = event_request(memory_service, "profile")[-1]
+    generation = reset["metadata"]["generation"]["stringValue"]
+    assert reset["metadata"]["issued"]["stringValue"] == str(prof["issued"] + 1)
+    assert reset["clientToken"] == token("alice", "profile", f"profile-{generation}")
+    assert reset["eventTimestamp"] == datetime.fromtimestamp(
+        (prof["issued"] + 1) / 1000, UTC
+    )
+
+
+# Read payloads only for displaying history, and never during ownership or cleanup.
+def test_metadata_read_contract(memory_service):
+    history.save_turn("alice", CONV, chat_turn())
+    for operation in (
+        lambda: history.owns_conversation("alice", ID),
+        lambda: history.active_profile("alice"),
+        lambda: history.profile_generations("alice"),
+        lambda: history.forget("alice"),
+        lambda: history.delete_conversation("alice", ID),
+        lambda: history.cleanup("alice"),
+    ):
+        memory_service.reads.clear()
+        operation()
+        assert all(
+            not args["includePayloads"]
+            for method, args in memory_service.reads
+            if method == "list_events"
+        )
+    assert archive.events("alice", "profile")[0]["payload"]
+
+
+# Exact namespace deletion cannot remove a descendant or return a foreign record.
+def test_exact_namespace_contract(memory_service):
+    recalled_record(memory_service, "long", "/facts/actor/", "exact")
+    recalled_record(memory_service, "long", "/facts/actor/nested/", "nested")
+    assert [r["memoryRecordId"] for r in archive.records("long", "/facts/actor/")] == [
+        "exact"
+    ]
+    archive.delete_records("long", "/facts/actor/")
+    assert ("long", "nested") in memory_service.records
+    with patch("archive_records.client") as client:
+        client.return_value.get_paginator.return_value.paginate.return_value = [
+            {"memoryRecordSummaries": [{"namespaces": ["/facts/actor/nested/"]}]}
+        ]
+        with pytest.raises(ValueError):
+            list(archive.records("long", "/facts/actor/"))
+
+
+# When raw profile events expire, initialize using the latest durable issuance, not UUID ordering.
+def test_expired_profile_reinitialization(memory_service, monkeypatch):
+    archive.remember_generation("alice", {"generation": OTHER_ID, "issued": NOW})
+    archive.remember_generation("alice", {"generation": ID, "issued": NOW + 1})
+    monkeypatch.setattr(history, "now_ms", lambda: NOW + 1)
+    profile = history.refresh_profile("alice")
+    assert profile["issued"] == NOW + 2
+    request = event_request(memory_service, "profile")[0]
+    assert request["clientToken"] == token("alice", "profile", f"initialize-{ID}")
+
+
+# A missing or already-deleted creation is rejected before the first turn can be written.
+@pytest.mark.parametrize("result", [None, {"deleted": True}])
+def test_creation_race(memory_service, result):
+    with (
+        patch("history.get_conversation", return_value=result),
+        pytest.raises(ValueError),
+    ):
+        history.initialize_conversation("alice", CONV, {"generation": ID}, chat_turn())
+
+
+# Cleanup of a new account is harmless and does not create an ownership record.
+def test_empty_cleanup(memory_service):
+    history.cleanup("alice")
+    assert history.active_profile("alice") is None
+    assert not memory_service.events
+    history.forget("alice")
+    assert history.active_profile("alice")["issued"] == NOW
+
+
+# A reset also erases short-term events of a still-visible conversation, preserving the active scope.
+def test_reset_physical_short_term_scope(memory_service):
+    history.save_turn("alice", CONV, chat_turn())
+    scope = history.get_conversation("alice", ID)
+    old = history.active_profile("alice")["generation"]
+    actor = archive.digest(f"alice:{scope['generation']}".encode())
+    key = ("short", actor, ID, "event")
+    memory_service.events[key] = dict(
+        zip(("memoryId", "actorId", "sessionId", "eventId"), key, strict=True)
+    )
+    history.forget("alice")
+    assert key not in memory_service.events
+    assert history.active_profile("alice")["generation"] != old
+    assert history.read_history("alice")[0]["id"] == ID
+
+
+# Invalid persisted turn metadata or mismatching scopes fail closed at history reads.
+@pytest.mark.parametrize("change", ["id", "fields", "generation", "deleted-generation"])
+def test_archive_corruption(memory_service, change):
+    history.save_turn("alice", CONV, chat_turn())
+    item = next(
+        event
+        for event in memory_service.events.values()
+        if archive.metadata(event)["kind"] == "turn"
+    )
+    if change == "generation":
+        item["metadata"]["generation"]["stringValue"] = "bad"
+    elif change == "deleted-generation":
+        item["metadata"]["kind"]["stringValue"] = "delete"
+        item["metadata"]["profile"]["stringValue"] = "bad"
+    else:
+        value = archive.content(item)
+        if change == "id":
+            value["turn"]["id"] = "bad"
+        else:
+            value["turn"]["extra"] = True
+        import base64
+
+        item["payload"] = [
+            {
+                "json": {
+                    "content": {
+                        "part": base64.b64encode(archive.encode(value)).decode()
+                    }
+                }
+            }
+        ]
+    with pytest.raises(ValueError):
+        history.get_conversation("alice", ID)
+
+
+# The largest permitted clock skew remains accepted.
+def test_future_boundary(memory_service):
+    history.save_turn("alice", CONV, chat_turn(createdAt=NOW + 300000))
+    assert history.read_history("alice")[0]["turns"][0]["createdAt"] == NOW + 300000
+
+
+# A malformed first profile page cannot be authorized by a later clean read.
+def test_invalid_raw_profile_first_read(memory_service):
+    invalid = {
+        "metadata": {
+            "kind": {"stringValue": "foreign"},
+            "generation": {"stringValue": ID},
+            "issued": {"stringValue": str(NOW)},
+        }
+    }
+    with (
+        patch("history.archive.events", side_effect=[[invalid], []]),
+        pytest.raises(ValueError),
+    ):
+        history.active_profile("alice")
+
+
+# Daily refresh uses the UTC day boundary and never rotates the active generation.
+def test_profile_refresh_exact_day_boundary(memory_service, monkeypatch):
+    history.save_turn("alice", CONV, chat_turn())
+    profile = history.active_profile("alice")
+    day = 86400000
+    boundary = (NOW // day + 1) * day
+    monkeypatch.setattr(history, "now_ms", lambda: boundary)
+    assert history.refresh_profile("alice") == profile
+    request = event_request(memory_service, "profile")[-1]
+    assert request["eventTimestamp"] == datetime.fromtimestamp(boundary / 1000, UTC)
+
+
+# Consistent but invalid metadata on every event must still reject ownership.
+@pytest.mark.parametrize("field", ["generation", "profile"])
+def test_consistent_invalid_scope(memory_service, field):
+    history.save_turn("alice", CONV, chat_turn())
+    for event in memory_service.events.values():
+        if event["sessionId"] == ID:
+            event["metadata"][field]["stringValue"] = "invalid"
+    with pytest.raises(ValueError):
+        history.get_conversation("alice", ID, payloads=False)

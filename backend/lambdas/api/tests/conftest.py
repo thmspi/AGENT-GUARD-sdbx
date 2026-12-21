@@ -27,6 +27,7 @@ def memory_service(monkeypatch):
     monkeypatch.setenv("AGENTCORE_LONG_TERM_MEMORY_ID", "long")
     monkeypatch.setattr(history, "now_ms", lambda: NOW)
     events, records, tokens, record_tokens = {}, {}, {}, {}
+    reads = []
     client = Mock()
     sequence = 0
 
@@ -93,6 +94,7 @@ def memory_service(monkeypatch):
         return result
 
     def paginate(operation, **kwargs):
+        reads.append((operation, kwargs))
         assert operation in {"list_events", "list_sessions", "list_memory_records"}
         assert kwargs["memoryId"] in {"archive", "short", "long"}
         assert kwargs["maxResults"] == 100
@@ -153,4 +155,4 @@ def memory_service(monkeypatch):
         (kwargs["memoryId"], kwargs["memoryRecordId"]), None
     )
     monkeypatch.setattr(archive_records, "client", lambda: client)
-    return SimpleNamespace(client=client, events=events, records=records)
+    return SimpleNamespace(client=client, events=events, records=records, reads=reads)
