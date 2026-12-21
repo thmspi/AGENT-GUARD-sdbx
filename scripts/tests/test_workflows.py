@@ -128,7 +128,10 @@ def test_separate_roles_preserve_read_only_planning():
                 "Resource": "arn:aws:kms:${{ vars.AWS_REGION }}:${aws:PrincipalAccount}:key/*",
                 "Condition": {
                     "StringEquals": {
-                        "kms:ViaService": "lambda.${{ vars.AWS_REGION }}.amazonaws.com"
+                        "kms:ViaService": [
+                            "lambda.${{ vars.AWS_REGION }}.amazonaws.com",
+                            "bedrock.${{ vars.AWS_REGION }}.amazonaws.com",
+                        ]
                     }
                 },
             }
