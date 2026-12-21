@@ -24,6 +24,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.74.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.7.2"
+    }
     time = {
       source  = "hashicorp/time"
       version = "0.14.2"

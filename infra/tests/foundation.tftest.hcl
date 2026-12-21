@@ -9,6 +9,8 @@
  *   - Assert security boundaries, shared account ownership and playground isolation.
  */
 
+mock_provider "random" {}
+
 ###############################
 # Mock AWS resources and context
 ###############################
@@ -127,7 +129,7 @@ override_resource {
 
 run "dev_security_boundaries" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
 
   # Supply stable resource attributes for plan-time security assertions.
   override_resource {
@@ -187,6 +189,12 @@ run "dev_security_boundaries" {
   assert {
     condition     = aws_cognito_user_pool.users.admin_create_user_config[0].allow_admin_create_user_only && !aws_cognito_user_pool_client.web.generate_secret
     error_message = "The user pool must be invitation-only with a public app client."
+  }
+
+  # Keep development free of live acceptance test identities.
+  assert {
+    condition     = length(aws_cognito_user.e2e) == 0 && length(aws_ssm_parameter.e2e) == 0
+    error_message = "Development must not provision E2E test accounts."
   }
 
   # Only the intended AWS services may assume the execution roles.
@@ -579,9 +587,15 @@ run "dev_security_boundaries" {
 # Verify production shares account logging ownership and preserves edge protection.
 run "prod_account_ownership" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
   variables {
     environment = "prod"
+  }
+
+  # Synthetic test identities must remain exclusive to playground.
+  assert {
+    condition     = length(aws_cognito_user.e2e) == 0 && length(aws_ssm_parameter.e2e) == 0
+    error_message = "Production must not provision E2E test accounts."
   }
 
   # Shared account ownership.
@@ -604,7 +618,7 @@ run "prod_account_ownership" {
 # Verify playground uses separate resource names without taking shared account ownership.
 run "playground_isolation" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
   variables {
     environment = "playground"
   }
@@ -613,6 +627,18 @@ run "playground_isolation" {
   assert {
     condition     = local.name == "agent-guard-playground" && aws_api_gateway_stage.api.stage_name == "playground" && length(aws_s3_bucket.lambda_packages.bucket_prefix) <= 37
     error_message = "Playground must have its own resource prefix and API stage."
+  }
+
+  # Provide only dedicated test identities with encrypted generated credentials.
+  assert {
+    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator"]) && alltrue([
+      for profile, user in aws_cognito_user.e2e : user.message_action == "SUPPRESS" &&
+      user.username == "e2e-${profile}@example.invalid" &&
+      aws_cognito_user_in_group.e2e[profile].group_name == profile &&
+      aws_ssm_parameter.e2e[profile].type == "SecureString" &&
+      random_password.e2e[profile].length == 32
+    ])
+    error_message = "Playground needs separate synthetic reader and evaluator identities with generated, encrypted credentials."
   }
 
   # Preserve the existing account-level logging owner.

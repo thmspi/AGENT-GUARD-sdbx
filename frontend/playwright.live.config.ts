@@ -1,0 +1,27 @@
+import { defineConfig, devices } from "@playwright/test";
+import process from "node:process";
+
+const baseURL = process.env.E2E_BASE_URL;
+if (!baseURL || new URL(baseURL).protocol !== "https:") {
+  throw new Error("Set E2E_BASE_URL to the deployed playground HTTPS URL.");
+}
+
+export default defineConfig({
+  testDir: "./e2e",
+  testMatch: "**/*.live.ts",
+  outputDir: "live-test-results",
+  reporter: [["list"]],
+  workers: 1,
+  timeout: 240_000,
+  retries: 0,
+  forbidOnly: true,
+  use: {
+    ...devices["Desktop Chrome"],
+    viewport: { width: 1440, height: 900 },
+    baseURL,
+    // Live sessions contain Cognito credentials and JWTs. Capture only explicit proof screenshots.
+    trace: "off",
+    screenshot: "off",
+    video: "off",
+  },
+});

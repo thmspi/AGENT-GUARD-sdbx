@@ -1,0 +1,66 @@
+/*
+ * Playground browser acceptance test identities.
+ *
+ * Purpose:
+ *   Provision disposable synthetic accounts with isolated tool permissions.
+ *
+ * Responsibilities:
+ *   - Generate permanent passwords during approved Terraform deployment.
+ *   - Store test credentials in encrypted Parameter Store parameters.
+ *   - Grant each test user exactly one existing tool permission group.
+ */
+
+locals {
+  e2e_profiles = var.environment == "playground" ? toset(["reader", "evaluator"]) : toset([])
+}
+
+# Generate strong, independent passwords without embedding credentials in configuration.
+resource "random_password" "e2e" {
+  for_each    = local.e2e_profiles
+  length      = 32
+  min_lower   = 1
+  min_upper   = 1
+  min_numeric = 1
+  min_special = 1
+}
+
+# Reserve synthetic email identities without delivering invitations to real mailboxes.
+resource "aws_cognito_user" "e2e" {
+  for_each     = local.e2e_profiles
+  user_pool_id = aws_cognito_user_pool.users.id
+  username     = "e2e-${each.key}@example.invalid"
+  attributes = {
+    email = "e2e-${each.key}@example.invalid"
+  }
+  password       = random_password.e2e[each.key].result
+  message_action = "SUPPRESS"
+}
+
+# Put each account in its corresponding Cedar authorization profile.
+resource "aws_cognito_user_in_group" "e2e" {
+  for_each     = local.e2e_profiles
+  user_pool_id = aws_cognito_user_pool.users.id
+  username     = aws_cognito_user.e2e[each.key].username
+  group_name   = aws_cognito_user_group.tools[each.key].name
+}
+
+# Encrypt test credentials with a separate rotating key, scoped to playground.
+resource "aws_kms_key" "e2e" {
+  count               = var.environment == "playground" ? 1 : 0
+  description         = "${local.name} browser acceptance credentials"
+  enable_key_rotation = true
+  policy              = data.aws_iam_policy_document.chat_memory.json
+}
+
+# Make generated credentials available only through authorized, decrypted SSM reads.
+resource "aws_ssm_parameter" "e2e" {
+  for_each   = local.e2e_profiles
+  name       = "/${local.name}/e2e/${each.key}"
+  type       = "SecureString"
+  key_id     = aws_kms_key.e2e[0].arn
+  depends_on = [aws_cognito_user_in_group.e2e]
+  value = jsonencode({
+    email    = "e2e-${each.key}@example.invalid"
+    password = random_password.e2e[each.key].result
+  })
+}
