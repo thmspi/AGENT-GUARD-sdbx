@@ -49,7 +49,17 @@ def chat_history():
         if request is None:
             return response(400, {"error": "Invalid history request"})
         history.write_history(user, request)
-        return response(200, {"ok": True})
+        return response(
+            200,
+            {
+                "ok": True,
+                **(
+                    {"cleanupPending": True}
+                    if request["action"] in {"delete", "forget"}
+                    else {}
+                ),
+            },
+        )
     except Exception:  # noqa: BLE001 - sanitize history errors at the API boundary
         return response(500, {"error": "History unavailable"})
 

@@ -64,25 +64,25 @@ not make its content available for recall or long-term extraction. Only approved
 exchanges enter agent context. Derive ownership and generation state on the server
 from authenticated identity; remove all DynamoDB ownership/generation lookups.
 
-Seven days is C04's initial recall retention, not a sufficient replacement for the
-current archive's unbounded history. Before C06 cutover, define the user-visible
-history retention and expiry behavior and verify that the supported AgentCore APIs
-can preserve full turns for that duration. Configure storage accordingly; summaries
-are not replacements for the original UI history. Test expiry separately from user
-deletion. Extraction is asynchronous; represent pending extraction separately from
-successful recall.
+Full UI history expires 365 days after the original turn timestamp. The archive uses
+its own encrypted AgentCore Memory resource with 365-day write retention and no
+extraction strategies. Seven-day short-term recall and source-event retention in
+C04/C05 remain unchanged. The UI displays the retention policy and filters expired
+turns independently of AWS's asynchronous physical expiry. Extraction is asynchronous;
+represent pending extraction separately from successful recall.
 
-Migrate existing conversations only through an explicitly approved, bounded,
-resumable operation. Preserve user isolation, identifiers, titles, state, ordering,
-every retained turn, and C05 facts, preferences and summaries; verify counts and
-content privately without putting message text or identities into public evidence. Do not automatically send imported
-pending, failed or previously unchecked content to recall or extraction. A retention
-or service-limit incompatibility blocks cutover until resolved; do not silently
-truncate or discard existing history. C06 includes a verified rollback window,
-followed by separately approved Terraform retirement of the DynamoDB table, its
-archive-only encryption resources, IAM permissions and configuration. Temporary
-migration copies have an explicit cleanup deadline; permanent dual storage or a
-DynamoDB fallback does not satisfy C06.
+For this playground only, the owner explicitly approved starting with empty history
+and waived transfer of the disposable DynamoDB archive. Before cutover, read-only
+inspection found zero long-term actors and extracted records. Existing short-term
+source events age out under their seven-day policy, and the newly created archive
+uses fresh generations. The approved cutover applied the new archive, removed
+application access and disabled DynamoDB deletion protection. The follow-up
+Terraform configuration removes the former table; its runner destruction plan
+requires separate explicit approval. The
+shared encryption key remains in use by AgentCore. If a future deployment contains
+history that must be retained, perform an approved, resumable transfer with private
+reconciliation before the cutover. Permanent dual storage or a DynamoDB fallback
+never satisfies C06.
 
 Conversation deletion removes its source events and session summaries. Explain
 that cross-session preferences require a separate authenticated forget-all action.
@@ -278,7 +278,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; local input/output blocking and failure tests pass; deployed verification pending |
 | C04 | Short-term memory (interim archive integration) | C01 | Persistent recall and ownership/isolation tests | Complete | In progress | Verification | Owner: Codex; owned AgentCore recall wired through UI/API/Runtime; local SDK replacement and isolation tests pass; approved deployment and cloud recall pending; C06 must remove the remaining DynamoDB dependency |
 | C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Complete | In progress | Verification | Owner: Codex; three built-in strategies and bounded safety-checked retrieval implemented; local tests pass; deployment and real extraction/recall pending |
-| C06 | Finalize AgentCore memory: deletion/reset and DynamoDB replacement | C05 | Retrieval revoked; delayed extraction and cleanup retries tested; UI/history parity; approved migration without silent data loss; retention/rollback tests; DynamoDB code, permissions and archive infrastructure retired | Pending | Pending | Todo | Owner: Codex; final memory step includes the complete AgentCore-only storage cutover; detailed acceptance below |
+| C06 | Finalize AgentCore memory: deletion/reset and DynamoDB replacement | C05 | Retrieval revoked; delayed extraction and cleanup retries tested; UI/history parity; 365-day retention; approved playground fresh start; DynamoDB infrastructure retired | Complete | In progress | Verification | Owner: Codex; AgentCore-only application storage implemented; approved deployment and retirement remain pending |
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | Pending | Pending | Todo | — |
 | C08 | API/stream contracts | C01, C04, C06, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
@@ -749,29 +749,31 @@ Local checks: 162 Runtime tests (99.65% coverage), 135 API tests (99.65%), 13 mo
 ## C06 final AgentCore memory implementation
 
 Task ID / owner: C06 / Codex
-Status / blocker / next action: Todo; complete C05, verify the deployed region and SDK/service capabilities under F04, then finalize AgentCore memory with deletion/reset and the full DynamoDB replacement. C08 final acceptance requires the completed storage cutover.
-Implementation: pending
-Files and contracts to change: UI history and streaming callers; authenticated API history handlers and Runtime ownership/recall adapters; shared identity/generation contracts; Terraform storage, IAM, encryption and environment configuration; service/SDK fixtures and migration tooling. Remove DynamoDB-specific helpers, dependencies where otherwise unused, configuration, IAM access, tests and Terraform resources as each consumer migrates; retain equivalent functional/security tests against AgentCore.
+Status / blocker / next action: Verification; the approved cutover apply succeeded. Read-only inspection verified the live API and Runtime use AgentCore, their IAM roles cannot read or write DynamoDB, and deletion protection is disabled. Review the final removal plan and approve the destruction separately; authenticated cloud acceptance remains pending.
+
+Implementation: A dedicated encrypted AgentCore archive retains raw non-conversational JSON events for 365 days; it has no extraction strategies. Every immutable turn revision carries the current title version and server-owned conversation scope. Full UTF-8 payloads are split within one atomic event, preserving pending, failed, stopped and completed turns. Server-side ordering and revision precedence prevent a delayed pending write from replacing a completed turn. The archive's owner actor derives from the authenticated Cognito subject, and Runtime reads only lifecycle metadata. UI and agent recall have no DynamoDB dependency. The final Terraform configuration removes the old table after the cutover disables its deletion protection. The separately approved removal plan is still required.
+
+A conversation deletion writes a tombstone before removing archive events, approved source events and per-session summaries. Forget learned memory rotates the user's active generation before cleanup, invalidating both short-term and long-term recall while preserving the UI archive. Generation references without conversation content are kept as direct AgentCore records to allow cleanup of retired actors even after raw events expire. These references can revoke an older raw generation, but cannot independently authorize recall. In-flight Runtime calls recheck the scope before inference and around persistence; delayed extraction stays in the old namespaces. The account menu exposes reset and retry cleanup, and reports when cleanup may still be pending. Cross-conversation facts and preferences survive ordinary conversation deletion until forget-all. The UI displays 365-day retention; new activity refreshes the profile marker, while a profile whose raw events have all expired receives a fresh generation.
+
+Playground cutover decision: the owner explicitly waived migration of existing disposable chat history and approved the fresh archive. Read-only pre-cutover inspection found no long-term actors or extracted records. Existing short-term sources expire after seven days. The approved cutover disables the table’s deletion protection. The table has no application consumers and is removed from the final Terraform configuration, pending the separate approved removal plan. There is no dual write or fallback. A future non-disposable environment requires the approved private migration and reconciliation described above.
+
+Service capability evidence (local AWS CLI and pinned SDK, explicitly approved synthetic writes only): raw-event immediate list and deletion visibility, exact metadata-only reads, session discovery, and a large Unicode JSON payload round-trip succeeded in eu-west-3. Direct-record listing/deletion showed asynchronous visibility; direct records are therefore used as cleanup references, never as the sole authorization source. A raw-event replay with the same timestamp and client token returned the same event, while changing the timestamp produced another event; the archive uses stable logical timestamps for turn writes and resolves duplicate revisions. Synthetic records/events were deleted. A bounded probe is not a formal service consistency guarantee; repeat the concurrent revocation and cleanup exercises on the deployed application.
+
 Acceptance criteria:
 
-- [ ] Delete a conversation's source events and session summaries, revoke subsequent retrieval and prevent deleted UUIDs from resurrecting old memory. Keep cross-session preferences subject to the separate authenticated user-wide forget-all action.
-- [ ] Store the active user memory generation in AgentCore. Forget-all rotates it before asynchronous deletion so old recall is immediately revoked. Retry failed cleanup, report incomplete deletion, and prevent delayed extraction or retries from repopulating the active generation.
-- [ ] Verify deletion/reset races, extraction delays, outages and cleanup retries against C05's facts, preferences and summaries; preserve user and conversation isolation throughout migration and rollback.
-- [ ] Verify supported AgentCore APIs and limits for session discovery, metadata, event storage, immutable-event updates, pagination, deletion and retention in the playground region. Prove a working mapping for all archive operations before cutover; do not assume the Strands recall manager alone implements an archive API.
-- [ ] Store server-owned conversation identity, ownership, title, lifecycle and generation metadata in AgentCore Memory. Reject caller/model ownership overrides, cross-user access and obsolete generations at API and direct Runtime boundaries without querying DynamoDB.
-- [ ] Preserve authenticated UI listing, creation, rename, ordered full-turn retrieval, pending/failed/completed state and deletion across Runtime/API replacements. Handle pagination, concurrent updates, duplicate writes and interrupted streams without losing or resurrecting turns. Preserve the existing public UI/API behavior or version a necessary contract change with its callers.
-- [ ] Keep archive-only records and agent context distinct within AgentCore. Verify failed/pending turns and unapproved imported text never enter model recall or long-term extraction; recheck recalled content for safety. Metadata cannot become model instructions or authorization.
-- [ ] Define and display history retention/expiry semantics, configure AgentCore retention to preserve the agreed full history, and test expiry separately from deletion. Demonstrate the chosen policy preserves retained source data; a summary alone does not satisfy history parity.
-- [ ] Implement a bounded, authenticated, resumable and idempotent migration of existing DynamoDB records. After explicit operational approval, reconcile every retained conversation/turn, title, state, identifier, ordering and C05 long-term record against its source privately; test interruption, malformed records, limits, retries and rollback. Never silently omit data or log its content in public reports.
-- [ ] Cut all UI/API/Runtime reads and writes over to AgentCore, verify ownership and recall while DynamoDB access is disabled, and complete an approved rollback window. Preserve a privately controlled recovery copy only for the agreed migration/rollback period; document costs and cleanup deadline.
-- [ ] After reconciliation and rollback review, remove the DynamoDB table and archive-only encryption resources through an explicitly approved runner Terraform plan. Remove every remaining DynamoDB runtime dependency, permission and configuration reference. Verify AgentCore-only operation and the approved cleanup; a dormant table or permanent dual-write/fallback path does not satisfy completion. Retain encryption resources still used by AgentCore.
+- [x] Implement authenticated archive, listing, rename, full-turn revisions, generation state and ownership against AgentCore APIs.
+- [x] Isolate archive events and unapproved content from recall and extraction; preserve the current Strands short/long-term strategies.
+- [x] Implement conversation deletion, user-wide generation rotation, cleanup retries, visible expiry and metadata-only Runtime checks.
+- [x] Define 365-day history retention, verify the live raw-event contract with synthetic payloads and exercise expiry separately in offline tests.
+- [x] Document the explicitly approved playground fresh start in place of transferring disposable old records.
+- [ ] Verify approved deployment, authenticated UI round trips, concurrent reset/delete, delayed extraction cleanup, and cross-user/direct-endpoint denial against real AWS. Confirm the application no longer has DynamoDB access.
+- [ ] Verify the cutover and remove the unlocked DynamoDB table from Terraform through a separately approved runner plan. Retain the shared AgentCore key. Verify the table is gone and the application continues to work.
 
-Local tests: pending; exercise API/SDK parity, ownership, state transitions, metadata/context separation, expiry, races, migration and rollback without AWS calls. Run the existing applicable gates and mutation reporting before pushing implementation.
-Cloud/integration tests: pending; real authenticated UI parity, Runtime replacement, cross-user/direct-endpoint denial, approved migration reconciliation, rollback and successful operation after DynamoDB retirement.
-Negative/security tests: pending; include forged ownership/generation, metadata injection, recalled-content poisoning, archive-only extraction, missing/duplicate/out-of-order events, service failures, partial migration, user-wide forget-all, delayed extraction and conversation deletion/generation races. All storage failures must remain visible and fail closed at authorization/recall boundaries.
-Cost impact and credit eligibility: reprice AgentCore archive/event access, retained history, extraction controls and temporary recovery storage under F02 before approved migration; record the removed DynamoDB costs after retirement.
-Deployment / rollback / cleanup: staged code and Terraform changes with explicit approvals for every AWS modification, data migration and CI write under AGENTS.md. Cutover and retirement are separate approval steps. Review the runner-generated plan before destructive retirement. Do not remove the DynamoDB table, key or recovery copy while any consumer or approved rollback still requires it.
-Remaining work / limitations: all implementation and acceptance evidence pending. This roadmap update changes the target architecture only; C04/PR #7 currently still uses DynamoDB. C05 provides long-term strategies before this finalization; C06 must preserve their recall and deletion semantics during cutover while completing user-wide revocation and physical cleanup. C08 completes the common retry/cancellation contracts. Any unsupported archive operation or unsafe retention/migration mapping blocks C06 rather than silently reintroducing a second conversation database.
+Local verification: 163 API tests (98.50% line coverage), 190 Runtime tests (99.73%), 13 mock tests (100%), 130 shared tests, 35 frontend tests, eight Cedar policy tests and three offline Terraform plans pass. Ruff, Bandit, Terraform fmt/validate, TFLint, Checkov, CI helper checks, ARM64 artifact builds, Trivy dependency/image scans and Gitleaks pass. The full mutation report passes locally: API kills 2,042 of 2,148 mutations with 106 reviewed equivalents; Runtime has eight reviewed equivalents and no unexpected survivors. Mutation-driven regression tests cover exact AWS request shapes, stable timestamps, authenticated metadata, generation stability, physical source cleanup, delayed writes, reset races and expiry boundaries. Reviewed diagnostic variants retain exact mutant names and diffs; unreviewed changes and changed exception behavior still fail the report. The mutation report remains a separate non-gating CI job.
+
+Cloud verification sequence: after approved apply, sign in with two synthetic identities; create, rename, reload and continue a conversation across Runtime replacement. Verify pending/failed history, 365-day expiry, exact Unicode payloads, and cross-user denial. Extract a synthetic fact, preference and summary, then delete a conversation and check its summary/source deletion while facts remain. Forget learned memory, verify old recall immediately unavailable, then inspect/retry retired-namespace cleanup after extraction has settled. Repeat with concurrent requests and compare private IDs/counts only. Run the synthetic tests locally with approved AWS credentials; regular GitHub PR tests remain offline. The C08 work still owns the common invocation cancellation and idempotency contracts.
+
+Cost and retirement: archive writes are one event per revision plus generation/lifecycle records, full-history reads are paginated by actor/session, and cleanup performs scoped event/record deletion. Reprice the actual usage under F02 before the load test. Raw retention is applied at write time; older turn timestamps are filtered at the API boundary. The cutover plan disabled deletion protection without removing the shared key. Live read-only inspection confirmed an active new archive and an unlocked table. The live API and Runtime now use the archive, and IAM simulation denies both DynamoDB access. The table’s key is shared by all three AgentCore memories and remains in Terraform. Review the removal plan, verify authenticated operation and approve the table destruction separately. Explicit AWS/CI approvals under AGENTS.md still apply.
 
 
 ## C05 implementation record

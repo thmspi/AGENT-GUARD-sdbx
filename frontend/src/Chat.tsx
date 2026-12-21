@@ -239,7 +239,10 @@ export default function Chat({
     conversationsRef.current = next;
     setConversations(next);
   }
-  function persist(payload: object): Promise<boolean> {
+  function persist(payload: {
+    action: string;
+    [key: string]: unknown;
+  }): Promise<boolean> {
     const task = historyQueue.current.then(async () => {
       try {
         const token = await auth.token();
@@ -249,7 +252,9 @@ export default function Chat({
         if (error instanceof SessionExpired) onLogout(true);
         else
           setStorageNotice(
-            "History could not be saved. Changes may be lost when you leave this page.",
+            ["delete", "forget", "cleanup"].includes(payload.action)
+              ? "Memory cleanup could not be completed. Retry from the account menu."
+              : "History could not be saved. Changes may be lost when you leave this page.",
           );
         return false;
       }
@@ -551,12 +556,19 @@ export default function Chat({
                                     onClick={() => {
                                       if (currentId === entry.id)
                                         switchConversation(null);
-                                      update((items) =>
-                                        items.filter((c) => c.id !== entry.id),
-                                      );
                                       void persist({
                                         action: "delete",
                                         id: entry.id,
+                                      }).then((saved) => {
+                                        if (!saved) return;
+                                        update((items) =>
+                                          items.filter(
+                                            (c) => c.id !== entry.id,
+                                          ),
+                                        );
+                                        setStorageNotice(
+                                          "Conversation deleted. Delayed memory extraction may require another cleanup. Shared facts and preferences remain until you forget learned memory.",
+                                        );
                                       });
                                     }}
                                   >
@@ -579,7 +591,7 @@ export default function Chat({
               </nav>
               <div className="sidebar-footer">
                 <span>
-                  Workspace<small>Saved to your account</small>
+                  Workspace<small>History expires after 365 days</small>
                 </span>
                 <Menu.Root>
                   <Menu.Trigger
@@ -604,6 +616,42 @@ export default function Chat({
                       sideOffset={8}
                     >
                       <Menu.Popup className="conversation-menu">
+                        <Menu.Item
+                          className="conversation-menu-item"
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                "Forget learned facts, preferences, summaries and short-term recall? Your conversation history will remain until it expires or you delete it.",
+                              )
+                            )
+                              return;
+                            stop(false);
+                            void persist({ action: "forget" }).then((saved) => {
+                              if (saved)
+                                setStorageNotice(
+                                  "Learned memory reset. You can retry cleanup after delayed extraction finishes.",
+                                );
+                            });
+                          }}
+                        >
+                          <TrashIcon />
+                          Forget learned memory
+                        </Menu.Item>
+                        <Menu.Item
+                          className="conversation-menu-item"
+                          onClick={() => {
+                            void persist({ action: "cleanup" }).then(
+                              (saved) => {
+                                if (saved)
+                                  setStorageNotice(
+                                    "Memory cleanup retried. Repeat after seven days if extraction was still pending.",
+                                  );
+                              },
+                            );
+                          }}
+                        >
+                          Retry memory cleanup
+                        </Menu.Item>
                         <Menu.Item
                           className="conversation-menu-item"
                           onClick={() => {

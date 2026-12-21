@@ -9,6 +9,7 @@ Responsibilities:
 """
 
 import base64
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -35,7 +36,7 @@ def credential(subject=USER):
 # Provide deterministic owned storage and a reconstructed SDK manager without network calls.
 @pytest.fixture
 def storage(monkeypatch):
-    monkeypatch.setenv("CHAT_MEMORY_TABLE", "archive")
+    monkeypatch.setenv("AGENTCORE_ARCHIVE_MEMORY_ID", "archive")
     monkeypatch.setenv("AGENTCORE_MEMORY_ID", "memory-id")
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
     monkeypatch.setenv("AGENTCORE_LONG_TERM_MEMORY_ID", "long-term")
@@ -45,11 +46,9 @@ def storage(monkeypatch):
             {kind: kind + "-id" for kind in ("facts", "preferences", "summaries")}
         ),
     )
-    db = Mock()
-    db.get_item.return_value = {"Item": {"memory_generation": GENERATION}}
-    resource = Mock()
-    resource.return_value.Table.return_value = db
-    monkeypatch.setattr(memory.boto3, "resource", resource)
+    db = Mock(return_value=(GENERATION, GENERATION, GENERATION))
+    monkeypatch.setattr(memory, "resolve", db)
+    monkeypatch.setattr(memory.boto3, "client", Mock())
     events = []
 
     def factory(config, **kwargs):
@@ -76,16 +75,14 @@ def test_recall_after_replacement(storage):
         {"role": "user", "content": [{"text": "Remember synthetic marker"}]},
         {"role": "assistant", "content": [{"text": "Marker acknowledged"}]},
     ]
-    db.get_item.assert_any_call(
-        Key={
-            "user_partition_key": f"USER#{USER}",
-            "record_sort_key": f"CONV#{CONVERSATION}",
-        },
-        ConsistentRead=True,
+    db.assert_any_call(memory.boto3.client.return_value, USER, CONVERSATION)
+    assert all(
+        call.args == (memory.boto3.client.return_value, USER, CONVERSATION)
+        for call in db.call_args_list
     )
-    db.get_item.assert_any_call(
-        Key={"user_partition_key": f"USER#{USER}", "record_sort_key": "MEMORY#PROFILE"},
-        ConsistentRead=True,
+    assert (
+        original.manager.config.actor_id
+        == hashlib.sha256(f"{USER}:{GENERATION}".encode()).hexdigest()
     )
     replacement.manager.memory_client.list_events.assert_called_once_with(
         memory_id="memory-id",
@@ -155,7 +152,7 @@ def test_long_term_recall(storage):
         memory.ConversationMemory(credential(GENERATION), USER).user_actor
         != first.user_actor
     )
-    storage[0].get_item.return_value["Item"]["memory_generation"] = USER
+    storage[0].return_value = (GENERATION, GENERATION, USER)
     assert memory.ConversationMemory(credential(), USER).user_actor != first.user_actor
 
 
@@ -174,11 +171,9 @@ def test_extraction_pending_and_outage(storage):
 # Changing conversation generation must not change the user's shared facts/preferences actor.
 def test_distinct_conversations_share_only_user_actor(storage):
     db, _ = storage
-    db.get_item.side_effect = [
-        {"Item": {"memory_generation": GENERATION}},
-        {"Item": {"memory_generation": GENERATION}},
-        {"Item": {"memory_generation": USER}},
-        {"Item": {"memory_generation": GENERATION}},
+    db.side_effect = [
+        (GENERATION, GENERATION, GENERATION),
+        (USER, GENERATION, GENERATION),
     ]
     first = memory.ConversationMemory(credential(), CONVERSATION)
     second = memory.ConversationMemory(credential(), USER)
@@ -266,7 +261,7 @@ def test_long_term_configuration_and_profile(storage, monkeypatch):
     monkeypatch.setenv("AGENTCORE_LONG_TERM_STRATEGIES", "{}")
     with pytest.raises(ValueError):
         adapter.recall("Recall")
-    storage[0].get_item.side_effect = [{"Item": {"memory_generation": GENERATION}}, {}]
+    storage[0].side_effect = memory.ConversationUnavailable
     with pytest.raises(memory.ConversationUnavailable):
         memory.ConversationMemory(credential(), CONVERSATION)
 
@@ -276,7 +271,7 @@ def test_actor_isolation_and_generation(storage):
     db, _ = storage
     first = memory.ConversationMemory(credential(), CONVERSATION)
     other = memory.ConversationMemory(credential(CONVERSATION), CONVERSATION)
-    db.get_item.return_value["Item"]["memory_generation"] = CONVERSATION
+    db.return_value = (CONVERSATION, GENERATION, GENERATION)
     recreated = memory.ConversationMemory(credential(), CONVERSATION)
     assert (
         len({item.manager.config.actor_id for item in (first, other, recreated)}) == 3
@@ -284,12 +279,9 @@ def test_actor_isolation_and_generation(storage):
 
 
 # Reject absent archive ownership and old records that have not yet been saved after deployment.
-@pytest.mark.parametrize(
-    "record", [{}, {"Item": {}}, {"Item": {"memory_generation": "invalid"}}]
-)
-def test_ownership_required(storage, record):
+def test_ownership_required(storage):
     db, _ = storage
-    db.get_item.return_value = record
+    db.side_effect = memory.ConversationUnavailable
     with pytest.raises(memory.ConversationUnavailable):
         memory.ConversationMemory(credential(), CONVERSATION)
 
@@ -300,7 +292,7 @@ def test_invalid_session(storage, value):
     db, _ = storage
     with pytest.raises(memory.ConversationUnavailable):
         memory.ConversationMemory(credential(), value)
-    db.get_item.assert_not_called()
+    db.assert_not_called()
 
 
 # Reject invalid authenticated subject identifiers.
@@ -308,7 +300,7 @@ def test_invalid_subject(storage):
     db, _ = storage
     with pytest.raises(memory.ConversationUnavailable):
         memory.ConversationMemory(credential("invalid"), CONVERSATION)
-    db.get_item.assert_not_called()
+    db.assert_not_called()
 
 
 # Preserve memory failures rather than silently treating them as empty history.
@@ -393,7 +385,7 @@ def test_sdk_round_trip(storage, monkeypatch):
         memory.ConversationMemory(credential(GENERATION), CONVERSATION).restore() == []
     )
     assert memory.ConversationMemory(credential(), USER).restore() == []
-    storage[0].get_item.return_value["Item"]["memory_generation"] = USER
+    storage[0].return_value = (GENERATION, GENERATION, USER)
     assert memory.ConversationMemory(credential(), CONVERSATION).restore() == []
 
 
@@ -438,7 +430,7 @@ def test_event_limit_boundary(storage):
     assert len(memory.ConversationMemory(credential(), CONVERSATION).restore()) == 100
 
 
-# Preserve request bounds and use the deployment-selected table and region for SDK calls.
+# Preserve request bounds and use the deployment-selected service and region for SDK calls.
 def test_sdk_configuration(storage, monkeypatch):
     factory = Mock()
     monkeypatch.setattr(memory, "AgentCoreMemorySessionManager", factory)
@@ -448,8 +440,7 @@ def test_sdk_configuration(storage, monkeypatch):
     assert config.read_timeout == 5
     assert config.retries == {"total_max_attempts": 1}
     assert factory.call_args.kwargs["region_name"] == "eu-west-3"
-    memory.boto3.resource.assert_called_once_with("dynamodb", config=config)
-    memory.boto3.resource.return_value.Table.assert_called_once_with("archive")
+    memory.boto3.client.assert_called_once_with("bedrock-agentcore", config=config)
     assert factory.call_args.args[0].batch_size == 2
 
 
@@ -469,3 +460,37 @@ def test_claim_padding(storage, size):
         ).session_id
         == CONVERSATION
     )
+
+
+# A reset before persistence prevents the old generation from receiving an exchange.
+def test_scope_reset_before_save(storage):
+    resolver, events = storage
+    adapter = memory.ConversationMemory(credential(), CONVERSATION)
+    resolver.return_value = (GENERATION, GENERATION, USER)
+    with pytest.raises(memory.ConversationUnavailable):
+        adapter.save("prompt", "reply")
+    assert events == []
+    adapter.manager.memory_client.create_event.assert_not_called()
+    replacement = memory.ConversationMemory(credential(), CONVERSATION)
+    assert (
+        replacement.manager.config.actor_id
+        == hashlib.sha256(f"{USER}:{GENERATION}:{USER}".encode()).hexdigest()
+    )
+
+
+# A reset racing an approved write keeps extraction in the obsolete namespace and withholds the reply.
+def test_scope_reset_during_save(storage):
+    resolver, _ = storage
+    adapter = memory.ConversationMemory(credential(), CONVERSATION)
+    original_actor = adapter.user_actor
+    resolver.side_effect = [
+        (GENERATION, GENERATION, GENERATION),
+        (GENERATION, GENERATION, USER),
+    ]
+    with pytest.raises(memory.ConversationUnavailable):
+        adapter.save("prompt", "reply")
+    assert (
+        adapter.manager.memory_client.create_event.call_args.kwargs["actor_id"]
+        == original_actor
+    )
+    assert resolver.call_args.args == (adapter.client, USER, CONVERSATION)

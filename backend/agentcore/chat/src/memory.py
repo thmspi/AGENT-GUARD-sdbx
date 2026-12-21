@@ -15,7 +15,6 @@ import hashlib
 import json
 import logging
 import os
-from uuid import UUID
 
 import boto3
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
@@ -25,6 +24,8 @@ from bedrock_agentcore.memory.integrations.strands.session_manager import (
 from botocore.config import Config
 from strands.types.session import SessionMessage
 
+from archive_scope import ConversationUnavailable, resolve, valid_id
+
 # The SDK logs actor identifiers and provider exceptions; keep these out of application logs.
 logging.getLogger("bedrock_agentcore.memory.client").disabled = True
 logging.getLogger(
@@ -33,17 +34,6 @@ logging.getLogger(
 logging.getLogger(
     "bedrock_agentcore.memory.integrations.strands.session_manager"
 ).disabled = True
-
-
-def valid_id(value):
-    try:
-        return isinstance(value, str) and str(UUID(value)) == value
-    except ValueError:
-        return False
-
-
-class ConversationUnavailable(ValueError):
-    pass
 
 
 class ConversationMemory:
@@ -61,35 +51,21 @@ class ConversationMemory:
         config = Config(
             connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 1}
         )
-        table = boto3.resource("dynamodb", config=config).Table(
-            os.environ["CHAT_MEMORY_TABLE"]
-        )
-        record = table.get_item(
-            Key={
-                "user_partition_key": f"USER#{subject}",
-                "record_sort_key": f"CONV#{conversation_id}",
-            },
-            ConsistentRead=True,
-        ).get("Item")
-        if not record or not valid_id(record.get("memory_generation")):
-            raise ConversationUnavailable
-        # Recreating a deleted archive UUID must not restore its previous memory.
-        actor = hashlib.sha256(
-            f"{subject}:{record['memory_generation']}".encode()
-        ).hexdigest()
+        self.client = boto3.client("bedrock-agentcore", config=config)
+        self.subject = subject
         self.session_id = conversation_id
-        self.generation = record["memory_generation"]
-        profile = table.get_item(
-            Key={
-                "user_partition_key": f"USER#{subject}",
-                "record_sort_key": "MEMORY#PROFILE",
-            },
-            ConsistentRead=True,
-        ).get("Item")
-        if not profile or not valid_id(profile.get("memory_generation")):
-            raise ConversationUnavailable
+        self.scope = resolve(self.client, subject, conversation_id)
+        self.generation, baseline, user_generation = self.scope
+        # Preserve the C04 actor before the first user reset. Subsequent resets
+        # isolate both short-term recall and long-term extraction.
+        short_generation = (
+            self.generation
+            if baseline == user_generation
+            else f"{self.generation}:{user_generation}"
+        )
+        actor = hashlib.sha256(f"{subject}:{short_generation}".encode()).hexdigest()
         self.user_actor = hashlib.sha256(
-            f"{subject}:{profile['memory_generation']}".encode()
+            f"{subject}:{user_generation}".encode()
         ).hexdigest()
         self.manager = AgentCoreMemorySessionManager(
             AgentCoreMemoryConfig(
@@ -182,7 +158,12 @@ class ConversationMemory:
             }
         ]
 
+    def check_scope(self):
+        if resolve(self.client, self.subject, self.session_id) != self.scope:
+            raise ConversationUnavailable
+
     def save(self, prompt, reply):
+        self.check_scope()
         for index, (role, text) in enumerate((("user", prompt), ("assistant", reply))):
             self.manager.create_message(
                 self.session_id,
@@ -198,3 +179,4 @@ class ConversationMemory:
             session_id=self.generation,
             messages=[(prompt, "USER"), (reply, "ASSISTANT")],
         )
+        self.check_scope()

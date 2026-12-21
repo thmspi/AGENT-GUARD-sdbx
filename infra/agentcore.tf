@@ -162,8 +162,8 @@ data "aws_iam_policy_document" "chat_runtime" {
     resources = [aws_kms_key.chat_memory.arn]
   }
   statement {
-    actions   = ["dynamodb:GetItem"]
-    resources = [aws_dynamodb_table.chat_memory.arn]
+    actions   = ["bedrock-agentcore:ListEvents", "bedrock-agentcore:ListMemoryRecords"]
+    resources = [aws_bedrockagentcore_memory.archive.arn]
   }
   statement {
     actions   = ["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]
@@ -231,7 +231,7 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     AGENTCORE_MEMORY_ID            = aws_bedrockagentcore_memory.chat.id
     AGENTCORE_LONG_TERM_MEMORY_ID  = aws_bedrockagentcore_memory.long_term.id
     AGENTCORE_LONG_TERM_STRATEGIES = jsonencode({ for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id })
-    CHAT_MEMORY_TABLE              = aws_dynamodb_table.chat_memory.name
+    AGENTCORE_ARCHIVE_MEMORY_ID    = aws_bedrockagentcore_memory.archive.id
   }
   depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
 }

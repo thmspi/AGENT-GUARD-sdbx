@@ -717,3 +717,54 @@ it("saves both versions of a turn and restores a prompt with an emoji at the tit
   expect(screen.getByText(prompt)).toBeTruthy();
   expect(screen.getByText("answer")).toBeTruthy();
 });
+
+it("exposes retention, confirmed memory reset and cleanup retry without deleting history", async () => {
+  historyData = [{ id: "c1", title: "Retained chat", turns: [] }];
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    render(<App auth={service()} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Open sidebar" }),
+    );
+    expect(
+      await screen.findByText("History expires after 365 days"),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Forget learned memory" }),
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      "/api/v1/chat/history",
+      expect.objectContaining({ method: "POST" }),
+    );
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Forget learned memory" }),
+    );
+    expect(await screen.findByText(/Learned memory reset/)).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/chat/history",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ action: "forget" }),
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Retained chat" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Retry memory cleanup" }),
+    );
+    expect(await screen.findByText(/Memory cleanup retried/)).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/chat/history",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ action: "cleanup" }),
+      }),
+    );
+  } finally {
+    confirm.mockRestore();
+  }
+});

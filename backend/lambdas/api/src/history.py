@@ -1,179 +1,419 @@
-"""Chat history persistence.
+"""AgentCore conversation history.
 
 Purpose:
-    Read, write, and delete user-partitioned chat history in DynamoDB.
+    Store user-owned UI history and memory generations separately from model recall.
 
 Responsibilities:
-    - Query chat summaries and turns within the authenticated user partition.
-    - Save, rename, and delete conversation records.
-    - Initialize immutable server-owned conversation and user memory generations.
+    - Reconstruct complete conversation history from immutable archive events.
+    - Enforce a 365-day turn lifetime and prevent deleted history resurrection.
+    - Revoke recall before cleaning up retired namespaces and events.
 """
 
+import hashlib
 import os
-import re
-from functools import lru_cache
-from uuid import uuid4
+import time
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-import boto3
-from boto3.dynamodb.conditions import Attr, Key
+import archive_records as archive
 
-
-@lru_cache
-def database():
-    return boto3.resource("dynamodb")
-
-
-def table():
-    return database().Table(os.environ["CHAT_MEMORY_TABLE"])
+TURN_FIELDS = ("id", "prompt", "reply", "state", "stage", "createdAt")
+STATE_ORDER = ("pending", "checking", "generating", "failed", "stopped", "complete")
+RETENTION_MS = 365 * 24 * 60 * 60 * 1000
+PROFILE = "profile"
 
 
 def valid_id(value):
-    return isinstance(value, str) and bool(
-        re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-            value,
-            re.IGNORECASE,
+    try:
+        return isinstance(value, str) and str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def now_ms():
+    return time.time_ns() // 1_000_000
+
+
+def retained(turn):
+    return turn["createdAt"] >= now_ms() - RETENTION_MS
+
+
+def profile_generations(user):
+    result = {}
+    for generation in archive.generation_ledger(user):
+        if (
+            not valid_id(generation["generation"])
+            or type(generation["issued"]) is not int
+        ):
+            raise ValueError("Invalid generation reference")
+        result[generation["generation"]] = generation["issued"]
+    for event in archive.events(user, PROFILE, payloads=False):
+        meta = archive.metadata(event)
+        if meta["kind"] != "profile" or not valid_id(meta["generation"]):
+            raise ValueError("Invalid memory profile")
+        result[meta["generation"]] = int(meta["issued"])
+    return result
+
+
+def active_profile(user):
+    raw = []
+    for event in archive.events(user, PROFILE, payloads=False):
+        meta = archive.metadata(event)
+        if meta["kind"] != "profile" or not valid_id(meta["generation"]):
+            raise ValueError("Invalid memory profile")
+        raw.append((int(meta["issued"]), meta["generation"]))
+    if not raw:
+        return None
+    newest = max(raw)
+    # A durable reference never grants access; it can only block an older refresh.
+    if any(
+        (issued, generation) > newest
+        for generation, issued in profile_generations(user).items()
+    ):
+        return None
+    return {"issued": newest[0], "generation": newest[1]}
+
+
+def new_profile(user, *, issued, key=None):
+    candidate = {"generation": str(uuid4()), "issued": issued}
+    event = archive.put(
+        user,
+        PROFILE,
+        {"kind": "profile", **candidate},
+        {},
+        key=key or f"profile-{candidate['generation']}",
+        timestamp=candidate["issued"],
+    )
+    actual = archive.metadata(event)
+    profile = {"generation": actual["generation"], "issued": int(actual["issued"])}
+    archive.remember_generation(user, profile)
+    return profile
+
+
+def refresh_profile(user):
+    profile = active_profile(user)
+    if profile is None:
+        known = profile_generations(user)
+        last = max(known, key=known.get) if known else "initial"
+        return new_profile(
+            user,
+            issued=max(now_ms(), max(known.values(), default=0) + 1),
+            key=f"initialize-{last}",
         )
+    archive.remember_generation(user, profile)
+    # Retain active generations across a year of ongoing use; older refreshes
+    # cannot supersede the immutable issuance time of a reset.
+    day = now_ms() // 86400000
+    archive.put(
+        user,
+        PROFILE,
+        {"kind": "profile", **profile},
+        {},
+        key=f"refresh-{profile['generation']}-{day}",
+        timestamp=day * 86400000,
+    )
+    return profile
+
+
+def revision_order(turn):
+    return (
+        STATE_ORDER.index(turn["state"]),
+        turn["stage"],
+        len(turn["reply"]),
+        turn["reply"],
     )
 
 
-def query(user_id, prefix):
-    if not isinstance(user_id, str) or not user_id:
-        raise ValueError("Missing user identity")
-    db = table()
-    pages = db.meta.client.get_paginator("query").paginate(
-        TableName=db.name,
-        KeyConditionExpression=Key("user_partition_key").eq(f"USER#{user_id}")
-        & Key("record_sort_key").begins_with(prefix),
-        ConsistentRead=True,
-    )
-    return [item for page in pages for item in page.get("Items", [])]
+def get_conversation(user, identifier, *, payloads=True):
+    if not valid_id(identifier):
+        raise ValueError("Invalid conversation identifier")
+    events = archive.events(user, identifier, payloads=payloads)
+    scope = None
+    turns = {}
+    title = None
+    for event in events:
+        meta = archive.metadata(event)
+        if meta["kind"] == "delete":
+            if not valid_id(meta["generation"]) or not valid_id(meta["profile"]):
+                raise ValueError("Invalid deletion marker")
+            return {
+                "id": identifier,
+                "generation": meta["generation"],
+                "profile": meta["profile"],
+                "deleted": True,
+            }
+    for event in events:
+        meta = archive.metadata(event)
+        generation, baseline = meta["generation"], meta["profile"]
+        if not valid_id(generation) or not valid_id(baseline):
+            raise ValueError("Invalid conversation generation")
+        coordinate = {"id": identifier, "generation": generation, "profile": baseline}
+        if scope is None:
+            scope = coordinate
+        elif scope != coordinate:
+            raise ValueError("Conflicting conversation generation")
+        if meta["kind"] not in {"create", "rename", "turn"}:
+            raise ValueError("Invalid archive event")
+        if payloads:
+            data = archive.content(event)
+            title_entry = (data["titleVersion"], data["title"])
+            title = max(title, title_entry) if title is not None else title_entry
+            if meta["kind"] == "turn":
+                turn = data["turn"]
+                if not valid_id(turn["id"]) or set(turn) != set(TURN_FIELDS):
+                    raise ValueError("Invalid archive turn")
+                previous = turns.get(turn["id"])
+                if previous:
+                    if (previous["createdAt"], previous["prompt"]) != (
+                        turn["createdAt"],
+                        turn["prompt"],
+                    ):
+                        raise ValueError("Conflicting turn identity")
+                    if revision_order(previous) >= revision_order(turn):
+                        continue
+                if retained(turn):
+                    turns[turn["id"]] = turn
+        elif (
+            meta["kind"] == "turn" and int(meta["createdAt"]) >= now_ms() - RETENTION_MS
+        ):
+            turns[meta["turnId"]] = None
+    if scope is None:
+        return None
+    if not payloads:
+        return scope | {"hasTurns": bool(turns)}
+    if title is None:
+        raise ValueError("Missing conversation title")
+    return scope | {
+        "title": title[1],
+        "titleVersion": title[0],
+        "turns": sorted(
+            turns.values(), key=lambda item: (item["createdAt"], item["id"])
+        ),
+    }
+
+
+def all_conversations(user, *, payloads=True):
+    return [
+        item
+        for session in archive.sessions(user)
+        if session != PROFILE
+        if (item := get_conversation(user, session, payloads=payloads)) is not None
+    ]
 
 
 def list_conversations(user_id):
-    return query(user_id, "CONV#")
+    return [
+        item
+        for item in all_conversations(user_id)
+        if not item.get("deleted") and item["turns"]
+    ]
 
 
 def owns_conversation(user_id, conversation_id):
     if not valid_id(conversation_id):
         return False
-    return bool(
-        table()
-        .get_item(
-            Key={
-                "user_partition_key": f"USER#{user_id}",
-                "record_sort_key": f"CONV#{conversation_id}",
-            },
-            ConsistentRead=True,
-        )
-        .get("Item")
+    item = get_conversation(user_id, conversation_id, payloads=False)
+    return bool(item and not item.get("deleted") and item["hasTurns"])
+
+
+def put_conversation(user, scope, kind, value, *, key=None, timestamp=None, **extra):
+    return archive.put(
+        user,
+        scope["id"],
+        {
+            "kind": kind,
+            "generation": scope["generation"],
+            "profile": scope["profile"],
+            **extra,
+        },
+        value,
+        key=key,
+        timestamp=timestamp,
     )
 
 
-def list_turns(user_id, conversation_id):
-    if not valid_id(conversation_id):
-        raise ValueError("Invalid conversation identifier")
-    return query(user_id, f"TURN#{conversation_id}#")
+def initialize_conversation(user, summary, profile, turn):
+    candidate = {
+        "id": summary["id"],
+        "generation": str(
+            uuid5(
+                NAMESPACE_URL,
+                f"{user}:{summary['id']}:{turn['id']}:{turn['createdAt']}",
+            )
+        ),
+        "profile": profile["generation"],
+    }
+    put_conversation(
+        user,
+        candidate,
+        "create",
+        {"title": summary["title"], "titleVersion": 0},
+        key="create",
+        timestamp=turn["createdAt"],
+    )
+    # The stable timestamp and creation token make an initial-request retry idempotent.
+    current = get_conversation(user, summary["id"])
+    if not current or current.get("deleted"):
+        raise ValueError("Conversation unavailable")
+    return current
 
 
 def save_turn(user_id, conversation, turn):
-    db = table()
-    user_partition_key = f"USER#{user_id}"
-    db.meta.client.transact_write_items(
-        TransactItems=[
-            {
-                "Update": {
-                    "TableName": db.name,
-                    "Key": {
-                        "user_partition_key": user_partition_key,
-                        "record_sort_key": "MEMORY#PROFILE",
-                    },
-                    "UpdateExpression": "SET memory_generation = if_not_exists(memory_generation, :generation)",
-                    "ExpressionAttributeValues": {":generation": str(uuid4())},
-                }
-            },
-            {
-                "Update": {
-                    "TableName": db.name,
-                    "Key": {
-                        "user_partition_key": user_partition_key,
-                        "record_sort_key": f"CONV#{conversation['id']}",
-                    },
-                    "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title), memory_generation = if_not_exists(memory_generation, :generation)",
-                    "ExpressionAttributeNames": {"#id": "id", "#title": "title"},
-                    "ExpressionAttributeValues": {
-                        ":id": conversation["id"],
-                        ":title": conversation["title"],
-                        ":generation": str(uuid4()),
-                    },
-                }
-            },
-            {
-                "Put": {
-                    "TableName": db.name,
-                    "Item": {
-                        "user_partition_key": user_partition_key,
-                        "record_sort_key": f"TURN#{conversation['id']}#{turn['createdAt']:016d}#{turn['id']}",
-                        **turn,
-                    },
-                }
-            },
-        ]
+    if not retained(turn) or turn["createdAt"] > now_ms() + 300000:
+        raise ValueError("Turn outside retention window")
+    identifier = conversation["id"]
+    current = get_conversation(user_id, identifier)
+    if current and current.get("deleted"):
+        raise ValueError("Conversation deleted")
+    profile = refresh_profile(user_id)
+    if current is None:
+        current = initialize_conversation(user_id, conversation, profile, turn)
+    previous = next(
+        (item for item in current["turns"] if item["id"] == turn["id"]), None
     )
+    if previous:
+        if (previous["prompt"], previous["createdAt"]) != (
+            turn["prompt"],
+            turn["createdAt"],
+        ):
+            raise ValueError("Conflicting turn identity")
+        if revision_order(previous) >= revision_order(turn):
+            return
+    put_conversation(
+        user_id,
+        current,
+        "turn",
+        {
+            "title": current["title"],
+            "titleVersion": current["titleVersion"],
+            "turn": turn,
+        },
+        timestamp=turn["createdAt"],
+        createdAt=turn["createdAt"],
+        turnId=turn["id"],
+    )
+    if not owns_conversation(user_id, identifier):
+        raise ValueError("Conversation unavailable after write")
 
 
 def rename_conversation(user_id, conversation_id, title):
-    table().update_item(
-        Key={
-            "user_partition_key": f"USER#{user_id}",
-            "record_sort_key": f"CONV#{conversation_id}",
-        },
-        UpdateExpression="SET #title = :title",
-        ExpressionAttributeNames={"#title": "title"},
-        ExpressionAttributeValues={":title": title},
-        ConditionExpression=Attr("user_partition_key").exists(),
+    current = get_conversation(user_id, conversation_id)
+    if not current or current.get("deleted") or not current["turns"]:
+        raise ValueError("Conversation unavailable")
+    put_conversation(
+        user_id,
+        current,
+        "rename",
+        {"title": title, "titleVersion": max(now_ms(), current["titleVersion"] + 1)},
     )
+
+
+def actor(user, generation):
+    return hashlib.sha256(f"{user}:{generation}".encode()).hexdigest()
+
+
+def short_actor(user, item, generation):
+    original = item["generation"]
+    return actor(
+        user, original if generation == item["profile"] else f"{original}:{generation}"
+    )
+
+
+def remove_events(memory_id, actor_id, session_id):
+    pages = (
+        archive.client()
+        .get_paginator("list_events")
+        .paginate(
+            memoryId=memory_id,
+            actorId=actor_id,
+            sessionId=session_id,
+            includePayloads=False,
+            maxResults=100,
+        )
+    )
+    for event in [event for page in pages for event in page["events"]]:
+        archive.delete_event(memory_id, actor_id, session_id, event["eventId"])
+
+
+def clean_conversation(user, item, generations):
+    short = os.environ["AGENTCORE_MEMORY_ID"]
+    long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
+    for generation in generations:
+        user_actor = actor(user, generation)
+        remove_events(short, short_actor(user, item, generation), item["id"])
+        remove_events(long, user_actor, item["generation"])
+        archive.delete_records(long, f"/summaries/{user_actor}/{item['generation']}/")
 
 
 def delete_conversation(user_id, conversation_id):
-    db = table()
-    user_partition_key = f"USER#{user_id}"
-    with db.batch_writer() as batch:
-        for turn in list_turns(user_id, conversation_id):
-            batch.delete_item(
-                Key={
-                    "user_partition_key": user_partition_key,
-                    "record_sort_key": turn["record_sort_key"],
-                }
+    item = get_conversation(user_id, conversation_id, payloads=False)
+    if item is None:
+        return
+    if not item.get("deleted"):
+        put_conversation(user_id, item, "delete", {}, key="delete")
+    # Revocation precedes all physical cleanup. The marker survives failed retries.
+    clean_conversation(user_id, item, profile_generations(user_id))
+    for event in archive.events(user_id, conversation_id, payloads=False):
+        if archive.metadata(event)["kind"] != "delete":
+            archive.delete_event(
+                archive.memory_id(),
+                archive.actor(user_id),
+                conversation_id,
+                event["eventId"],
             )
-    db.delete_item(
-        Key={
-            "user_partition_key": user_partition_key,
-            "record_sort_key": f"CONV#{conversation_id}",
-        }
-    )
+
+
+def cleanup(user_id):
+    generations = profile_generations(user_id)
+    profile = active_profile(user_id)
+    if profile is None and generations:
+        raise ValueError(
+            "Active profile unresolved; reset memory before retrying cleanup"
+        )
+    retired = set(generations) - ({profile["generation"]} if profile else set())
+    for item in all_conversations(user_id, payloads=False):
+        if item.get("deleted"):
+            delete_conversation(user_id, item["id"])
+        else:
+            clean_conversation(user_id, item, retired)
+    long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
+    for generation in retired:
+        user_actor = actor(user_id, generation)
+        pages = (
+            archive.client()
+            .get_paginator("list_sessions")
+            .paginate(memoryId=long, actorId=user_actor, maxResults=100)
+        )
+        for page in pages:
+            for session in page["sessionSummaries"]:
+                remove_events(long, user_actor, session["sessionId"])
+        for kind in ("facts", "preferences", "summaries"):
+            archive.delete_records(long, f"/{kind}/{user_actor}/", descendants=True)
+
+
+def forget(user_id):
+    known = profile_generations(user_id)
+    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=0) + 1))
+    cleanup(user_id)
 
 
 def read_history(user_id):
-    result = []
-    for conversation in list_conversations(user_id):
-        turns = [
-            {
-                key: turn[key]
-                for key in ("id", "prompt", "reply", "state", "stage", "createdAt")
-            }
-            for turn in list_turns(user_id, conversation["id"])
-        ]
-        result.append(
-            {"id": conversation["id"], "title": conversation["title"], "turns": turns}
-        )
-    return result
+    return [
+        {"id": item["id"], "title": item["title"], "turns": item["turns"]}
+        for item in list_conversations(user_id)
+    ]
 
 
 def write_history(user_id, request):
-    if request["action"] == "save":
+    action = request["action"]
+    if action == "save":
         save_turn(user_id, request["conversation"], request["turn"])
-    elif request["action"] == "rename":
+    elif action == "rename":
         rename_conversation(user_id, request["id"], request["title"])
-    else:
+    elif action == "delete":
         delete_conversation(user_id, request["id"])
+    elif action == "forget":
+        forget(user_id)
+    elif action == "cleanup":
+        cleanup(user_id)
+    else:
+        raise ValueError("Invalid history action")

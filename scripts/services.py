@@ -26,19 +26,188 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANNER = "aquasec/trivy:0.76.2"
-EQUIVALENT_API_MUTATIONS = {
-    "history.x_valid_id__mutmut_10": (
-        '-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",',
-        '+            r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}",',
-        "The pattern matches case-insensitively.",
+# Each entry identifies four exact mutations of a reviewed internal diagnostic.
+# Both API routes sanitize these errors before returning a fixed HTTP response.
+REVIEWED_API_DIAGNOSTICS = (
+    ("archive_records.x_actor", 4, '        raise ValueError("Missing user identity")'),
+    (
+        "archive_records.x_sessions",
+        21,
+        '                raise ValueError("Unexpected archive actor")',
     ),
-    "http_helpers.x_history_request__mutmut_87": (
+    (
+        "archive_records.x_events",
+        28,
+        '                raise ValueError("Unexpected archive event scope")',
+    ),
+    (
+        "archive_records.x_put",
+        75,
+        '        raise ValueError("Unexpected archive write scope")',
+    ),
+    (
+        "archive_records.x_records",
+        35,
+        '                raise ValueError("Unexpected memory namespace")',
+    ),
+    (
+        "archive_records.x_remember_generation",
+        42,
+        '        raise RuntimeError("Generation reference write incomplete")',
+    ),
+    (
+        "history.x_profile_generations",
+        12,
+        '            raise ValueError("Invalid generation reference")',
+    ),
+    (
+        "history.x_profile_generations",
+        40,
+        '            raise ValueError("Invalid memory profile")',
+    ),
+    (
+        "history.x_active_profile",
+        21,
+        '            raise ValueError("Invalid memory profile")',
+    ),
+    (
+        "history.x_get_conversation",
+        4,
+        '        raise ValueError("Invalid conversation identifier")',
+    ),
+    (
+        "history.x_get_conversation",
+        34,
+        '                raise ValueError("Invalid deletion marker")',
+    ),
+    (
+        "history.x_get_conversation",
+        63,
+        '            raise ValueError("Invalid conversation generation")',
+    ),
+    (
+        "history.x_get_conversation",
+        77,
+        '            raise ValueError("Conflicting conversation generation")',
+    ),
+    (
+        "history.x_get_conversation",
+        90,
+        '            raise ValueError("Invalid archive event")',
+    ),
+    (
+        "history.x_get_conversation",
+        126,
+        '                    raise ValueError("Invalid archive turn")',
+    ),
+    (
+        "history.x_get_conversation",
+        145,
+        '                        raise ValueError("Conflicting turn identity")',
+    ),
+    (
+        "history.x_get_conversation",
+        181,
+        '        raise ValueError("Missing conversation title")',
+    ),
+    (
+        "history.x_initialize_conversation",
+        63,
+        '        raise ValueError("Conversation unavailable")',
+    ),
+    (
+        "history.x_save_turn",
+        10,
+        '        raise ValueError("Turn outside retention window")',
+    ),
+    ("history.x_save_turn", 26, '        raise ValueError("Conversation deleted")'),
+    (
+        "history.x_save_turn",
+        64,
+        '            raise ValueError("Conflicting turn identity")',
+    ),
+    (
+        "history.x_save_turn",
+        112,
+        '        raise ValueError("Conversation unavailable after write")',
+    ),
+    (
+        "history.x_rename_conversation",
+        15,
+        '        raise ValueError("Conversation unavailable")',
+    ),
+    (
+        "history.x_cleanup",
+        7,
+        '            "Active profile unresolved; reset memory before retrying cleanup"',
+    ),
+    (
+        "history.x_write_history",
+        47,
+        '        raise ValueError("Invalid history action")',
+    ),
+)
+
+
+def reviewed_api_diagnostics():
+    result = {}
+    for function, first, line in REVIEWED_API_DIAGNOSTICS:
+        prefix, message, suffix = line.split('"', 2)
+        for offset, replacement in enumerate(
+            (None, f"XX{message}XX", message.lower(), message.upper())
+        ):
+            changed = (
+                prefix
+                + ("None" if replacement is None else json.dumps(replacement))
+                + suffix
+            )
+            result[f"{function}__mutmut_{first + offset}"] = (
+                "-" + line,
+                "+" + changed,
+                "The HTTP boundary sanitizes this diagnostic; the exception type and control flow are unchanged.",
+            )
+    return result
+
+
+EQUIVALENT_API_MUTATIONS = {
+    **reviewed_api_diagnostics(),
+    "http_helpers.x_history_request__mutmut_100": (
         '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",
     ),
+    "archive_records.x_encode__mutmut_2": (
+        '-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")',
+        '+        value, ensure_ascii=None, sort_keys=True, separators=(",", ":")',
+        "The JSON encoder treats both falsey values identically.",
+    ),
+    "history.x_refresh_profile__mutmut_30": (
+        "-            issued=max(now_ms(), max(known.values(), default=0) + 1),",
+        "+            issued=max(now_ms(), max(known.values(), default=1) + 1),",
+        "The default is relevant only before a user has any generation; the current epoch milliseconds exceed both defaults.",
+    ),
+    "history.x_forget__mutmut_16": (
+        "-    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=0) + 1))",
+        "+    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=1) + 1))",
+        "An empty profile uses the current epoch milliseconds, which exceed both defaults.",
+    ),
+    "history.x_get_conversation__mutmut_150": (
+        "-                    if revision_order(previous) >= revision_order(turn):",
+        "+                    if revision_order(previous) > revision_order(turn):",
+        "Equal revision keys and the validated immutable identity imply identical turn contents.",
+    ),
+    "history.x_get_conversation__mutmut_169": (
+        '-            turns[meta["turnId"]] = None',
+        '+            turns[meta["turnId"]] = ""',
+        "Metadata-only reads use the dictionary keys and truthiness, never its values.",
+    ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
+    "archive_scope.x_resolve__mutmut_8": (
+        "-    retained = False",
+        "+    retained = None",
+        "Both falsey initial values deny a scope without a retained turn.",
+    ),
     "memory.xǁConversationMemoryǁrecall__mutmut_91": (
         "-    text = json.dumps(records, ensure_ascii=False)",
         "+    text = json.dumps(records, ensure_ascii=None)",

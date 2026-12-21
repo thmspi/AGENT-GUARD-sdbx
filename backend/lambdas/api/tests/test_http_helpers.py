@@ -9,7 +9,6 @@ Responsibilities:
 """
 
 import json
-from decimal import Decimal
 
 import pytest
 
@@ -38,9 +37,9 @@ def parse_history(payload):
     return history_request({"body": json.dumps(payload)})
 
 
-# Verify response serializes dynamodb integers for json clients.
-def test_response_serializes_dynamodb_integers_for_json_clients():
-    result = response(200, {"createdAt": Decimal(9007199254740991), "title": "Chat"})
+# Verify response serializes large integers for json clients.
+def test_response_serializes_large_integers_for_json_clients():
+    result = response(200, {"createdAt": 9007199254740991, "title": "Chat"})
     assert result.status_code == 200
     assert result.content_type == "application/json"
     assert json.loads(result.body) == {"createdAt": 9007199254740991, "title": "Chat"}

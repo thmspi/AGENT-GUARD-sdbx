@@ -5,11 +5,10 @@ Purpose:
 
 Responsibilities:
     - Parse bounded request bodies and validate chat history operations.
-    - Serialize DynamoDB values into safe JSON responses.
+    - Serialize values into safe JSON responses.
 """
 
 import json
-from decimal import Decimal
 
 from aws_lambda_powertools.event_handler import Response
 
@@ -23,10 +22,7 @@ def response(status, body):
         status_code=status,
         content_type="application/json",
         headers=HEADERS,
-        body=json.dumps(
-            body,
-            default=lambda value: int(value) if isinstance(value, Decimal) else value,
-        ),
+        body=json.dumps(body),
     )
 
 
@@ -57,6 +53,8 @@ def history_request(event):
     if not value:
         return None
     action = value.get("action")
+    if action in ("forget", "cleanup"):
+        return {"action": action} if set(value) == {"action"} else None
     if action in ("delete", "rename"):
         if history.valid_id(value.get("id")) and (
             action == "delete" or valid_text(value.get("title"), 1024)

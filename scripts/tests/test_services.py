@@ -163,12 +163,30 @@ def test_agentcore_build_and_scan(tmp_path, monkeypatch, temporary_name):
 @pytest.mark.parametrize(
     ("mutant", "status", "new_value", "service_path", "ignored"),
     [
-        ("http_helpers.x_history_request__mutmut_87", "survived", "None", "api", True),
-        ("http_helpers.x_history_request__mutmut_87", "survived", "True", "api", False),
-        ("http_helpers.x_history_request__mutmut_87", "no tests", "None", "api", False),
-        ("http_helpers.x_history_request__mutmut_88", "survived", "None", "api", False),
+        ("http_helpers.x_history_request__mutmut_100", "survived", "None", "api", True),
         (
-            "http_helpers.x_history_request__mutmut_87",
+            "http_helpers.x_history_request__mutmut_100",
+            "survived",
+            "True",
+            "api",
+            False,
+        ),
+        (
+            "http_helpers.x_history_request__mutmut_100",
+            "no tests",
+            "None",
+            "api",
+            False,
+        ),
+        (
+            "http_helpers.x_history_request__mutmut_101",
+            "survived",
+            "None",
+            "api",
+            False,
+        ),
+        (
+            "http_helpers.x_history_request__mutmut_100",
             "survived",
             "None",
             "mock",
@@ -261,3 +279,38 @@ def test_mutation_report_runs_remaining_services_after_failure(tmp_path, monkeyp
     with pytest.raises(SystemExit):
         services.mutation_report(items)
     assert checked == ["first", "second"]
+
+
+# A reviewed diagnostic permits only its exact message mutation, never a changed exception or branch.
+@pytest.mark.parametrize(
+    "status,change,ignored",
+    [
+        ("survived", "        raise ValueError(None)", True),
+        ("survived", "        raise RuntimeError(None)", False),
+        ("survived", '        raise ValueError("different")', False),
+        ("no tests", "        raise ValueError(None)", False),
+    ],
+)
+def test_archive_diagnostic_equivalence(tmp_path, monkeypatch, status, change, ignored):
+    service = services.Service(
+        services.ROOT / "backend/lambdas/api", "lambdas", "python", False
+    )
+    mutant = "archive_records.x_actor__mutmut_4"
+    diff = f'-        raise ValueError("Missing user identity")\n+{change}\n'
+
+    def run(*command, **kwargs):
+        if command[-1] == "results":
+            return SimpleNamespace(stdout=f"{mutant}: {status}\n")
+        if command[-2] == "show":
+            return SimpleNamespace(stdout=diff)
+        return None
+
+    monkeypatch.setattr(services, "run", run)
+    if ignored:
+        services.mutation(service)
+    else:
+        with pytest.raises(RuntimeError, match="Mutation survivors"):
+            services.mutation(service)
+    assert (
+        "1 reviewed equivalent survivors." in (tmp_path / "summary.md").read_text()
+    ) == ignored
