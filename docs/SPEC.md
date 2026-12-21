@@ -47,7 +47,7 @@ Terraform approuvé ; les tests locaux ne prouvent pas le contrôle natif déplo
 
 ### Stockage des conversations dans AgentCore Memory
 
-La cible obligatoire C12 du [plan de livraison](ROADMAP.md) remplace entièrement
+L’étape finale de mémoire C06 du [plan de livraison](ROADMAP.md) remplace entièrement
 DynamoDB par AgentCore Memory pour l’historique affiché, les titres et états des
 échanges, la propriété, les générations mémoire et le rappel agent. Le branchement
 DynamoDB de C04 est transitoire. Préserver les opérations de l’interface et séparer
@@ -60,7 +60,9 @@ non-perte et d’isolation, un retour arrière vérifié puis le retrait de la t
 des permissions et des dépendances DynamoDB. Les sept jours du rappel initial ne
 justifient pas de supprimer silencieusement l’ancien historique. Toutes les
 modifications AWS, la migration et le retrait Terraform restent soumis aux
-approbations d’AGENTS.md. C12 précède C05, C06 et la recette finale de C08.
+approbations d’AGENTS.md. C06 finalise la mémoire après les stratégies de C05 et
+avant la recette finale de C08 ; elle conserve également les exigences de
+suppression, de révocation et de remise à zéro utilisateur.
 
 ### Architecture multi-agents obligatoire
 
