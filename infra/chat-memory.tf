@@ -7,7 +7,7 @@
  * Responsibilities:
  *   - Create the chat history encryption key.
  *   - Configure partitioned archive storage, recovery, and deletion protection.
- *   - Retain short-term AgentCore Memory events for seven days.
+ *   - Retain short-term events and extract approved long-term memories.
  */
 
 resource "aws_kms_key" "chat_memory" {
@@ -52,4 +52,29 @@ resource "aws_bedrockagentcore_memory" "chat" {
   description           = "Owned short-term chat exchanges"
   event_expiry_duration = 7
   encryption_key_arn    = aws_kms_key.chat_memory.arn
+}
+
+###############################
+# Long-term extraction and cross-conversation recall
+###############################
+
+# Isolate user-level extraction from conversation-scoped short-term history.
+resource "aws_bedrockagentcore_memory" "long_term" {
+  name                  = replace("${local.name}_long_term", "-", "_")
+  description           = "Approved facts, preferences and summaries"
+  event_expiry_duration = 7
+  encryption_key_arn    = aws_kms_key.chat_memory.arn
+}
+
+# Extract each built-in category into its authenticated user-generation namespace.
+resource "aws_bedrockagentcore_memory_strategy" "long_term" {
+  for_each = {
+    facts       = "SEMANTIC"
+    preferences = "USER_PREFERENCE"
+    summaries   = "SUMMARIZATION"
+  }
+  name                = each.key
+  memory_id           = aws_bedrockagentcore_memory.long_term.id
+  type                = each.value
+  namespace_templates = [each.key == "summaries" ? "/summaries/{actorId}/{sessionId}/" : "/${each.key}/{actorId}/"]
 }

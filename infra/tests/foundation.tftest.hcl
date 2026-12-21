@@ -26,6 +26,10 @@ mock_provider "aws" {
       arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:memory/chat_memory-abcdefghij"
     }
   }
+  mock_resource "aws_bedrockagentcore_memory_strategy" {
+    override_during = plan
+    defaults        = { memory_strategy_id = "strategy-abcdefghij" }
+  }
   mock_resource "aws_wafv2_web_acl" {
     override_during = plan
     defaults        = { arn = "arn:aws:wafv2:us-east-1:000000000000:global/webacl/test/test" }
@@ -260,6 +264,22 @@ run "dev_security_boundaries" {
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])])
     )
     error_message = "Short-term recall must use seven-day encrypted storage with scoped ownership and event permissions."
+  }
+
+  # Verify all built-in long-term strategies, exact namespaces and scoped Runtime access.
+  assert {
+    condition = (
+      aws_bedrockagentcore_memory.long_term.event_expiry_duration == 7 &&
+      aws_bedrockagentcore_memory.long_term.encryption_key_arn == aws_kms_key.chat_memory.arn &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_LONG_TERM_MEMORY_ID == aws_bedrockagentcore_memory.long_term.id &&
+      jsondecode(aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_LONG_TERM_STRATEGIES) == { for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id } &&
+      alltrue([for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : strategy.memory_id == aws_bedrockagentcore_memory.long_term.id && toset(strategy.namespace_templates) == toset([kind == "summaries" ? "/summaries/{actorId}/{sessionId}/" : "/${kind}/{actorId}/"])]) &&
+      aws_bedrockagentcore_memory_strategy.long_term["facts"].type == "SEMANTIC" &&
+      aws_bedrockagentcore_memory_strategy.long_term["preferences"].type == "USER_PREFERENCE" &&
+      aws_bedrockagentcore_memory_strategy.long_term["summaries"].type == "SUMMARIZATION" &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:CreateEvent", "bedrock-agentcore:RetrieveMemoryRecords"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.long_term.arn])])
+    )
+    error_message = "Long-term memory must extract all three categories into user namespaces with encrypted storage and scoped Runtime access."
   }
 
   # Chat history routes.

@@ -68,6 +68,17 @@ def test_history_saves_summary_and_full_turn_atomically(table, monkeypatch):
                     "TableName": "table",
                     "Key": {
                         "user_partition_key": "USER#alice",
+                        "record_sort_key": "MEMORY#PROFILE",
+                    },
+                    "UpdateExpression": "SET memory_generation = if_not_exists(memory_generation, :generation)",
+                    "ExpressionAttributeValues": {":generation": OTHER_ID},
+                }
+            },
+            {
+                "Update": {
+                    "TableName": "table",
+                    "Key": {
+                        "user_partition_key": "USER#alice",
                         "record_sort_key": f"CONV#{ID}",
                     },
                     "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title), memory_generation = if_not_exists(memory_generation, :generation)",

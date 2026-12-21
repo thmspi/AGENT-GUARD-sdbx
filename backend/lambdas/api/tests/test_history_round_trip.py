@@ -39,7 +39,17 @@ def test_authenticated_turn_round_trips_through_dynamodb(monkeypatch):
         return (item["user_partition_key"]["S"], item["record_sort_key"]["S"])
 
     def transact(params, **_):
-        conversation, turn = json.loads(params["body"])["TransactItems"]
+        profile, conversation, turn = json.loads(params["body"])["TransactItems"]
+        profile_update = profile["Update"]
+        rows.setdefault(
+            key(profile_update["Key"]),
+            {
+                **profile_update["Key"],
+                "memory_generation": profile_update["ExpressionAttributeValues"][
+                    ":generation"
+                ],
+            },
+        )
         update = conversation["Update"]
         assert update["TableName"] == turn["Put"]["TableName"] == "chat-memory"
         values = update["ExpressionAttributeValues"]
@@ -98,10 +108,12 @@ def test_authenticated_turn_round_trips_through_dynamodb(monkeypatch):
     )
     assert rows == {}
     assert call("alice", save) == (200, {"ok": True})
+    generation = rows[("USER#alice", "MEMORY#PROFILE")]["memory_generation"]
     assert call("alice") == (200, [{**conversation, "turns": [initial]}])
 
     final = {**initial, "reply": "**The answer**", "state": "complete", "stage": 3}
     assert call("alice", {**save, "turn": final}) == (200, {"ok": True})
     assert call("alice") == (200, [{**conversation, "turns": [final]}])
-    assert len(rows) == 2
+    assert len(rows) == 3
+    assert rows[("USER#alice", "MEMORY#PROFILE")]["memory_generation"] == generation
     assert call("bob") == (200, [])

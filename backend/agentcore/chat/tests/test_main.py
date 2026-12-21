@@ -388,6 +388,7 @@ def test_conversation_recall_and_save(runtime, monkeypatch):
     client, factory, _, _, check = runtime
     memory = Mock()
     recalled = [{"role": "user", "content": [{"text": "Synthetic marker"}]}]
+    memory.recall.return_value = []
     memory.restore.return_value = recalled
     constructor = Mock(return_value=memory)
     monkeypatch.setattr(main, "ConversationMemory", constructor)
@@ -402,6 +403,7 @@ def test_conversation_recall_and_save(runtime, monkeypatch):
     assert factory.call_args.kwargs["messages"] == recalled
     assert check.call_args_list[1].args == (json.dumps(recalled), "INPUT")
     memory.save.assert_called_once_with("Recall", "Synthetic reply")
+    memory.recall.assert_called_once_with("Recall")
     constructor.assert_called_once_with(
         "Bearer synthetic.jwt.token", "22222222-2222-4222-8222-222222222222"
     )
@@ -435,10 +437,13 @@ def test_memory_setup_failure(runtime, monkeypatch, failure, status, error):
 @pytest.mark.parametrize(
     "decision,status", [(Decision.BLOCKED, 403), (Decision.SERVICE_ERROR, 503)]
 )
-def test_unsafe_recall(runtime, monkeypatch, decision, status):
+@pytest.mark.parametrize("source", ["restore", "recall"])
+def test_unsafe_recall(runtime, monkeypatch, decision, status, source):
     client, factory, _, _, check = runtime
     memory = Mock()
-    memory.restore.return_value = [
+    memory.recall.return_value = []
+    memory.restore.return_value = []
+    getattr(memory, source).return_value = [
         {"role": "user", "content": [{"text": "Unsafe recalled content"}]}
     ]
     monkeypatch.setattr(main, "ConversationMemory", Mock(return_value=memory))
@@ -466,6 +471,7 @@ def test_unsafe_recall(runtime, monkeypatch, decision, status):
 def test_memory_save_boundary(runtime, monkeypatch, blocked):
     client, _, _, _, check = runtime
     memory = Mock()
+    memory.recall.return_value = []
     memory.restore.return_value = []
     memory.save.side_effect = RuntimeError("private detail")
     monkeypatch.setattr(main, "ConversationMemory", Mock(return_value=memory))

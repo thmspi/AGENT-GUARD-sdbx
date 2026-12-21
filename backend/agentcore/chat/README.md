@@ -227,9 +227,9 @@ the model runs. Memory failures withhold generation or the final response.
 
 Calls without `conversation_id` remain stateless. Archive history is not backfilled;
 an old conversation receives its memory generation when next saved. Deleting an
-archive revokes retrieval, and recreating its UUID cannot recover the old generation.
-Physical event deletion and user-wide reset remain C06; long-term and cross-session
-recall remain C05. Current bounds are 100 raw events and 200 KiB recalled UTF-8 text;
+archive revokes short-term retrieval, and recreating its UUID cannot recover the old generation.
+Physical event deletion and user-wide reset remain C06. C05 adds the long-term
+strategies described below. Current bounds are 100 raw events and 200 KiB recalled UTF-8 text;
 exceeding either stops generation rather than truncating silently. C08 will address
 concurrent requests, cancellation and retry deduplication.
 
@@ -242,3 +242,53 @@ the approvals in AGENTS.md. Local tests use SDK managers and mocked AWS clients.
 
 References: [Strands AgentCore memory integration](https://strandsagents.com/latest/documentation/docs/community/session-managers/agentcore-memory/),
 [AWS encryption requirements](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html).
+
+
+## Long-term extraction and recall (C05)
+
+The archive save transaction also creates an immutable server-owned user generation
+in `MEMORY#PROFILE`. Runtime consistently reads it only after conversation ownership
+is established. The UI never receives or controls this value. Facts/preferences
+share a namespace derived from the verified subject and this user generation;
+summaries include the conversation generation as their required session identifier.
+
+Terraform creates a second encrypted Memory resource with three built-in strategies.
+`AGENTCORE_LONG_TERM_MEMORY_ID` and `AGENTCORE_LONG_TERM_STRATEGIES` bind Runtime to
+its resource and strategy IDs. After output safety approves a reply, Runtime writes
+the approved pair to short-term history and to the extraction resource. Pending,
+failed, blocked and tool/intermediate content is never submitted by archive saves.
+No existing history is backfilled. A partial write can persist an approved pair even
+when a later write fails and the response is withheld; C08 owns retry deduplication.
+
+Before inference, three exact searches recall up to three records each: user facts,
+user preferences and current-conversation summaries. The search uses the first
+10,000 prompt characters. Mismatched namespace/strategy, malformed text, excess
+pagination or a combined 32 KiB UTF-8 JSON budget stops generation. Records are
+labelled untrusted and checked by input safety with the restored short-term history.
+The SDK's native client is used because its convenience retrieval helper suppresses
+provider failures. Empty results mean no records available, including while extraction
+is pending; the UI currently has no extraction completion indicator.
+
+Raw source events expire after seven days. Extracted records are separate and do not
+inherit this expiry. Complete deletion/reset remains C06. Until then, deleting an
+archive revokes short-term access but does not erase shared extracted facts/preferences.
+The final C06 implementation removes DynamoDB entirely, including the temporary
+user-generation profile introduced here.
+
+After an approved apply, verify with bounded synthetic data:
+
+1. In one owned conversation, submit a unique synthetic fact and a preference for
+   concise answers. Verify a successful, safety-approved response.
+2. Use read-only AgentCore record inspection to wait for the three strategy outputs,
+   with a fixed deadline and bounded polling. Record only counts/status, never text
+   or actor identifiers in public evidence. An empty search is not completion proof.
+3. Recall the fact/preference in a second owned conversation and the summary in the
+   first conversation, using fresh Runtime sessions. Inspect actual model behavior.
+4. Verify another user cannot recall these records; absent/foreign conversation
+   ownership must deny before either memory read. Verify rejected exchanges never
+   become extraction inputs and provider/safety errors stop generation.
+5. Keep fixtures bounded and perform source/record cleanup through the approved
+   lifecycle procedure; do not claim C06 deletion/reset is already implemented.
+
+References: [AWS built-in summary namespace requirements](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/summary-strategy.html),
+[pinned Terraform strategy resource](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagentcore_memory_strategy).
