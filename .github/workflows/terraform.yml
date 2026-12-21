@@ -146,6 +146,8 @@ jobs:
         with:
           path: .ci-cache/uv
           key: uv-0.8.17-${{ runner.os }}-${{ runner.arch }}-py314-${{ hashFiles('source/backend/**/uv.lock') }}
+      - uses: docker/setup-buildx-action@v3
+        if: steps.build_cache.outputs.cache-hit != 'true'
       - name: Build selected deployment source
         if: steps.build_cache.outputs.cache-hit != 'true'
         working-directory: source

@@ -219,7 +219,7 @@ def test_build_discovers_multiple_lambdas(tmp_path, monkeypatch):
             assert archive.namelist() == ["main.py", "nested/module.py"]
 
 
-# Verify AgentCore packaging saves the inspected immutable ARM image and restores it with the approved plan.
+# Verify packaging normalizes image/archive timestamps and preserves the inspected ARM image in its plan bundle.
 def test_container_package_round_trip(tmp_path, monkeypatch):
     from services import Service
 
@@ -237,29 +237,30 @@ def test_container_package_round_trip(tmp_path, monkeypatch):
                     [{"Id": image_id, "Os": "linux", "Architecture": "arm64"}]
                 )
             )
-        if command[:2] == ("docker", "save"):
-            Path(command[-1]).write_bytes(b"exact reviewed container archive")
+        if command[:3] == ("docker", "buildx", "build"):
+            (output / "agentcore/chat/image.tar").write_bytes(
+                b"exact reviewed container archive"
+            )
 
     monkeypatch.setattr(build, "run", run)
     build.container_package(service, output)
     assert calls == [
         (
             "docker",
+            "buildx",
             "build",
             "--platform",
             "linux/arm64",
+            "--build-arg",
+            "SOURCE_DATE_EPOCH=0",
+            "--output",
+            f"type=docker,dest={output / 'agentcore/chat/image.tar'},rewrite-timestamp=true",
             "-t",
             "agent-guard-build-chat",
             str(service.path),
         ),
+        ("docker", "load", "--input", str(output / "agentcore/chat/image.tar")),
         ("docker", "image", "inspect", "agent-guard-build-chat"),
-        (
-            "docker",
-            "save",
-            image_id,
-            "--output",
-            str(output / "agentcore/chat/image.tar"),
-        ),
     ]
     manifest = json.loads((output / "agentcore/chat/image.json").read_text())
     assert manifest == {
@@ -311,7 +312,6 @@ def test_container_package_rejects_invalid_image(tmp_path, monkeypatch, field, v
             Service(tmp_path / "chat", "agentcore", "python", True),
             tmp_path / "artifacts",
         )
-    assert not any(command[:2] == ("docker", "save") for command in calls)
     assert not list((tmp_path / "artifacts").rglob("image.json"))
 
 

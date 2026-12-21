@@ -101,6 +101,22 @@ def test_existing_image_is_verified_without_push(runner):
     )
 
 
+# Verify Docker's manifest-based image identity is checked against the exact published bytes.
+def test_manifest_image_identity(runner, monkeypatch):
+    _, calls, remote, image = runner
+    manifest = PRESENT["images"][0]["imageManifest"]
+    digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
+    monkeypatch.setenv("RUNTIME_IMAGE_ID", digest)
+    image["Id"] = digest
+    remote[:] = [PRESENT]
+    publish_runtime.publish()
+    assert len(calls) == 3
+
+    remote[:] = [{"images": [{"imageManifest": manifest + " "}]}]
+    with pytest.raises(ValueError, match="does not match"):
+        publish_runtime.publish()
+
+
 # Verify local execution is refused before any command.
 @pytest.mark.parametrize("value", ["false", "", "TRUE"])
 def test_local_publication_is_refused(runner, monkeypatch, value):
