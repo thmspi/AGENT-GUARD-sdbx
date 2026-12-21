@@ -1,0 +1,7 @@
+{
+  "name": "agent-guard-cedar-tests",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "test": "node --test policies.test.cjs" },
+  "devDependencies": { "@cedar-policy/cedar-wasm": "4.16.0" }
+}

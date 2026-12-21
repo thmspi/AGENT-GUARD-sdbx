@@ -38,6 +38,13 @@ EQUIVALENT_API_MUTATIONS = {
         "Both falsey values allow an empty reply.",
     ),
 }
+EQUIVALENT_CHAT_MUTATIONS = {
+    "protected_tools.x_gateway_call__mutmut_239": (
+        "-    return json.dumps(value, ensure_ascii=False)",
+        "+    return json.dumps(value, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -320,9 +327,10 @@ def mutation(service):
     run("uv", "sync", "--locked", cwd=path)
     run(*mutmut, "run", cwd=path)
     results = run(*mutmut, "results", cwd=path, capture_output=True).stdout
-    equivalents = (
-        EQUIVALENT_API_MUTATIONS if path == ROOT / "backend/lambdas/api" else {}
-    )
+    equivalents = {
+        ROOT / "backend/lambdas/api": EQUIVALENT_API_MUTATIONS,
+        ROOT / "backend/agentcore/chat": EQUIVALENT_CHAT_MUTATIONS,
+    }.get(path, {})
     unexpected = equivalent = 0
     for line in results.splitlines():
         name, _, status = line.strip().partition(": ")

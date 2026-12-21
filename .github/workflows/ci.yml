@@ -229,6 +229,8 @@ jobs:
           ci_run 'Lint Terraform' 'cd infra && tflint' tflint
           ci_run 'Initialize Terraform checks' 'cd infra && terraform init -backend=false -input=false -lockfile=readonly' terraform init -backend=false -input=false -lockfile=readonly
           ci_run 'Validate Terraform' 'cd infra && terraform validate' terraform validate
+          ci_run 'Install Cedar test evaluator' 'cd infra && npm ci --prefix tests/cedar --ignore-scripts' npm ci --prefix tests/cedar --ignore-scripts --no-audit
+          ci_run 'Evaluate Cedar permission matrix' 'cd infra && npm --prefix tests/cedar test' npm --prefix tests/cedar test
           ci_test 'Terraform tests' 'cd infra && terraform test' terraform test -junit-xml
         working-directory: infra
 

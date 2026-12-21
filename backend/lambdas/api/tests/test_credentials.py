@@ -56,7 +56,7 @@ def test_forwarded_credential(name, prefix):
         ({"Authorization": TOKEN + "\n"}, None),
         ({"Authorization": "a.b."}, None),
         ({"Authorization": "a.b.c.extra"}, None),
-        ({"Authorization": "a" * 16381 + ".b.c"}, None),
+        ({"Authorization": "a" * 10230 + ".b.c"}, None),
     ],
 )
 def test_invalid_credentials_do_not_invoke(monkeypatch, headers, multi):
@@ -88,6 +88,6 @@ def test_token_without_authorizer_claims_is_rejected(monkeypatch):
 
 # Verify the credential size boundary accepts the largest permitted token.
 def test_credential_size_boundary():
-    token = "a" * 16380 + ".b.c"
-    assert len(token) == 16384
+    token = "a" * 10229 + ".b.c"
+    assert len(token) == 10233
     assert bearer_token({"headers": {"Authorization": token}}) == token

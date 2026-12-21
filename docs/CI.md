@@ -31,3 +31,6 @@ Run applicable checks before pushing:
 - Infrastructure: build artifacts with `bash .github/ci/build.sh`; Terraform fmt, backend-disabled init, validate, mocked tests, TFLint and Checkov. Never run infrastructure/state mutations locally.
 
 Hosted suite equivalence, ARM execution on the target and timing comparisons remain required before runner migration acceptance. Compare at least three comparable cold/warm runs where available, separate queue time and approval waits from execution, record cache outcomes, and investigate a repeatable median increase exceeding both 5% and 5 seconds. Local mocks do not prove cloud acceptance.
+
+
+The infrastructure job also evaluates the actual Cedar policy templates using the pinned development-only Cedar WASM evaluator. Run `npm ci --prefix infra/tests/cedar --ignore-scripts --no-audit` followed by `npm --prefix infra/tests/cedar test` from the repository root. Terraform mock tests bind the deployed statements to those templates. Native Gateway enforcement and target invocation evidence still require approved cloud verification.

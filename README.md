@@ -12,6 +12,8 @@ Pour commencer à contribuer, consultez le [guide de travail en équipe](docs/GU
 
 Les conventions du monorepo, les commandes locales et la procédure de planification et d’application Terraform sont décrites dans le [guide CI et déploiement](docs/CI.md).
 
+The protected synthetic tool permission matrix and verification steps are described in the [Runtime tool guide](backend/agentcore/chat/README.md#protected-synthetic-tools).
+
 ## Web demonstration
 
 The React workspace, Python API with streaming and Terraform infrastructure are described in [the web foundation guide](docs/WEB.md). The interface’s visual system is recorded in [DESIGN.md](DESIGN.md). Deployment remains subject to the repository’s manual approval process.

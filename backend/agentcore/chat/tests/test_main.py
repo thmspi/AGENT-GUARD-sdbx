@@ -44,7 +44,9 @@ def runtime(monkeypatch):
     monkeypatch.setattr(main, "BedrockModel", model)
     monkeypatch.setattr(main, "Agent", factory)
     monkeypatch.setattr(main, "check", check)
-    with TestClient(main.app) as client:
+    with TestClient(
+        main.app, headers={"Authorization": "Bearer synthetic.jwt.token"}
+    ) as client:
         yield client, factory, agent, model, check
 
 
@@ -60,7 +62,7 @@ def test_health(runtime):
     check.assert_not_called()
 
 
-# Verify each request creates a fresh agent with deployment configuration and no tools.
+# Verify each request creates a fresh agent with only the fixed protected tools.
 @pytest.mark.parametrize("reason", ["end_turn", "max_tokens", "stop_sequence"])
 def test_success_and_request_isolation(runtime, reason):
     client, factory, agent, model, check = runtime
@@ -81,13 +83,17 @@ def test_success_and_request_isolation(runtime, reason):
         ("Synthetic second", "INPUT"),
         ("Synthetic reply", "OUTPUT"),
     ]
-    assert factory.call_args.kwargs == {
-        "model": model.return_value,
-        "tools": [],
-        "context_manager": False,
-        "callback_handler": None,
-        "retry_strategy": None,
+    kwargs = factory.call_args.kwargs
+    assert kwargs["model"] is model.return_value
+    assert {tool.tool_name for tool in kwargs["tools"]} == {
+        "read_document",
+        "list_demo_catalog",
     }
+    assert kwargs["hooks"][0] is not factory.call_args_list[0].kwargs["hooks"][0]
+    assert kwargs["context_manager"] is False
+    assert kwargs["callback_handler"] is None
+    assert kwargs["retry_strategy"] is None
+    assert isinstance(kwargs["tool_executor"], main.SequentialToolExecutor)
     config = model.call_args.kwargs
     assert config["model_id"] == "configured-profile"
     assert config["region_name"] == "eu-west-3"
@@ -261,7 +267,10 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     histories = []
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        assert not tool_specs
+        assert {spec["name"] for spec in tool_specs} == {
+            "read_document",
+            "list_demo_catalog",
+        }
         histories.append(list(messages))
         yield {"messageStart": {"role": "assistant"}}
         yield {"contentBlockStart": {"start": {}, "contentBlockIndex": 0}}
@@ -281,7 +290,9 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
         }
 
     monkeypatch.setattr(main.BedrockModel, "stream", stream)
-    with TestClient(main.app) as client:
+    with TestClient(
+        main.app, headers={"Authorization": "Bearer synthetic.jwt.token"}
+    ) as client:
         for prompt in ("Synthetic user one", "Synthetic user two"):
             result = client.post("/invocations", json={"prompt": prompt})
             assert result.status_code == 200
@@ -333,7 +344,17 @@ def test_chunked_request_body_limit(runtime, size, status):
             "more_body": index < len(messages),
         }
 
-    result = asyncio.run(main.invoke(Request({"type": "http"}, receive)))
+    result = asyncio.run(
+        main.invoke(
+            Request(
+                {
+                    "type": "http",
+                    "headers": [(b"authorization", b"Bearer synthetic.jwt.token")],
+                },
+                receive,
+            )
+        )
+    )
     assert index == expected_reads
     assert result.status_code == status
     assert_private_headers(result)

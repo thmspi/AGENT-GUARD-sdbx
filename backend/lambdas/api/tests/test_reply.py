@@ -211,3 +211,34 @@ def test_real_http_response_parser(runtime):
     assert list(reply.reply("question", "synthetic.jwt.token")) == ["Checked answer"]
     assert stream.closed
     runtime.close.assert_called_once_with()
+
+
+# Verify the exact Runtime policy denial becomes a distinct sanitized exception.
+def test_tool_denial(runtime):
+    stream = response(b'{"error":"tool_denied"}', statusCode=403)
+    runtime.getresponse.return_value = stream
+    with pytest.raises(reply.ToolDeniedError, match="^Tool access denied$"):
+        next(reply.reply("question", "synthetic.jwt.token"))
+    stream.read.assert_called_once_with(1025)
+    stream.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()
+
+
+# Verify a denial must have a valid bounded error envelope.
+@pytest.mark.parametrize("size", [1024, 1025])
+def test_denial_body_limit(runtime, size):
+    body = b'{"error":"tool_denied"}'
+    stream = response(body + b" " * (size - len(body)), statusCode=403)
+    runtime.getresponse.return_value = stream
+    expected = reply.ToolDeniedError if size == 1024 else ValueError
+    message = "Tool access denied" if size == 1024 else "Runtime response failed"
+    with pytest.raises(expected, match=f"^{message}$"):
+        next(reply.reply("question", "synthetic.jwt.token"))
+    stream.read.assert_called_once_with(1025)
+
+
+# Verify non-JSON errors do not become policy denials.
+def test_invalid_denial_body(runtime):
+    runtime.getresponse.return_value = response(b"invalid", statusCode=403)
+    with pytest.raises(ValueError, match="^Runtime response failed$"):
+        next(reply.reply("question", "synthetic.jwt.token"))

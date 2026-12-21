@@ -19,6 +19,10 @@ from uuid import uuid4
 from http_helpers import valid_text
 
 
+class ToolDeniedError(ValueError):
+    pass
+
+
 def reply(message, token):
     conn = http.client.HTTPSConnection(os.environ["AGENTCORE_RUNTIME_HOST"], timeout=3)
     try:
@@ -42,11 +46,18 @@ def reply(message, token):
             },
         )
         with closing(conn.getresponse()) as stream:
-            if (
-                stream.status != 200
-                or stream.getheader("Content-Type", "").partition(";")[0].strip()
-                != "application/json"
-            ):
+            media_type = stream.getheader("Content-Type", "").partition(";")[0].strip()
+            if stream.status == 403 and media_type == "application/json":
+                body = stream.read(1025)
+                if len(body) <= 1024:
+                    try:
+                        denial = json.loads(body)
+                    except ValueError:
+                        pass
+                    else:
+                        if denial == {"error": "tool_denied"}:
+                            raise ToolDeniedError("Tool access denied")
+            if stream.status != 200 or media_type != "application/json":
                 raise ValueError("Runtime response failed")
             # JSON may escape each UTF-8 character; cap the envelope before decoding.
             body = stream.read(1300001)

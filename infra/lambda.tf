@@ -16,7 +16,8 @@
 # Describe the deployed function runtime.
 locals {
   functions = {
-    api = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 60 }
+    api  = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 60 }
+    mock = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 5 }
   }
 }
 
@@ -141,7 +142,7 @@ resource "aws_lambda_code_signing_config" "app" {
 
 # Deploy the signed API runtime and configure its service dependencies.
 resource "aws_lambda_function" "app" {
-  for_each                       = local.functions
+  for_each                       = { api = local.functions.api }
   function_name                  = "${local.name}-${each.key}"
   role                           = aws_iam_role.lambda[each.key].arn
   runtime                        = each.value.runtime
@@ -168,6 +169,30 @@ resource "aws_lambda_function" "app" {
     }, each.key == "api" ? { AGENTCORE_RUNTIME_HOST = "bedrock-agentcore.${var.region}.${data.aws_partition.current.dns_suffix}", AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, CHAT_MEMORY_TABLE = aws_dynamodb_table.chat_memory.name } : {})
   }
   depends_on = [aws_iam_role_policy.lambda, aws_cloudwatch_log_group.chat_runtime]
+}
+
+# Deploy the mock target separately to avoid a dependency cycle with Runtime and Gateway.
+resource "aws_lambda_function" "mock" {
+  function_name                  = "${local.name}-mock"
+  role                           = aws_iam_role.lambda["mock"].arn
+  runtime                        = local.functions.mock.runtime
+  handler                        = local.functions.mock.handler
+  timeout                        = local.functions.mock.timeout
+  memory_size                    = 128
+  architectures                  = ["arm64"]
+  reserved_concurrent_executions = 5
+  s3_bucket                      = aws_signer_signing_job.lambda["mock"].signed_object[0].s3[0].bucket
+  s3_key                         = aws_signer_signing_job.lambda["mock"].signed_object[0].s3[0].key
+  source_code_hash               = filebase64sha256("${path.module}/../artifacts/mock.zip")
+  code_signing_config_arn        = aws_lambda_code_signing_config.app.arn
+  kms_key_arn                    = aws_kms_key.logs.arn
+  tracing_config {
+    mode = "Active"
+  }
+  environment {
+    variables = { TOOL_TARGET_NAME = local.tools_target_name }
+  }
+  depends_on = [aws_iam_role_policy.lambda]
 }
 
 ###############################
@@ -233,5 +258,5 @@ resource "aws_cloudwatch_metric_alarm" "lambda" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions          = { FunctionName = aws_lambda_function.app[each.value[0]].function_name }
+  dimensions          = { FunctionName = each.value[0] == "api" ? aws_lambda_function.app["api"].function_name : aws_lambda_function.mock.function_name }
 }

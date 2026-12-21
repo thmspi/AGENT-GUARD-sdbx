@@ -1,0 +1,8 @@
+permit(
+  principal is AgentCore::OAuthUser,
+  action == AgentCore::Action::"${target_name}___list_demo_catalog",
+  resource == AgentCore::Gateway::"${gateway_arn}"
+) when {
+  principal.hasTag("cognito:groups") &&
+  principal.getTag("cognito:groups") == ${group_tag}
+};

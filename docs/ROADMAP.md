@@ -41,8 +41,9 @@ ownership before invocation. Neither a client-provided actor identifier nor mode
 output determines ownership. Runtime independently validates the original Cognito ID token against the trusted
 user pool, web-client audience and token use. Keep credentials and authorization
 context outside model messages. JWT acceptance does not enforce API-only routing;
-cover the direct Runtime endpoint in X07 and enforce user/ownership permissions
-before enabling protected tools or persistent memory.
+cover the direct Runtime and Gateway endpoints in X07. Protected synthetic tools
+use independent Gateway/Cedar user authorization in C02; conversation ownership
+remains mandatory before connecting any user-owned data or persistent memory.
 
 Use the supported Strands AgentCore memory session manager. Reuse conversation
 UUIDs as session identifiers and derive actor identity from authenticated context.
@@ -245,7 +246,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
 | F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
 | C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | In progress | In progress | In progress | Owner: Codex; HTTP service and immutable image packaging implemented; provisioning and API integration pending |
-| C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Pending | Pending | Todo | — |
+| C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Complete | In progress | Verification | Owner: Codex; signed synthetic target, Cognito JWT Gateway, enforcing Cedar policies and Strands adapter implemented; cloud permission matrix and target invocation evidence pending |
 | C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; local input/output blocking and failure tests pass; deployed verification pending |
 | C04 | Short-term memory | C01 | Persistent recall and ownership/isolation tests | Pending | Pending | Todo | — |
 | C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
@@ -274,7 +275,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
-| X07 | Protect direct API and Runtime endpoints | X06, C01 | Equivalent applicable edge protections on API and JWT-authenticated Runtime bypass paths; neither bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
+| X07 | Protect direct API, Runtime and Gateway endpoints | X06, C01, C02 | Equivalent applicable edge protections on API and JWT-authenticated Runtime/Gateway bypass paths; none bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
 | X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
@@ -399,7 +400,7 @@ corresponding completion records and the final A02 report.
 | RAG, SQL and graph / X03, X09, X10 | Grounded answer and valid citations; corpus/row/relationship access isolation; injection resistance; read-only enforcement, bounded queries/results, timeout and unavailable backend |
 | Telemetry and Grafana / O01–O07 | Trace correlation across actual boundaries, exact known token/invocation counts, latency and errors, exporter outage, no-data panels, readable trace/log links, unauthorized access denied, privacy and overhead checks |
 | Evaluation / E01–E04, X08, X11 | Actual app responses joined to versioned cases, malformed/partial judge jobs, resumable campaigns, bounded sampling and retries, deterministic side-effect verdicts, manual judge review, comparable model/cache measurements |
-| Edge security / X06, X07 | Normal chat and streaming succeed; custom rules deny malicious/oversized/rate-abusive requests; direct API route cannot bypass applicable protection; false positives and WAF logs reviewed |
+| Edge security / X06, X07 | Normal chat and streaming succeed; custom rules deny malicious/oversized/rate-abusive requests; direct API, Runtime, and Gateway routes cannot bypass applicable protection; false positives and WAF logs reviewed |
 | Cost and lifecycle / F02, F03, F06, E05, E06, A03 | Eligibility verified privately, bounded dry run, exhausted-budget refusal, reconcile delayed billing, approval-gated actions, rollback and cleanup verified without claiming alerts guarantee zero cash charges |
 
 ## Verification and completion
@@ -570,7 +571,7 @@ Status / next action: In progress; review the feature's runner plan and approve 
 
 The implementation now manages ECR, image/safety encryption, a published Bedrock Guardrail, a Cognito JWT-authenticated AgentCore Runtime, encrypted default/live logs and a version-pinned live endpoint. Terraform apply publishes the exact plan-bundled ARM64 archive before creating/updating Runtime. Its immutable image-ID tag is verified against the registry manifest's configuration digest. Planning remains read-only. No bootstrap apply, targeted apply, external image push or rebuild-on-apply is required.
 
-The API invokes the configured live endpoint with a fresh server-created session, validates the bounded JSON response, and emits only safety-checked answer text. Lambda no longer receives direct model permissions; those move to Runtime. Cognito validation occurs at both API Gateway and Runtime. The original ID token is forwarded only as an HTTPS Bearer credential; it is not sent to the agent container or model input. No caller-supplied identity, session, model or permission field is forwarded. Existing DynamoDB archive behavior is preserved. Persistent memory and conversation/session ownership binding are not enabled by this change and remain required under C04/C08.
+The API invokes the configured live endpoint with a fresh server-created session, validates the bounded JSON response, and emits only safety-checked answer text. Lambda no longer receives direct model permissions; those move to Runtime. Cognito validation occurs at both API Gateway and Runtime. At this C01 revision the original ID token was forwarded only as an HTTPS Bearer credential; it was not sent to the container or model input. C02 below adds controlled header propagation to Gateway. No caller-supplied identity, session, model or permission field is forwarded. Existing DynamoDB archive behavior is preserved. Persistent memory and conversation/session ownership binding are not enabled by this change and remain required under C04/C08.
 
 Local evidence (2026-12-18): real frontend/Lambda/ARM64 container packaging passes; API coverage and mutation checks, publisher security regressions, offline Terraform assertions and static checks are recorded in the accompanying PR description. These tests use synthetic data and mocked AWS; they do not prove cloud IAM, Guardrail availability, Runtime startup or UI behavior. No infrastructure/state mutation or paid invocation was performed locally.
 
@@ -596,8 +597,8 @@ expired, forged, wrong-pool/audience/token-use and IAM-only invocation tests rem
 pending until a reviewed runner deployment and explicit cloud-test authorization.
 No infrastructure apply or paid invocation is performed by this implementation.
 
-A valid token can invoke the public Runtime directly. C02/C04/C08 business
-permissions and ownership checks, X07 equivalent endpoint protection, and retiring
+A valid token can invoke the public Runtime directly. C02 below adds the synthetic
+tool permissions; C04/C08 ownership checks, X07 equivalent endpoint protection, and retiring
 old Runtime endpoints/versions remain required; authentication alone does not
 satisfy them. See the [Runtime authorization instructions](../backend/agentcore/chat/README.md#cognito-authorization-boundary)
 for rollout and pending verification. The delivery remains incomplete.
@@ -612,3 +613,22 @@ offline tests and TFLint pass. Checkov reports 228 passed, zero failed and one
 existing exception; the API dependency scan has no vulnerabilities.
 [Hosted CI](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/50303115285)
 passes. Native cloud authorization checks and deployment approval remain pending.
+
+
+## C02 protected synthetic tools
+
+Task ID / owner: C02 / Codex
+Status / blocker / next action: Verification; review the playground Terraform plan and obtain deployment approval, then exercise the actual Gateway permission matrix with separately approved synthetic identities.
+Implementation: complete
+Files and contracts changed: `infra/tools.tf`, `infra/policies/`, `infra/lambda.tf`, `infra/agentcore.tf`, `backend/lambdas/mock/`, `backend/agentcore/chat/src/protected_tools.py`, Runtime HTTP handler and API error adapter. AgentCore Gateway authorizes the same Cognito ID token, with Cedar in ENFORCE mode from creation. Three scoped permit rules implement the two profile/document combinations and evaluator catalogue access. Missing, unknown and multiple group memberships deny access. The Gateway role can invoke only its signed mock target and evaluate its policy engine. Runtime and API roles cannot invoke the target directly. The original credential stays in the per-invocation HTTP/MCP adapter; both the model tool schemas and invocation payload exclude it. The current agent can make at most two sequential tool calls and three model calls, with safety checks on retrieved content and a bounded agent invocation. Denials abort further tool calls and generation.
+Acceptance criteria:
+- [x] Define the specified permission matrix and the two synthetic tool contracts.
+- [x] Validate arguments and reject unknown tools at execution.
+- [x] Verify denied/malformed Gateway responses stop further Runtime tool and model calls in local tests.
+- [ ] Verify actual Cognito profiles and native Gateway/Cedar decisions, including absence of target invocation for each denial.
+Local tests: 2026-12-21; 122 Runtime tests (99.51% coverage), 128 API tests (99.63%), 13 mock tests (100%), 123 shared tests and 8 Cedar evaluator tests pass. Terraform validates and three mock-provider plans pass; Checkov Terraform reports 268 passed, zero failed, one existing skipped check. Full artifact build, Ruff, Bandit, TFLint, Actionlint, Trivy dependency/image scans and Bash helper checks pass. Checkov Dockerfile reports 65 passed and zero failed. Mutation reporting detects 666 of 667 Runtime mutations, 992 of 994 API mutations and all 54 mock mutations; the three surviving mutations are reviewed equivalents (two existing API helpers and falsey `ensure_ascii` values in the Unicode encoder).
+Cloud/integration tests: Pending; use the [Runtime tool verification guide](../backend/agentcore/chat/README.md#protected-synthetic-tools).
+Negative/security tests: Denied tool call, missing and malformed credentials, wrong endpoint, invalid argument and substituted response, service/safety failure, bounds and SDK-level no-follow-up model call verified locally. The actual Cedar evaluator checks the deployed templates in CI, including missing and ambiguous group claims.
+Cost impact and credit eligibility: Additional Gateway/Policy, Lambda and KMS resources and per-use costs require F02 review before approved cloud tests; no new charges initiated by local tests.
+Deployment / rollback / cleanup: Deploy through the existing reviewed runner plan. Assign exactly one synthetic profile per test user through separately approved account administration; no users assigned by Terraform. Verify the policy engine is ENFORCE and all three permit policies are active before testing. Roll back to the prior reviewed Runtime artifact and configuration if necessary; keep or remove Gateway resources only through reviewed Terraform.
+Remaining work / limitations: C02 cloud evidence pending. C10 introduces distinct orchestrator and specialists with their role tool allowlists; the existing single agent currently hosts the bounded research tools. C04/C08 ownership, C07 capability configuration, C11 managed prompts, and X07 direct endpoint protection remain open. No user-owned or external data is accessed by these tools.
