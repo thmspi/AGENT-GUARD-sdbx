@@ -165,6 +165,10 @@ allowlist. The Gateway independently validates the caller's Cognito ID token and
 uses the attached Cedar engine in `ENFORCE` mode. Its service role invokes a signed
 Lambda target named `demo`; neither the Runtime nor API role can invoke that target.
 The Lambda uses Gateway's tool-name metadata and validates the exact argument map.
+The Gateway service role is scoped to the tools encryption key because
+Gateway creation uses an assumed service-role session for KMS operations.
+Grant creation is limited to encryption-context-constrained decrypt and
+data-key generation grants.
 No file, network, database or user-owned data is read by the target.
 
 | Cognito group (exactly one) | `read_document(doc-a)` | `read_document(doc-b)` | `list_demo_catalog()` |

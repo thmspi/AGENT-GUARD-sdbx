@@ -140,6 +140,11 @@ run "dev_security_boundaries" {
     values          = { id = "api-role", arn = "arn:aws:iam::000000000000:role/api-role" }
   }
   override_resource {
+    target          = aws_kms_key.tools
+    override_during = plan
+    values          = { arn = "arn:aws:kms:eu-west-3:000000000000:key/tools-key" }
+  }
+  override_resource {
     target          = aws_kms_key.chat_images
     override_during = plan
     values          = { arn = "arn:aws:kms:eu-west-3:000000000000:key/runtime-images" }
@@ -338,6 +343,34 @@ run "dev_security_boundaries" {
       toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"])
     )
     error_message = "The Gateway must invoke only the signed synthetic Lambda with the two specified tools."
+  }
+
+  # Gateway role can encrypt using its own key even when KMS receives a direct assumed-role call.
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.tools_gateway.statement[3].actions) == toset(["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKey"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[3].resources) == toset([aws_kms_key.tools.arn]) &&
+      length(data.aws_iam_policy_document.tools_gateway.statement[3].condition) == 0 &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Principal.Service == "bedrock-agentcore.amazonaws.com" &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "000000000000" &&
+      jsondecode(aws_iam_role.tools_gateway.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == local.tools_gateway_arn
+    )
+    error_message = "The dedicated Gateway service role needs direct crypto access to the tools key only, with account- and Gateway-scoped trust."
+  }
+
+  # Grant creation is limited to the documented encryption-context constraint and crypto operations.
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.tools_gateway.statement[4].actions) == toset(["kms:CreateGrant"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[4].resources) == toset([aws_kms_key.tools.arn]) &&
+      length(data.aws_iam_policy_document.tools_gateway.statement[4].condition) == 3 &&
+      { for condition in data.aws_iam_policy_document.tools_gateway.statement[4].condition : "${condition.test}:${condition.variable}" => toset(condition.values) } == {
+        "StringEquals:kms:GrantConstraintType"          = toset(["EncryptionContextSubset"])
+        "ForAllValues:StringEquals:kms:GrantOperations" = toset(["Decrypt", "GenerateDataKey"])
+        "Null:kms:GrantOperations"                      = toset(["false"])
+      }
+    )
+    error_message = "Gateway grants must be limited to the tooling key and documented cryptographic operations."
   }
 
   # The deployed matrix must use the same policy templates evaluated by the Cedar tests.

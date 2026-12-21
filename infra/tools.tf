@@ -87,22 +87,31 @@ data "aws_iam_policy_document" "tools_gateway" {
     actions   = ["bedrock-agentcore:AuthorizeAction", "bedrock-agentcore:PartiallyAuthorizeActions"]
     resources = [aws_bedrockagentcore_policy_engine.tools.policy_engine_arn, local.tools_gateway_arn]
   }
+
+  # Gateway creation uses its assumed service role directly, without a forward access session.
   statement {
     actions   = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKey"]
     resources = [aws_kms_key.tools.arn]
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = ["bedrock-agentcore.${var.region}.${data.aws_partition.current.dns_suffix}"]
-    }
   }
+
+  # Allow only the encryption-context-constrained grants used for Gateway encryption.
   statement {
     actions   = ["kms:CreateGrant"]
     resources = [aws_kms_key.tools.arn]
     condition {
-      test     = "Bool"
-      variable = "kms:GrantIsForAWSResource"
-      values   = ["true"]
+      test     = "StringEquals"
+      variable = "kms:GrantConstraintType"
+      values   = ["EncryptionContextSubset"]
+    }
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "kms:GrantOperations"
+      values   = ["Decrypt", "GenerateDataKey"]
+    }
+    condition {
+      test     = "Null"
+      variable = "kms:GrantOperations"
+      values   = ["false"]
     }
   }
 }
