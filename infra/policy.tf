@@ -102,14 +102,29 @@ data "aws_iam_policy_document" "stream_history" {
   statement {
     effect = "Allow"
     actions = [
-      "dynamodb:Query",
-      "dynamodb:GetItem",
-      "dynamodb:UpdateItem",
-      "dynamodb:PutItem",
-      "dynamodb:DeleteItem",
-      "dynamodb:BatchWriteItem",
+      "bedrock-agentcore:ListSessions",
+      "bedrock-agentcore:ListEvents",
+      "bedrock-agentcore:CreateEvent",
+      "bedrock-agentcore:DeleteEvent",
+      "bedrock-agentcore:ListMemoryRecords",
+      "bedrock-agentcore:BatchCreateMemoryRecords",
     ]
-    resources = [aws_dynamodb_table.chat_memory.arn]
+    resources = [aws_bedrockagentcore_memory.archive.arn]
+  }
+
+  statement {
+    effect = "Allow"
+    actions = [
+      "bedrock-agentcore:ListSessions",
+      "bedrock-agentcore:ListEvents",
+      "bedrock-agentcore:DeleteEvent",
+    ]
+    resources = [aws_bedrockagentcore_memory.chat.arn, aws_bedrockagentcore_memory.long_term.arn]
+  }
+
+  statement {
+    actions   = ["bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:DeleteMemoryRecord"]
+    resources = [aws_bedrockagentcore_memory.long_term.arn]
   }
 
   statement {

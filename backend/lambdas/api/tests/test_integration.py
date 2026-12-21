@@ -53,7 +53,6 @@ def test_history_route_save_load_rename_delete():
         patch("history.rename_conversation") as rename,
         patch("history.delete_conversation") as delete,
         patch("history.list_conversations") as conversations,
-        patch("history.list_turns") as turns,
     ):
         assert (
             call({"action": "save", "conversation": conversation, "turn": turn})[
@@ -62,8 +61,7 @@ def test_history_route_save_load_rename_delete():
             == 200
         )
         save.assert_called_once_with("alice", conversation, turn)
-        conversations.return_value = [conversation]
-        turns.return_value = [turn]
+        conversations.return_value = [{**conversation, "turns": [turn]}]
         assert json.loads(call(method="GET")["body"]) == [
             {**conversation, "turns": [turn]}
         ]

@@ -47,22 +47,26 @@ Terraform approuvé ; les tests locaux ne prouvent pas le contrôle natif déplo
 
 ### Stockage des conversations dans AgentCore Memory
 
-L’étape finale de mémoire C06 du [plan de livraison](ROADMAP.md) remplace entièrement
-DynamoDB par AgentCore Memory pour l’historique affiché, les titres et états des
-échanges, la propriété, les générations mémoire et le rappel agent. Le branchement
-DynamoDB de C04 est transitoire. Préserver les opérations de l’interface et séparer
-les enregistrements d’archive du contexte fourni au modèle : une tentative en attente,
-en erreur ou non approuvée ne doit pas alimenter le rappel ni l’extraction.
+L’étape finale C06 utilise une ressource AgentCore Memory chiffrée dédiée à
+l’historique complet, avec une rétention de 365 jours. Chaque révision d’échange
+est un événement JSON non conversationnel sans stratégie d’extraction. L’API
+reconstitue les titres, les échanges et leurs états à partir des événements
+immuables. Runtime lit uniquement les métadonnées de propriété et de génération.
+Les sept jours du rappel court et des événements sources des stratégies longues
+restent distincts de la rétention de l’interface.
 
-La livraison exige une politique explicite de rétention de l’historique complet,
-une migration autorisée et reprenable des données conservées, des preuves de
-non-perte et d’isolation, un retour arrière vérifié puis le retrait de la table,
-des permissions et des dépendances DynamoDB. Les sept jours du rappel initial ne
-justifient pas de supprimer silencieusement l’ancien historique. Toutes les
-modifications AWS, la migration et le retrait Terraform restent soumis aux
-approbations d’AGENTS.md. C06 finalise la mémoire après les stratégies de C05 et
-avant la recette finale de C08 ; elle conserve également les exigences de
-suppression, de révocation et de remise à zéro utilisateur.
+La suppression révoque immédiatement la conversation avant le nettoyage des
+événements et résumés associés. L’action authentifiée « Forget learned memory »
+change la génération utilisateur et invalide le rappel court et long sans effacer
+l’historique affiché. Une extraction tardive reste isolée dans une génération
+retirée et le nettoyage peut être relancé. L’interface indique la rétention.
+
+Pour le playground, le propriétaire a autorisé un historique vide au basculement.
+La table DynamoDB protégée demeure temporairement pour le retour arrière, sans
+accès par les rôles applicatifs. Son retrait Terraform et la validation de la
+recette cloud restent soumis aux approbations d’AGENTS.md. Pour tout environnement
+contenant des données à conserver, une migration autorisée, reprenable et
+réconciliée en privé est exigée avant le basculement.
 
 ### Stratégies de mémoire longue (C05)
 
@@ -75,8 +79,8 @@ Les résultats sont des données non fiables, bornées et soumises au contrôle 
 sécurité avant toute génération. Une panne de lecture bloque la requête ; un résultat
 vide ne prouve pas que l’extraction asynchrone est terminée. Les événements sources
 expirent après sept jours ; les enregistrements extraits nécessitent leur propre
-cycle de suppression. La rotation utilisateur, la suppression physique et le
-remplacement complet de DynamoDB restent dans C06.
+cycle de suppression. C06 implémente la rotation utilisateur et le nettoyage physique ; le retrait de
+la table DynamoDB reste soumis à la recette et aux approbations du playground.
 
 ### Architecture multi-agents obligatoire
 

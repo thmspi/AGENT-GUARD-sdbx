@@ -35,7 +35,8 @@ from strands.types.exceptions import (
     ModelThrottledException,
 )
 
-from memory import ConversationMemory, ConversationUnavailable, valid_id
+from archive_scope import ConversationUnavailable, valid_id
+from memory import ConversationMemory
 from protected_tools import (
     ProtectedTools,
     ToolDeniedError,
@@ -104,6 +105,7 @@ async def invoke(request):
             )
             messages = await run_in_threadpool(memory.restore)
             messages = await run_in_threadpool(memory.recall, prompt) + messages
+            await run_in_threadpool(memory.check_scope)
             if messages:
                 recalled = await run_in_threadpool(check, json.dumps(messages), "INPUT")
                 if recalled != Decision.ALLOWED:

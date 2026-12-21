@@ -212,30 +212,29 @@ applicable approvals.
 
 The UI saves its pending turn, then sends `{message, conversationId}` to the API.
 The API verifies ownership and sends `{prompt, conversation_id}` to Runtime.
-Runtime derives the actor from the Cognito JWT subject and server-created archive
-`memory_generation`, reads that user's conversation record consistently, and uses
-its UUID as the AgentCore Memory session. A fresh Runtime sandbox is retained for
+Runtime derives the archive actor from the authenticated Cognito JWT subject,
+resolves the retained conversation and current user generation using metadata-only
+AgentCore event reads, and uses its UUID as the short-term Memory session. A fresh Runtime sandbox is retained for
 every request. Native JWT validation must stay enabled; the application does not
 replace it with payload decoding.
 
-`AGENTCORE_MEMORY_ID` and `CHAT_MEMORY_TABLE` are deployment configuration. Terraform
-creates an encrypted seven-day memory resource. The supported SDK session manager
+`AGENTCORE_MEMORY_ID` and `AGENTCORE_ARCHIVE_MEMORY_ID` are deployment configuration.
+Terraform creates separate encrypted seven-day recall and 365-day UI archive resources. The supported SDK session manager
 loads text history through its client/converter and batches each approved exchange
 as one event. Automatic agent persistence hooks are not registered, so blocked
 output and tool state cannot enter recall. Recalled text passes input safety before
 the model runs. Memory failures withhold generation or the final response.
 
-Calls without `conversation_id` remain stateless. Archive history is not backfilled;
-an old conversation receives its memory generation when next saved. Deleting an
-archive revokes short-term retrieval, and recreating its UUID cannot recover the old generation.
-Physical event deletion and user-wide reset remain C06. C05 adds the long-term
-strategies described below. Current bounds are 100 raw events and 200 KiB recalled UTF-8 text;
+Calls without `conversation_id` remain stateless. Archive history is separate from
+recall and is never imported as model messages. Deleting a conversation revokes
+short-term retrieval. Resetting learned memory rotates the user generation before
+cleanup and isolates both short- and long-term recall. Current bounds are 100 raw events and 200 KiB recalled UTF-8 text;
 exceeding either stops generation rather than truncating silently. C08 will address
 concurrent requests, cancellation and retry deduplication.
 
 After an approved deployment, use two synthetic users to verify two-turn recall,
 recall after Runtime replacement, denial for a missing/foreign conversation record,
-and isolation after deleting/recreating a conversation UUID. Verify memory-read and
+and isolation after deleting a conversation UUID or resetting learned memory. Verify memory-read and
 write outages return sanitized failures, blocked output is not persisted, and managed
 logs omit identities, credentials and message content. These service calls require
 the approvals in AGENTS.md. Local tests use SDK managers and mocked AWS clients.
@@ -246,8 +245,8 @@ References: [Strands AgentCore memory integration](https://strandsagents.com/lat
 
 ## Long-term extraction and recall (C05)
 
-The archive save transaction also creates an immutable server-owned user generation
-in `MEMORY#PROFILE`. Runtime consistently reads it only after conversation ownership
+The AgentCore archive profile session stores the active server-owned user generation
+as immutable metadata events. Runtime resolves it only after conversation ownership
 is established. The UI never receives or controls this value. Facts/preferences
 share a namespace derived from the verified subject and this user generation;
 summaries include the conversation generation as their required session identifier.
@@ -270,10 +269,10 @@ provider failures. Empty results mean no records available, including while extr
 is pending; the UI currently has no extraction completion indicator.
 
 Raw source events expire after seven days. Extracted records are separate and do not
-inherit this expiry. Complete deletion/reset remains C06. Until then, deleting an
-archive revokes short-term access but does not erase shared extracted facts/preferences.
-The final C06 implementation removes DynamoDB entirely, including the temporary
-user-generation profile introduced here.
+inherit this expiry. C06 deletes per-conversation source events and summaries, and
+provides a user-wide reset that revokes all old recall before retryable cleanup.
+The archive is stored solely in AgentCore Memory. The old DynamoDB table is protected
+for the approved playground rollback period, with no application access.
 
 After an approved apply, verify with bounded synthetic data:
 

@@ -119,6 +119,16 @@ provider "aws" {
 ###############################
 
 # Verify development authentication, runtime, storage, and edge security.
+# Give the archive a distinct identity to test isolation from extraction strategies.
+override_resource {
+  target          = aws_bedrockagentcore_memory.archive
+  override_during = plan
+  values = {
+    id  = "archive-abcdefghij"
+    arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:memory/archive-abcdefghij"
+  }
+}
+
 run "dev_security_boundaries" {
   command   = plan
   providers = { aws = aws.mocked, aws.policy = aws.policy }
@@ -240,7 +250,7 @@ run "dev_security_boundaries" {
   # Chat storage and model access
   ###############################
 
-  # Chat history storage.
+  # Preserve protected rollback storage while removing all application access.
   assert {
     condition = (
       aws_dynamodb_table.chat_memory.hash_key == "user_partition_key" &&
@@ -250,7 +260,17 @@ run "dev_security_boundaries" {
       aws_dynamodb_table.chat_memory.point_in_time_recovery[0].enabled &&
       aws_dynamodb_table.chat_memory.server_side_encryption[0].kms_key_arn == aws_kms_key.chat_memory.arn
     )
-    error_message = "Chat history must use protected, recoverable, encrypted storage."
+    error_message = "The previous archive must remain recoverable until approved retirement."
+  }
+
+  # Provision the separate encrypted archive before migrating existing history.
+  assert {
+    condition = (
+      aws_bedrockagentcore_memory.archive.event_expiry_duration == 365 &&
+      aws_bedrockagentcore_memory.archive.encryption_key_arn == aws_kms_key.chat_memory.arn &&
+      alltrue([for strategy in aws_bedrockagentcore_memory_strategy.long_term : strategy.memory_id != aws_bedrockagentcore_memory.archive.id])
+    )
+    error_message = "The full history archive must retain events for 365 days without extraction strategies."
   }
 
   # Verify short-term recall retention, encryption and least-privilege access.
@@ -259,8 +279,8 @@ run "dev_security_boundaries" {
       aws_bedrockagentcore_memory.chat.event_expiry_duration == 7 &&
       aws_bedrockagentcore_memory.chat.encryption_key_arn == aws_kms_key.chat_memory.arn &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_MEMORY_ID == aws_bedrockagentcore_memory.chat.id &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.CHAT_MEMORY_TABLE == aws_dynamodb_table.chat_memory.name &&
-      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["dynamodb:GetItem"]) && toset(statement.resources) == toset([aws_dynamodb_table.chat_memory.arn])]) &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_ARCHIVE_MEMORY_ID == aws_bedrockagentcore_memory.archive.id &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:ListMemoryRecords"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.archive.arn])]) &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])])
     )
     error_message = "Short-term recall must use seven-day encrypted storage with scoped ownership and event permissions."
@@ -282,13 +302,23 @@ run "dev_security_boundaries" {
     error_message = "Long-term memory must extract all three categories into user namespaces with encrypted storage and scoped Runtime access."
   }
 
+  # Both application roles must use AgentCore instead of the former table.
+  assert {
+    condition = (
+      alltrue([for statement in concat(data.aws_iam_policy_document.stream_history.statement, data.aws_iam_policy_document.chat_runtime.statement) : alltrue([for action in statement.actions : !startswith(action, "dynamodb:")])]) &&
+      anytrue([for statement in data.aws_iam_policy_document.stream_history.statement : contains(statement.actions, "bedrock-agentcore:CreateEvent") && toset(statement.resources) == toset([aws_bedrockagentcore_memory.archive.arn])]) &&
+      anytrue([for statement in data.aws_iam_policy_document.stream_history.statement : contains(statement.actions, "bedrock-agentcore:DeleteMemoryRecord") && toset(statement.resources) == toset([aws_bedrockagentcore_memory.long_term.arn])])
+    )
+    error_message = "Only AgentCore archive and scoped recall cleanup are available to the application."
+  }
+
   # Chat history routes.
   assert {
     condition = (
-      aws_lambda_function.app["api"].environment[0].variables.CHAT_MEMORY_TABLE == aws_dynamodb_table.chat_memory.name &&
+      aws_lambda_function.app["api"].environment[0].variables.AGENTCORE_ARCHIVE_MEMORY_ID == aws_bedrockagentcore_memory.archive.id &&
       aws_lambda_permission.history["POST"].statement_id == "Gateway-history-POST"
     )
-    error_message = "History writes must target the chat table through the authenticated route."
+    error_message = "History writes must target AgentCore Memory through the authenticated route."
   }
 
   # Bedrock invocation.
