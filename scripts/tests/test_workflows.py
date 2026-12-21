@@ -8,7 +8,6 @@ Responsibilities:
     - Verify deployment tooling, caches, approvals, and artifact contracts.
 """
 
-import json
 import re
 from collections import Counter
 from pathlib import Path
@@ -103,7 +102,7 @@ def test_deployment_callers_pass_repository_encryption_secret(target):
         assert "TF_PLAN_PASSPHRASE:?" in steps
 
 
-# Verify planning uses a separate read-only role and apply keeps its protected role.
+# Verify AWS owns the plan permissions and apply keeps its separate protected role.
 def test_separate_roles_preserve_read_only_planning():
     root = Path(__file__).resolve().parents[2]
     workflow = (root / ".github/workflows/terraform.yml").read_text()
@@ -114,34 +113,8 @@ def test_separate_roles_preserve_read_only_planning():
         role_var = "AWS_PLAN_ROLE_ARN" if job == "plan" else "AWS_ROLE_ARN"
         assert f"role-to-assume: ${{{{ vars.{role_var} }}}}" in steps
         assert ("environment: playground" in steps) == (job == "apply")
-        policy = "managed-session-policies: arn:aws:iam::aws:policy/ReadOnlyAccess"
-        assert (policy in steps) == (job == "plan")
-        inline = re.search(r"inline-session-policy: >-\n\s+(\{.*\})", steps)
-        if job == "apply":
-            assert inline is None
-        else:
-            assert inline is not None
-            statements = json.loads(inline.group(1))["Statement"]
-            assert statements[0] == {
-                "Effect": "Allow",
-                "Action": "kms:Decrypt",
-                "Resource": "arn:aws:kms:${{ vars.AWS_REGION }}:${aws:PrincipalAccount}:key/*",
-                "Condition": {
-                    "StringEquals": {
-                        "kms:ViaService": [
-                            "lambda.${{ vars.AWS_REGION }}.amazonaws.com",
-                            "bedrock.${{ vars.AWS_REGION }}.amazonaws.com",
-                        ]
-                    }
-                },
-            }
-            assert statements[1:] == [
-                {
-                    "Effect": "Allow",
-                    "Action": "pricingplanmanager:GetSubscription",
-                    "Resource": "*",
-                }
-            ]
+        assert "managed-session-policies:" not in steps
+        assert "inline-session-policy:" not in steps
 
 
 # Verify deployment build cache has complete inputs and force override.
