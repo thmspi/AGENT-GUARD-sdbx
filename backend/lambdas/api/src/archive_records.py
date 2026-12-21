@@ -48,15 +48,26 @@ def actor(user):
     return digest(user.encode())
 
 
-def sessions(user):
+def actor_sessions(mem, actor_id):
     paginator = client().get_paginator("list_sessions")
-    for page in paginator.paginate(
-        memoryId=memory_id(), actorId=actor(user), maxResults=100
-    ):
-        for item in page["sessionSummaries"]:
-            if item["actorId"] != actor(user):
-                raise ValueError("Unexpected archive actor")
-            yield item["sessionId"]
+    try:
+        for page in paginator.paginate(memoryId=mem, actorId=actor_id, maxResults=100):
+            for item in page["sessionSummaries"]:
+                if item["actorId"] != actor_id:
+                    raise ValueError("Unexpected memory actor")
+                yield item["sessionId"]
+    except ClientError as error:
+        detail = error.response["Error"]
+        # AgentCore returns 404 for an actor without sessions, including after deletion.
+        if (
+            detail.get("Code") != "ResourceNotFoundException"
+            or detail.get("Message") != f"Actor {actor_id} not found"
+        ):
+            raise
+
+
+def sessions(user):
+    return actor_sessions(memory_id(), actor(user))
 
 
 def events(user, session, *, payloads=True):

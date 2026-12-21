@@ -378,14 +378,8 @@ def cleanup(user_id):
     long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
     for generation in retired:
         user_actor = actor(user_id, generation)
-        pages = (
-            archive.client()
-            .get_paginator("list_sessions")
-            .paginate(memoryId=long, actorId=user_actor, maxResults=100)
-        )
-        for page in pages:
-            for session in page["sessionSummaries"]:
-                remove_events(long, user_actor, session["sessionId"])
+        for session in archive.actor_sessions(long, user_actor):
+            remove_events(long, user_actor, session)
         for kind in ("facts", "preferences", "summaries"):
             archive.delete_records(long, f"/{kind}/{user_actor}/", descendants=True)
 

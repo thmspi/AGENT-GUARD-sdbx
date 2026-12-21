@@ -5,6 +5,9 @@ on:
       target:
         type: string
         required: true
+      repair_e2e_key:
+        type: boolean
+        default: false
     secrets:
       PLAN_BUNDLE_PASSPHRASE:
         required: true
@@ -16,6 +19,11 @@ defaults:
 permissions:
   contents: read
   actions: read
+
+# Serialize the applied revision across all parallel acceptance runners.
+concurrency:
+  group: terraform-${{ inputs.target }}
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -35,6 +43,8 @@ jobs:
       TARGET: ${{ inputs.target }}
       TF_IN_AUTOMATION: 'true'
       ALWAYS_BUILD: ${{ vars.ALWAYS_BUILD }}
+      TF_VAR_e2e_plan_role_arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
+      REPAIR_E2E_KEY: ${{ inputs.repair_e2e_key }}
     steps:
       - name: Check plan encryption secret
         env:
@@ -187,8 +197,12 @@ jobs:
             terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \
             -backend-config="region=$AWS_REGION"
+          plan_args=(-var-file="environments/$TARGET.tfvars")
+          if [[ "${REPAIR_E2E_KEY:-false}" == true ]]; then
+            plan_args+=(-target=aws_kms_key.e2e)
+          fi
           ci_run 'Create Terraform plan' 'Inspect Terraform diagnostics above, then generate a fresh plan in the workflow.' \
-            terraform plan -input=false -lock=false -var-file="environments/$TARGET.tfvars" -out="$plan_dir/plan"
+            terraform plan -input=false -lock=false "${plan_args[@]}" -out="$plan_dir/plan"
           summarize_plan() {
             terraform show -json "$plan_dir/plan" | tf-summarize -md > "$plan_dir/table"
           }
@@ -196,7 +210,11 @@ jobs:
           publish_plan() {
             printf '### Terraform plan\n\nEnvironment **%s** · Commit **%s**\n\n' "$TARGET" "$SHA"
             cat "$plan_dir/table"
-            printf '\nReview this plan, then choose **Review deployments** to approve apply. After a successful apply, separately approve the live E2E job. It signs in to two dedicated synthetic accounts, sends at most 14 chat requests, tests cross-user denial, and deletes its conversations and resets learned memory on those accounts. Apply approval expires with the artifact after one day.\n'
+            if [[ "${REPAIR_E2E_KEY:-false}" == true ]]; then
+              printf '\nThis recovery plan changes only the test credential key read policy. Review and approve it, then generate a fresh full deployment plan.\n'
+            else
+              printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Three isolated shards use six dedicated synthetic accounts, send at most 14 chat requests in total, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
+            fi
           }
           publish_plan
           ci_summary "$(publish_plan)"
@@ -222,9 +240,6 @@ jobs:
     outputs:
       website_url: ${{ steps.apply.outputs.website_url }}
       state_etag: ${{ steps.apply.outputs.state_etag }}
-    concurrency:
-      group: terraform-${{ inputs.target }}
-      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     environment: playground
     permissions:
@@ -323,12 +338,18 @@ jobs:
   acceptance:
     name: Live E2E acceptance
     needs: apply
-    if: ${{ needs.apply.result == 'success' }}
-    concurrency:
-      group: terraform-${{ inputs.target }}
-      cancel-in-progress: false
+    if: ${{ needs.apply.result == 'success' && !inputs.repair_e2e_key }}
     runs-on: ubuntu-24.04
-    environment: playground
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            suffix: ''
+          - shard: 2
+            suffix: '-2'
+          - shard: 3
+            suffix: '-3'
     permissions:
       contents: read
       id-token: write
@@ -351,14 +372,14 @@ jobs:
           ci_run 'Install Playwright Chromium' 'cd frontend && npx playwright install --with-deps chromium --only-shell' npx playwright install --with-deps chromium --only-shell
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
           inline-session-policy: >-
             {"Version":"2012-10-17","Statement":[
               {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::${{ vars.TF_STATE_BUCKET }}/playground/terraform.tfstate"},
-              {"Effect":"Allow","Action":"ssm:GetParameter","Resource":["arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/reader","arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/evaluator"]},
-              {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"ssm.${{ vars.AWS_REGION }}.amazonaws.com"},"ArnLike":{"kms:EncryptionContext:PARAMETER_ARN":["arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/reader","arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/evaluator"]}}}
+              {"Effect":"Allow","Action":"ssm:GetParameter","Resource":["arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/reader${{ matrix.suffix }}","arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/evaluator${{ matrix.suffix }}"]},
+              {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"ssm.${{ vars.AWS_REGION }}.amazonaws.com"},"StringLike":{"kms:EncryptionContext:PARAMETER_ARN":["arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/reader${{ matrix.suffix }}","arn:aws:ssm:${{ vars.AWS_REGION }}:*:parameter/agent-guard-playground/e2e/evaluator${{ matrix.suffix }}"]}}}
             ]}
       - name: Verify the playground still matches this apply
         env:
@@ -368,26 +389,28 @@ jobs:
           source source/.github/ci/report.sh
           : "${EXPECTED_ETAG:?}"
           actual=$(aws s3api head-object --bucket "$BUCKET" --key "$TARGET/terraform.tfstate" --query ETag --output text)
-          ci_run 'Verify applied state identity' 'The playground has changed since this apply; approve acceptance on the latest deployment.' test "$actual" = "$EXPECTED_ETAG"
+          ci_run 'Verify applied state identity' 'The playground has changed since this apply; use the latest deployment.' test "$actual" = "$EXPECTED_ETAG"
       - name: Verify the deployed playground with Playwright
         id: e2e
         working-directory: source/frontend
         env:
           E2E_BASE_URL: ${{ needs.apply.outputs.website_url }}
+          E2E_SHARD: ${{ matrix.shard }}
+          E2E_SUFFIX: ${{ matrix.suffix }}
         run: |
           source "$GITHUB_WORKSPACE/source/.github/ci/report.sh"
           export E2E_READER_CREDENTIALS E2E_EVALUATOR_CREDENTIALS
-          E2E_READER_CREDENTIALS=$(aws ssm get-parameter --name /agent-guard-playground/e2e/reader --with-decryption --query Parameter.Value --output text)
-          E2E_EVALUATOR_CREDENTIALS=$(aws ssm get-parameter --name /agent-guard-playground/e2e/evaluator --with-decryption --query Parameter.Value --output text)
+          E2E_READER_CREDENTIALS=$(aws ssm get-parameter --name "/agent-guard-playground/e2e/reader$E2E_SUFFIX" --with-decryption --query Parameter.Value --output text)
+          E2E_EVALUATOR_CREDENTIALS=$(aws ssm get-parameter --name "/agent-guard-playground/e2e/evaluator$E2E_SUFFIX" --with-decryption --query Parameter.Value --output text)
           printf '::add-mask::%s\n' "$(ci_escape "$(jq -er .password <<< "$E2E_READER_CREDENTIALS")")"
           printf '::add-mask::%s\n' "$(ci_escape "$(jq -er .password <<< "$E2E_EVALUATOR_CREDENTIALS")")"
           unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; live reruns require manual approval.' npm run test:e2e
+          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; approved deployment includes live acceptance.' npm run test:e2e -- --shard="$E2E_SHARD/3"
       - name: Upload deployed browser screenshot evidence
         if: ${{ always() && steps.e2e.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
-          name: playground-browser-evidence
+          name: playground-browser-evidence-${{ matrix.shard }}
           path: source/frontend/live-test-results/**/*.png
           if-no-files-found: ignore
           retention-days: 7

@@ -5,6 +5,8 @@ import {
   done,
   error,
   login,
+  observeStream,
+  streamFrames,
   send,
   sidebar,
   test,
@@ -58,10 +60,12 @@ test("C01/C04: authenticated streaming sends owned conversation and restores ord
   page,
   api,
 }, info) => {
+  await observeStream(page);
   await login(page);
   await send(page, "Synthetic first turn");
   await expect(page.getByText(answer, { exact: true })).toBeVisible();
   await expect.poll(() => api.history[0]?.turns[0]?.state).toBe("complete");
+  expect(await streamFrames(page)).toContain(done);
   const id = api.history[0].id;
   api.stream = (route) =>
     route.fulfill({

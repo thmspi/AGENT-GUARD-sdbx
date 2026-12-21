@@ -11,6 +11,7 @@ export default defineConfig({
   testMatch: "**/*.live.ts",
   outputDir: "live-test-results",
   reporter: [["list"]],
+  fullyParallel: true,
   workers: 1,
   timeout: 240_000,
   retries: 0,

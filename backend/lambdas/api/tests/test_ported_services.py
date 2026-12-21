@@ -648,3 +648,31 @@ def test_consistent_invalid_scope(memory_service, field):
             event["metadata"][field]["stringValue"] = "invalid"
     with pytest.raises(ValueError):
         history.get_conversation("alice", ID, payloads=False)
+
+
+# Distinguish the service's empty actor from a missing memory or an unrelated actor.
+@pytest.mark.parametrize(
+    "code,message",
+    [
+        ("ResourceNotFoundException", "Memory not found"),
+        ("ResourceNotFoundException", "Actor another-actor not found"),
+        ("AccessDeniedException", "Actor synthetic not found"),
+    ],
+)
+def test_list_sessions_keeps_unexpected_errors(memory_service, code, message):
+    memory_service.client.get_paginator.side_effect = None
+    memory_service.client.get_paginator.return_value.paginate.side_effect = ClientError(
+        {"Error": {"Code": code, "Message": message}}, "ListSessions"
+    )
+    with pytest.raises(ClientError):
+        list(archive.actor_sessions("archive", "synthetic"))
+
+
+# Treat the observed native empty-actor response as an empty history and retryable cleanup.
+def test_empty_actor_list_sessions(memory_service):
+    assert history.read_history("new-user") == []
+    history.save_turn("new-user", CONV, chat_turn())
+    history.delete_conversation("new-user", ID)
+    history.forget("new-user")
+    history.cleanup("new-user")
+    assert history.read_history("new-user") == []

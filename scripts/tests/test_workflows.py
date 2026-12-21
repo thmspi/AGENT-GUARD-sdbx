@@ -217,7 +217,7 @@ def test_observability_preserves_cache_install_and_deployment_guards():
         "needs: [route, secrets, frontend, backend, frontend_scan, infra, infra_scan, workflow]"
         in ci
     )
-    assert deployment.count("environment: playground") == 2
+    assert deployment.count("environment: playground") == 1
     assert "needs: plan" in deployment
     assert "retention-days: 1" in deployment
     assert "-input=false -lock=false" in deployment
@@ -319,9 +319,14 @@ def test_browser_e2e_gates_and_evidence():
     assert "terraform apply -input=false" in apply
     assert "npm run test:e2e" not in apply
     assert "needs: apply" in acceptance
-    assert "needs.apply.result == 'success'" in acceptance
-    assert "environment: playground" in acceptance
-    assert "cancel-in-progress: false" in acceptance
+    assert "needs.apply.result == 'success' && !inputs.repair_e2e_key" in acceptance
+    assert "environment: playground" not in acceptance
+    assert "role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}" in acceptance
+    assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
+    assert "fail-fast: false" in acceptance
+    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 4))
+    assert '--shard="$E2E_SHARD/3"' in acceptance
+    assert "playground-browser-evidence-${{ matrix.shard }}" in acceptance
     assert acceptance.index(
         "Verify the playground still matches this apply"
     ) < acceptance.index("npm run test:e2e")

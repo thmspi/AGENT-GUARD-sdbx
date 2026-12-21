@@ -187,3 +187,25 @@ export async function accountAction(page: Page, name: string) {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
+
+type StreamCapture = Window & { e2eStream?: Promise<string> };
+
+// Capture the SSE response before the application cancels its reader on completion.
+export async function observeStream(page: Page) {
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch;
+    window.fetch = (...args) => {
+      const response = originalFetch(...args);
+      if (args[0] === "/api/v1/chat/messages/stream") {
+        (window as StreamCapture).e2eStream = response
+          .then((value) => value.clone().text())
+          .catch(() => "");
+      }
+      return response;
+    };
+  });
+}
+
+export async function streamFrames(page: Page) {
+  return page.evaluate(() => (window as StreamCapture).e2eStream);
+}

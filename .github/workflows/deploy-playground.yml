@@ -3,6 +3,11 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
+    inputs:
+      repair_e2e_key:
+        description: Repair only the planning role's read access to the existing test credential key
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,5 +20,6 @@ jobs:
     uses: ./.github/workflows/terraform.yml
     with:
       target: playground
+      repair_e2e_key: ${{ inputs.repair_e2e_key == true }}
     secrets:
       PLAN_BUNDLE_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}

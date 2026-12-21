@@ -620,7 +620,8 @@ run "playground_isolation" {
   command   = plan
   providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
   variables {
-    environment = "playground"
+    environment       = "playground"
+    e2e_plan_role_arn = "arn:aws:iam::000000000000:role/terraform-plan"
   }
 
   # Keep resource names and stage separate from existing environments.
@@ -631,14 +632,24 @@ run "playground_isolation" {
 
   # Provide only dedicated test identities with encrypted generated credentials.
   assert {
-    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator"]) && alltrue([
+    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3"]) && alltrue([
       for profile, user in aws_cognito_user.e2e : user.message_action == "SUPPRESS" &&
       user.username == "e2e-${profile}@example.invalid" &&
-      aws_cognito_user_in_group.e2e[profile].group_name == profile &&
+      aws_cognito_user_in_group.e2e[profile].group_name == split("-", profile)[0] &&
       aws_ssm_parameter.e2e[profile].type == "SecureString" &&
       random_password.e2e[profile].length == 32
     ])
-    error_message = "Playground needs separate synthetic reader and evaluator identities with generated, encrypted credentials."
+    error_message = "Playground needs three separate synthetic reader/evaluator pairs with generated, encrypted credentials."
+  }
+
+  # Limit the planning identity to decryption of the six synthetic parameters via SSM.
+  assert {
+    condition = anytrue([for statement in jsondecode(data.aws_iam_policy_document.e2e[0].json).Statement : try(
+      statement.Sid == "ReadSyntheticCredentialsViaSSM" && statement.Action == "kms:Decrypt" &&
+      statement.Principal.AWS == var.e2e_plan_role_arn &&
+      length(statement.Condition.StringEquals["kms:EncryptionContext:PARAMETER_ARN"]) == 6 &&
+    statement.Condition.StringEquals["kms:ViaService"] == "ssm.eu-west-3.amazonaws.com", false)])
+    error_message = "The automatic acceptance reader must only decrypt the dedicated SSM credentials."
   }
 
   # Preserve the existing account-level logging owner.
