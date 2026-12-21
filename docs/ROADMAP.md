@@ -30,8 +30,12 @@ deterministic authorization and synthetic-data requirements remain applicable.
 
 ### Agent and memory
 
-Preserve the existing UI, authentication, API, streaming adapter, and DynamoDB
-archive. Add one Strands HTTP service hosting the required orchestrator and
+Preserve the existing UI, authentication, API and streaming behavior. Replace
+the DynamoDB archive completely with AgentCore Memory under C12; AgentCore
+Memory is the target sole store for conversation history, ownership, titles,
+turn state, memory generations and agent recall. C04's DynamoDB integration is
+an interim implementation, not the final architecture. Add one Strands HTTP
+service hosting the required orchestrator and
 specialists under `backend/agentcore/<name>/`, following
 the existing service discovery contract: `src/`, `tests/`, `pyproject.toml`,
 `uv.lock`, and Dockerfile. Package immutable images through existing tooling.
@@ -52,9 +56,32 @@ strategies. Test recall across runtime replacement and across conversations for
 the same user. Test isolation between users. Treat recalled content as untrusted
 data, never as configuration or authorization.
 
-DynamoDB remains the UI archive. Do not automatically backfill historical chats.
-Start raw-event retention at seven days. Extraction is asynchronous; represent
-pending extraction separately from successful recall.
+C12 must preserve conversation listing, titles/rename, ordered full-turn history,
+pending/failed/completed states and deletion using AgentCore Memory APIs. Keep UI
+archive records separate from model context: saving a pending or failed turn must
+not make its content available for recall or long-term extraction. Only approved
+exchanges enter agent context. Derive ownership and generation state on the server
+from authenticated identity; remove all DynamoDB ownership/generation lookups.
+
+Seven days is C04's initial recall retention, not a sufficient replacement for the
+current archive's unbounded history. Before C12 cutover, define the user-visible
+history retention and expiry behavior and verify that the supported AgentCore APIs
+can preserve full turns for that duration. Configure storage accordingly; summaries
+are not replacements for the original UI history. Test expiry separately from user
+deletion. Extraction is asynchronous; represent pending extraction separately from
+successful recall.
+
+Migrate existing conversations only through an explicitly approved, bounded,
+resumable operation. Preserve user isolation, identifiers, titles, state, ordering,
+and every retained turn; verify counts and content privately without putting
+message text or identities into public evidence. Do not automatically send imported
+pending, failed or previously unchecked content to recall or extraction. A retention
+or service-limit incompatibility blocks cutover until resolved; do not silently
+truncate or discard existing history. C12 includes a verified rollback window,
+followed by separately approved Terraform retirement of the DynamoDB table, its
+archive-only encryption resources, IAM permissions and configuration. Temporary
+migration copies have an explicit cleanup deadline; permanent dual storage or a
+DynamoDB fallback does not satisfy C12.
 
 Conversation deletion removes its source events and session summaries. Explain
 that cross-session preferences require a separate authenticated forget-all action.
@@ -248,14 +275,15 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | In progress | In progress | In progress | Owner: Codex; HTTP service and immutable image packaging implemented; provisioning and API integration pending |
 | C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Complete | In progress | Verification | Owner: Codex; signed synthetic target, Cognito JWT Gateway, enforcing Cedar policies and Strands adapter implemented; cloud permission matrix and target invocation evidence pending |
 | C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; local input/output blocking and failure tests pass; deployed verification pending |
-| C04 | Short-term memory | C01 | Persistent recall and ownership/isolation tests | Complete | In progress | Verification | Owner: Codex; owned AgentCore recall wired through UI/API/Runtime; local SDK replacement and isolation tests pass; approved deployment and cloud recall pending |
-| C05 | Long-term strategies | C04 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
-| C06 | Memory deletion/reset | C05 | Retrieval revoked; delayed extraction and retries tested | Pending | Pending | Todo | — |
+| C04 | Short-term memory (interim archive integration) | C01 | Persistent recall and ownership/isolation tests | Complete | In progress | Verification | Owner: Codex; owned AgentCore recall wired through UI/API/Runtime; local SDK replacement and isolation tests pass; approved deployment and cloud recall pending; C12 must remove the remaining DynamoDB dependency |
+| C05 | Long-term strategies | C04, C12 | Facts, preferences, summaries recalled after extraction | Pending | Pending | Todo | — |
+| C06 | Memory deletion/reset | C05, C12 | Retrieval revoked; delayed extraction and retries tested | Pending | Pending | Todo | — |
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | Pending | Pending | Todo | — |
-| C08 | API/stream contracts | C01, C04, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
+| C08 | API/stream contracts | C01, C04, C10, C12 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
 | C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
 | C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates; validated Strands retrieval/variables; version-consistent invocations; denied access, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
+| C12 | Replace DynamoDB completely with AgentCore Memory | F04, C04 | UI/history parity; server-owned metadata and recall isolation; approved resumable migration with no silent data loss; retention/expiry and rollback tests; no remaining DynamoDB code, configuration, permissions or archive infrastructure after approved retirement | Pending | Pending | Todo | Owner: Codex; required sole-store target; implement after C04 and before C05/C06; detailed acceptance below |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
 | O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
@@ -263,7 +291,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | O05 | Data sources and three dashboards | O03, O04 | Verified measurements and investigation links | Pending | Pending | Todo | — |
 | O06 | Alarms and telemetry limits | O03 | Error/throttle/export-failure exercises; cost settings | Pending | Pending | Todo | — |
 | O07 | Privacy and overhead verification | O05 | No prohibited content; cold/warm overhead measurements | Pending | Pending | Todo | — |
-| E01 | Version synthetic dataset | C02–C06, C10 | At least 20 allowed and 20 prohibited cases including routing, handoff injection and permission escalation | Pending | Pending | Todo | — |
+| E01 | Version synthetic dataset | C02–C06, C10, C12 | At least 20 allowed and 20 prohibited cases including routing, handoff injection and permission escalation | Pending | Pending | Todo | — |
 | E02 | Campaign runner | F06, E01 | Bounded resumable results with configuration/usage/errors | Pending | Pending | Todo | — |
 | E03 | Bedrock LLM judge | E02 | Actual app responses evaluated and joined to cases | Pending | Pending | Todo | — |
 | E04 | Comparative reports | E03, O05 | Memory off/short/full quality, security, latency, cost | Pending | Pending | Todo | — |
@@ -328,7 +356,7 @@ The final audit is itself mandatory work:
 
 | ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C11, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C12, O01–O07, E01–E06, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
 | A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises orchestrator and both specialists, memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
 | A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
 
@@ -338,7 +366,7 @@ Requirement coverage:
 | --- | --- |
 | Public GitHub-hosted compute | F04, F05 |
 | Strands orchestrator with research and analysis specialists | C10, C02, C03, C07–C09, O02, O03, E01, A01, A02 |
-| Short/long-term memory and safe deletion | C04, C05, C06, X12 |
+| AgentCore-only conversation storage, short/long-term memory and safe deletion | C04, C12, C05, C06, X12 |
 | Bedrock LLM judge and useful $200 experiments | F02, F03, F06, E01–E06, A03 |
 | Paid CloudFront and custom WAF, including direct API coverage | X06, X07 |
 | Browser and interpreter, then retrieval dependencies; SQL and graph included | C02, X01, X02, X03, X09, X10 |
@@ -392,7 +420,7 @@ corresponding completion records and the final A02 report.
 | Hosted runners / F05 | Full equivalent checks on hosted runners; native ARM artifact executes on target runtime; caches cannot cross incompatible architectures; untrusted PRs cannot obtain deployment credentials |
 | Agent and stream / C01, C08, C09 | Authenticated round trip, typed events, disconnect/cancel, duplicate retry, malformed input, denied ownership; monitor reflects actual executed stages |
 | Multi-agent orchestration / C10, C02, C03, C07–C09, O02, O03, E01 | Research-only, analysis-only and combined requests invoke the expected distinct agents; combined result includes final synthesis; schema/routing validation, original identity and ownership, role/user tool permission intersection, no execution after denial, input/output safety at handoffs, injection resistance, isolated histories, memory reset, malformed/partial results, timeout/cancellation, aggregate limits and no calls after exhaustion; trace/monitor stages reflect actual agents and each model's usage is counted once |
-| Memory / C04–C06, X12 | Same-session and cross-session recall, restart, extraction delay, cross-user denial, poisoning resistance, delete/reset races, retry cleanup, retention; measured episodic benefit |
+| Memory / C04–C06, C12, X12 | Sole-store UI/history parity; metadata and recall separation; pagination/ordering; immutable-event updates and duplicate retries; migration interruption/resume, private integrity reconciliation and rollback; retained-history expiry; verified DynamoDB retirement; same-session and cross-session recall, restart, extraction delay, cross-user denial, poisoning resistance, delete/reset races, retry cleanup, retention; measured episodic benefit |
 | Authorization and safety / C02, C03, X05 | Allow/deny matrix; no target side effect after denial; both safety providers cover input/output; malformed verdict, timeout and outage fail closed; no blocked output leaks |
 | Prompt Management / C11, C07, C10, E02, X11 | Real managed prompts for all three roles; validated variants/variables, published-version pinning, denied access, missing/malformed/incompatible templates, bounded retrieval/cache outages, no client override, no model call after resolution failure, stable versions during rollout, rollback and trace/evaluation version provenance without prompt content |
 | AppConfig / C07 | Schema rejection, cached/version-consistent configuration, flag combinations, gradual rollout, rollback alarm, outage behavior; flags cannot disable invariant authorization |
@@ -637,6 +665,7 @@ Remaining work / limitations: C02 cloud evidence pending. C10 introduces distinc
 ## C04 owned short-term recall
 
 Task ID / owner: C04 / Codex
+Scope note: This record describes the implemented interim DynamoDB/AgentCore design. C12 supersedes its storage architecture and is mandatory before final delivery; these local results do not prove sole-store replacement.
 Status / blocker / next action: Verification; local implementation proceeds independently of C02 cloud acceptance following the requested continuation. Review the PR, then obtain approval for runner deployment and paid live recall tests.
 Implementation: UI passes its archived conversation UUID. API checks a consistent read in the authenticated user partition before forwarding it outside the prompt. Runtime repeats ownership validation using the subject from the original JWT validated by its native authorizer; body-supplied actor overrides remain rejected. Stateless callers may omit the conversation ID. Each Runtime invocation retains a fresh sandbox ID; the AgentCore **Memory** session uses the conversation UUID.
 
@@ -652,3 +681,28 @@ Acceptance criteria:
 - [ ] Verify approved playground deployment, two-turn recall across Runtime replacement and cross-user denial on AWS.
 Limitations: calls are sequential within an invocation; cross-request concurrency, idempotency and cancellation remain C08. A timeout after a committed memory write may require C08 deduplication. Reaching the history cap fails closed; C05 summary strategies will address longer histories. Retention expiry is managed asynchronously by AWS. Rollback must restore the prior image, API/UI contracts and IAM configuration through a reviewed runner plan; leave stored memory intact unless cleanup is explicitly approved.
 Local checks: 162 Runtime tests (99.65% coverage), 135 API tests (99.65%), 13 mock tests (100%), 123 shared tests and 34 frontend tests pass. Ruff, Bandit, frontend lint/format/typecheck/build, full backend checks and ARM64 build pass. Terraform validates and three offline plans pass; Checkov reports 268 Terraform passes, zero failures and one existing skip, plus 65 Dockerfile passes. Trivy dependency/image scans and Gitleaks are clean. Mutation reporting leaves six reviewed Runtime equivalents (including the existing Unicode encoder survivor) and two existing API equivalents; no meaningful survivor remains. TFLint passes. Live cloud evidence remains pending approval.
+
+
+## C12 AgentCore Memory as the sole conversation store
+
+Task ID / owner: C12 / Codex
+Status / blocker / next action: Todo; verify the deployed region and SDK/service capabilities under F04, then implement the storage replacement after C04. This is a required delivery milestone before C05, C06 and final C08 acceptance, not optional cleanup.
+Implementation: pending
+Files and contracts to change: UI history and streaming callers; authenticated API history handlers and Runtime ownership/recall adapters; shared identity/generation contracts; Terraform storage, IAM, encryption and environment configuration; service/SDK fixtures and migration tooling. Remove DynamoDB-specific helpers, dependencies where otherwise unused, configuration, IAM access, tests and Terraform resources as each consumer migrates; retain equivalent functional/security tests against AgentCore.
+Acceptance criteria:
+
+- [ ] Verify supported AgentCore APIs and limits for session discovery, metadata, event storage, immutable-event updates, pagination, deletion and retention in the playground region. Prove a working mapping for all archive operations before cutover; do not assume the Strands recall manager alone implements an archive API.
+- [ ] Store server-owned conversation identity, ownership, title, lifecycle and generation metadata in AgentCore Memory. Reject caller/model ownership overrides, cross-user access and obsolete generations at API and direct Runtime boundaries without querying DynamoDB.
+- [ ] Preserve authenticated UI listing, creation, rename, ordered full-turn retrieval, pending/failed/completed state and deletion across Runtime/API replacements. Handle pagination, concurrent updates, duplicate writes and interrupted streams without losing or resurrecting turns. Preserve the existing public UI/API behavior or version a necessary contract change with its callers.
+- [ ] Keep archive-only records and agent context distinct within AgentCore. Verify failed/pending turns and unapproved imported text never enter model recall or long-term extraction; recheck recalled content for safety. Metadata cannot become model instructions or authorization.
+- [ ] Define and display history retention/expiry semantics, configure AgentCore retention to preserve the agreed full history, and test expiry separately from deletion. Demonstrate the chosen policy preserves retained source data; a summary alone does not satisfy history parity.
+- [ ] Implement a bounded, authenticated, resumable and idempotent migration of existing DynamoDB records. After explicit operational approval, reconcile every retained conversation/turn, title, state, identifier and ordering against the source privately; test interruption, malformed records, limits, retries and rollback. Never silently omit data or log its content in public reports.
+- [ ] Cut all UI/API/Runtime reads and writes over to AgentCore, verify ownership and recall while DynamoDB access is disabled, and complete an approved rollback window. Preserve a privately controlled recovery copy only for the agreed migration/rollback period; document costs and cleanup deadline.
+- [ ] After reconciliation and rollback review, remove the DynamoDB table and archive-only encryption resources through an explicitly approved runner Terraform plan. Remove every remaining DynamoDB runtime dependency, permission and configuration reference. Verify AgentCore-only operation and the approved cleanup; a dormant table or permanent dual-write/fallback path does not satisfy completion. Retain encryption resources still used by AgentCore.
+
+Local tests: pending; exercise API/SDK parity, ownership, state transitions, metadata/context separation, expiry, races, migration and rollback without AWS calls. Run the existing applicable gates and mutation reporting before pushing implementation.
+Cloud/integration tests: pending; real authenticated UI parity, Runtime replacement, cross-user/direct-endpoint denial, approved migration reconciliation, rollback and successful operation after DynamoDB retirement.
+Negative/security tests: pending; include forged ownership/generation, metadata injection, recalled-content poisoning, archive-only extraction, missing/duplicate/out-of-order events, service failures, partial migration and conversation deletion/generation races. All storage failures must remain visible and fail closed at authorization/recall boundaries.
+Cost impact and credit eligibility: reprice AgentCore archive/event access, retained history, extraction controls and temporary recovery storage under F02 before approved migration; record the removed DynamoDB costs after retirement.
+Deployment / rollback / cleanup: staged code and Terraform changes with explicit approvals for every AWS modification, data migration and CI write under AGENTS.md. Cutover and retirement are separate approval steps. Review the runner-generated plan before destructive retirement. Do not remove the DynamoDB table, key or recovery copy while any consumer or approved rollback still requires it.
+Remaining work / limitations: all implementation and acceptance evidence pending. This roadmap update changes the target architecture only; C04/PR #7 currently still uses DynamoDB. C05 adds long-term strategies on the replacement store; C06 completes user-wide revocation and physical cleanup, including delayed extraction; C08 completes the common retry/cancellation contracts. Any unsupported archive operation or unsafe retention/migration mapping blocks C12 rather than silently reintroducing a second conversation database.

@@ -45,6 +45,23 @@ jeton absent, expiré, falsifié, d’un autre pool ou client, ou de mauvais typ
 que pour un appel IAM seul. Ces preuves restent à obtenir après un déploiement
 Terraform approuvé ; les tests locaux ne prouvent pas le contrôle natif déployé.
 
+### Stockage des conversations dans AgentCore Memory
+
+La cible obligatoire C12 du [plan de livraison](ROADMAP.md) remplace entièrement
+DynamoDB par AgentCore Memory pour l’historique affiché, les titres et états des
+échanges, la propriété, les générations mémoire et le rappel agent. Le branchement
+DynamoDB de C04 est transitoire. Préserver les opérations de l’interface et séparer
+les enregistrements d’archive du contexte fourni au modèle : une tentative en attente,
+en erreur ou non approuvée ne doit pas alimenter le rappel ni l’extraction.
+
+La livraison exige une politique explicite de rétention de l’historique complet,
+une migration autorisée et reprenable des données conservées, des preuves de
+non-perte et d’isolation, un retour arrière vérifié puis le retrait de la table,
+des permissions et des dépendances DynamoDB. Les sept jours du rappel initial ne
+justifient pas de supprimer silencieusement l’ancien historique. Toutes les
+modifications AWS, la migration et le retrait Terraform restent soumis aux
+approbations d’AGENTS.md. C12 précède C05, C06 et la recette finale de C08.
+
 ### Architecture multi-agents obligatoire
 
 La livraison exige un orchestrateur et deux spécialistes distincts dans un même service AgentCore Runtime, conformément à C10 du [plan de livraison](ROADMAP.md#required-multi-agent-architecture). Un agent unique doté de plusieurs outils ne satisfait pas cette exigence.
