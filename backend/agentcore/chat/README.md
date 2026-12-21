@@ -206,3 +206,39 @@ and safety blocks remain distinct at Runtime.
 The locally tested policy and adapter implementation remains in Verification until
 these native-service checks pass. Group assignment and deployment require their
 applicable approvals.
+
+
+## Owned short-term recall (C04)
+
+The UI saves its pending turn, then sends `{message, conversationId}` to the API.
+The API verifies ownership and sends `{prompt, conversation_id}` to Runtime.
+Runtime derives the actor from the Cognito JWT subject and server-created archive
+`memory_generation`, reads that user's conversation record consistently, and uses
+its UUID as the AgentCore Memory session. A fresh Runtime sandbox is retained for
+every request. Native JWT validation must stay enabled; the application does not
+replace it with payload decoding.
+
+`AGENTCORE_MEMORY_ID` and `CHAT_MEMORY_TABLE` are deployment configuration. Terraform
+creates an encrypted seven-day memory resource. The supported SDK session manager
+loads text history through its client/converter and batches each approved exchange
+as one event. Automatic agent persistence hooks are not registered, so blocked
+output and tool state cannot enter recall. Recalled text passes input safety before
+the model runs. Memory failures withhold generation or the final response.
+
+Calls without `conversation_id` remain stateless. Archive history is not backfilled;
+an old conversation receives its memory generation when next saved. Deleting an
+archive revokes retrieval, and recreating its UUID cannot recover the old generation.
+Physical event deletion and user-wide reset remain C06; long-term and cross-session
+recall remain C05. Current bounds are 100 raw events and 200 KiB recalled UTF-8 text;
+exceeding either stops generation rather than truncating silently. C08 will address
+concurrent requests, cancellation and retry deduplication.
+
+After an approved deployment, use two synthetic users to verify two-turn recall,
+recall after Runtime replacement, denial for a missing/foreign conversation record,
+and isolation after deleting/recreating a conversation UUID. Verify memory-read and
+write outages return sanitized failures, blocked output is not persisted, and managed
+logs omit identities, credentials and message content. These service calls require
+the approvals in AGENTS.md. Local tests use SDK managers and mocked AWS clients.
+
+References: [Strands AgentCore memory integration](https://strandsagents.com/latest/documentation/docs/community/session-managers/agentcore-memory/),
+[AWS encryption requirements](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html).

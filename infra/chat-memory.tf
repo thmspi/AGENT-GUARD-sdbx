@@ -1,12 +1,13 @@
 /*
- * Chat history storage infrastructure.
+ * Chat archive and short-term recall storage.
  *
  * Purpose:
- *   Store chat history in a protected DynamoDB table with customer-managed encryption.
+ *   Store the UI archive and approved agent exchanges with customer-managed encryption.
  *
  * Responsibilities:
  *   - Create the chat history encryption key.
- *   - Configure partitioned storage, recovery, and deletion protection.
+ *   - Configure partitioned archive storage, recovery, and deletion protection.
+ *   - Retain short-term AgentCore Memory events for seven days.
  */
 
 resource "aws_kms_key" "chat_memory" {
@@ -39,4 +40,16 @@ resource "aws_dynamodb_table" "chat_memory" {
     enabled     = true
     kms_key_arn = aws_kms_key.chat_memory.arn
   }
+}
+
+###############################
+# Short-term agent recall
+###############################
+
+# Retain approved exchanges for seven days without long-term extraction strategies.
+resource "aws_bedrockagentcore_memory" "chat" {
+  name                  = replace("${local.name}_chat", "-", "_")
+  description           = "Owned short-term chat exchanges"
+  event_expiry_duration = 7
+  encryption_key_arn    = aws_kms_key.chat_memory.arn
 }

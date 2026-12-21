@@ -11,6 +11,7 @@ Responsibilities:
 import os
 import re
 from functools import lru_cache
+from uuid import uuid4
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
@@ -52,6 +53,22 @@ def list_conversations(user_id):
     return query(user_id, "CONV#")
 
 
+def owns_conversation(user_id, conversation_id):
+    if not valid_id(conversation_id):
+        return False
+    return bool(
+        table()
+        .get_item(
+            Key={
+                "user_partition_key": f"USER#{user_id}",
+                "record_sort_key": f"CONV#{conversation_id}",
+            },
+            ConsistentRead=True,
+        )
+        .get("Item")
+    )
+
+
 def list_turns(user_id, conversation_id):
     if not valid_id(conversation_id):
         raise ValueError("Invalid conversation identifier")
@@ -70,11 +87,12 @@ def save_turn(user_id, conversation, turn):
                         "user_partition_key": user_partition_key,
                         "record_sort_key": f"CONV#{conversation['id']}",
                     },
-                    "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title)",
+                    "UpdateExpression": "SET #id = if_not_exists(#id, :id), #title = if_not_exists(#title, :title), memory_generation = if_not_exists(memory_generation, :generation)",
                     "ExpressionAttributeNames": {"#id": "id", "#title": "title"},
                     "ExpressionAttributeValues": {
                         ":id": conversation["id"],
                         ":title": conversation["title"],
+                        ":generation": str(uuid4()),
                     },
                 }
             },

@@ -15,6 +15,17 @@
 
 mock_provider "aws" {
   alias = "mocked"
+  mock_resource "aws_dynamodb_table" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:dynamodb:eu-west-3:000000000000:table/chat-memory" }
+  }
+  mock_resource "aws_bedrockagentcore_memory" {
+    override_during = plan
+    defaults = {
+      id  = "chat_memory-abcdefghij"
+      arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:memory/chat_memory-abcdefghij"
+    }
+  }
   mock_resource "aws_wafv2_web_acl" {
     override_during = plan
     defaults        = { arn = "arn:aws:wafv2:us-east-1:000000000000:global/webacl/test/test" }
@@ -236,6 +247,19 @@ run "dev_security_boundaries" {
       aws_dynamodb_table.chat_memory.server_side_encryption[0].kms_key_arn == aws_kms_key.chat_memory.arn
     )
     error_message = "Chat history must use protected, recoverable, encrypted storage."
+  }
+
+  # Verify short-term recall retention, encryption and least-privilege access.
+  assert {
+    condition = (
+      aws_bedrockagentcore_memory.chat.event_expiry_duration == 7 &&
+      aws_bedrockagentcore_memory.chat.encryption_key_arn == aws_kms_key.chat_memory.arn &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_MEMORY_ID == aws_bedrockagentcore_memory.chat.id &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.CHAT_MEMORY_TABLE == aws_dynamodb_table.chat_memory.name &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["dynamodb:GetItem"]) && toset(statement.resources) == toset([aws_dynamodb_table.chat_memory.arn])]) &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])])
+    )
+    error_message = "Short-term recall must use seven-day encrypted storage with scoped ownership and event permissions."
   }
 
   # Chat history routes.

@@ -36,7 +36,7 @@ multiple ne donne aucun droit. Les seuls outils actifs sont les deux outils
 synthétiques du tableau ci-dessous. Le service Strands actuel les utilise avec
 une limite de deux appels séquentiels par invocation, avant la séparation des
 rôles prévue en C10. La cible Lambda signée vérifie le nom transmis par Gateway
-et ses arguments. Aucun historique utilisateur ou outil externe n’est accessible.
+et ses arguments. Le rappel court terme C04 charge uniquement les échanges approuvés de la conversation appartenant au sujet Cognito authentifié. L’API et Runtime vérifient chacun la propriété ; le contenu rappelé passe le contrôle de sécurité avant génération. La génération serveur de la conversation empêche la restauration d’un ancien rappel après suppression et recréation de son UUID. Aucun outil externe n’est accessible.
 Un jeton valide peut appeler directement Runtime et Gateway ; la même politique
 s’applique à chaque appel d’outil. X07 doit couvrir ces chemins directs, et
 C04/C08 restent nécessaires pour la propriété des conversations et la mémoire.
@@ -44,6 +44,25 @@ La recette cloud doit vérifier le refus avant toute invocation du modèle pour 
 jeton absent, expiré, falsifié, d’un autre pool ou client, ou de mauvais type, ainsi
 que pour un appel IAM seul. Ces preuves restent à obtenir après un déploiement
 Terraform approuvé ; les tests locaux ne prouvent pas le contrôle natif déployé.
+
+### Stockage des conversations dans AgentCore Memory
+
+L’étape finale de mémoire C06 du [plan de livraison](ROADMAP.md) remplace entièrement
+DynamoDB par AgentCore Memory pour l’historique affiché, les titres et états des
+échanges, la propriété, les générations mémoire et le rappel agent. Le branchement
+DynamoDB de C04 est transitoire. Préserver les opérations de l’interface et séparer
+les enregistrements d’archive du contexte fourni au modèle : une tentative en attente,
+en erreur ou non approuvée ne doit pas alimenter le rappel ni l’extraction.
+
+La livraison exige une politique explicite de rétention de l’historique complet,
+une migration autorisée et reprenable des données conservées, des preuves de
+non-perte et d’isolation, un retour arrière vérifié puis le retrait de la table,
+des permissions et des dépendances DynamoDB. Les sept jours du rappel initial ne
+justifient pas de supprimer silencieusement l’ancien historique. Toutes les
+modifications AWS, la migration et le retrait Terraform restent soumis aux
+approbations d’AGENTS.md. C06 finalise la mémoire après les stratégies de C05 et
+avant la recette finale de C08 ; elle conserve également les exigences de
+suppression, de révocation et de remise à zéro utilisateur.
 
 ### Architecture multi-agents obligatoire
 

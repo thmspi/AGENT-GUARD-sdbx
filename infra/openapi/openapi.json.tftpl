@@ -152,6 +152,11 @@
                   "message"
                 ],
                 "properties": {
+                  "conversationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Owned archived conversation for short-term recall; omitted for stateless calls"
+                  },
                   "message": {
                     "type": "string",
                     "minLength": 1,

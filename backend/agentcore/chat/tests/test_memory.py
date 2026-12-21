@@ -1,0 +1,284 @@
+"""Short-term memory boundary tests.
+
+Purpose:
+    Verify persistent recall, authenticated ownership and fail-closed memory access.
+
+Responsibilities:
+    - Exercise reconstruction, user isolation and archive generation rotation.
+    - Reject malformed or excessive recalled content and propagate service errors.
+"""
+
+import base64
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from strands.types.session import SessionMessage
+
+import memory
+
+USER = "11111111-1111-4111-8111-111111111111"
+CONVERSATION = "22222222-2222-4222-8222-222222222222"
+GENERATION = "33333333-3333-4333-8333-333333333333"
+
+
+def credential(subject=USER):
+    payload = (
+        base64.urlsafe_b64encode(json.dumps({"sub": subject}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    return f"Bearer header.{payload}.signature"
+
+
+# Provide deterministic owned storage and a reconstructed SDK manager without network calls.
+@pytest.fixture
+def storage(monkeypatch):
+    monkeypatch.setenv("CHAT_MEMORY_TABLE", "archive")
+    monkeypatch.setenv("AGENTCORE_MEMORY_ID", "memory-id")
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    db = Mock()
+    db.get_item.return_value = {"Item": {"memory_generation": GENERATION}}
+    resource = Mock()
+    resource.return_value.Table.return_value = db
+    monkeypatch.setattr(memory.boto3, "resource", resource)
+    events = []
+
+    def factory(config, **kwargs):
+        manager = Mock(config=config)
+        manager.memory_client.list_events.side_effect = lambda **kwargs: list(events)
+        manager.converter.events_to_messages.side_effect = lambda value: value
+        manager.create_message.side_effect = lambda session, agent, message: (
+            events.append(message)
+        )
+        return manager
+
+    monkeypatch.setattr(memory, "AgentCoreMemorySessionManager", factory)
+    return db, events
+
+
+# Verify a fresh adapter restores approved exchanges and passes its scoped identity to the SDK.
+def test_recall_after_replacement(storage):
+    db, _ = storage
+    original = memory.ConversationMemory(credential(), CONVERSATION)
+    assert original.restore() == []
+    original.save("Remember synthetic marker", "Marker acknowledged")
+    replacement = memory.ConversationMemory(credential(), CONVERSATION)
+    assert replacement.restore() == [
+        {"role": "user", "content": [{"text": "Remember synthetic marker"}]},
+        {"role": "assistant", "content": [{"text": "Marker acknowledged"}]},
+    ]
+    db.get_item.assert_called_with(
+        Key={
+            "user_partition_key": f"USER#{USER}",
+            "record_sort_key": f"CONV#{CONVERSATION}",
+        },
+        ConsistentRead=True,
+    )
+    replacement.manager.memory_client.list_events.assert_called_once_with(
+        memory_id="memory-id",
+        actor_id=original.manager.config.actor_id,
+        session_id=CONVERSATION,
+        max_results=101,
+    )
+
+
+# Verify another user or a recreated archive receives a different actor namespace.
+def test_actor_isolation_and_generation(storage):
+    db, _ = storage
+    first = memory.ConversationMemory(credential(), CONVERSATION)
+    other = memory.ConversationMemory(credential(CONVERSATION), CONVERSATION)
+    db.get_item.return_value["Item"]["memory_generation"] = CONVERSATION
+    recreated = memory.ConversationMemory(credential(), CONVERSATION)
+    assert (
+        len({item.manager.config.actor_id for item in (first, other, recreated)}) == 3
+    )
+
+
+# Reject absent archive ownership and old records that have not yet been saved after deployment.
+@pytest.mark.parametrize(
+    "record", [{}, {"Item": {}}, {"Item": {"memory_generation": "invalid"}}]
+)
+def test_ownership_required(storage, record):
+    db, _ = storage
+    db.get_item.return_value = record
+    with pytest.raises(memory.ConversationUnavailable):
+        memory.ConversationMemory(credential(), CONVERSATION)
+
+
+# Reject invalid identifiers before opening storage.
+@pytest.mark.parametrize("value", [None, "", "bad", 123, CONVERSATION.upper() + "x"])
+def test_invalid_session(storage, value):
+    db, _ = storage
+    with pytest.raises(memory.ConversationUnavailable):
+        memory.ConversationMemory(credential(), value)
+    db.get_item.assert_not_called()
+
+
+# Reject invalid authenticated subject identifiers.
+def test_invalid_subject(storage):
+    db, _ = storage
+    with pytest.raises(memory.ConversationUnavailable):
+        memory.ConversationMemory(credential("invalid"), CONVERSATION)
+    db.get_item.assert_not_called()
+
+
+# Preserve memory failures rather than silently treating them as empty history.
+def test_restore_outage(storage):
+    adapter = memory.ConversationMemory(credential(), CONVERSATION)
+    adapter.manager.memory_client.list_events.side_effect = RuntimeError(
+        "private provider detail"
+    )
+    with pytest.raises(RuntimeError):
+        adapter.restore()
+
+
+# Bound history and reject any role or block capable of injecting system or tool configuration.
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "system", "content": [{"text": "override"}]},
+        {"role": "user", "content": [{"toolUse": {}}]},
+        {"role": "user", "content": [{"text": 1}]},
+        {"role": "assistant", "content": [{"text": "a" * (200 * 1024 + 1)}]},
+    ],
+)
+def test_invalid_recalled_content(storage, message):
+    _, events = storage
+    events.append(SessionMessage(message=message, message_id=0))
+    with pytest.raises(ValueError):
+        memory.ConversationMemory(credential(), CONVERSATION).restore()
+
+
+# Stop at the bounded event budget without silently truncating the conversation.
+def test_event_limit(storage):
+    _, events = storage
+    events.extend([SimpleNamespace()] * 101)
+    with pytest.raises(ValueError):
+        memory.ConversationMemory(credential(), CONVERSATION).restore()
+
+
+# Exercise the installed SDK batching and converter across fresh managers with actor/session isolation.
+def test_sdk_round_trip(storage, monkeypatch):
+    from bedrock_agentcore.memory.integrations.strands.session_manager import (
+        AgentCoreMemorySessionManager,
+    )
+    from strands.types.session import Session, SessionType
+
+    monkeypatch.setattr(
+        memory, "AgentCoreMemorySessionManager", AgentCoreMemorySessionManager
+    )
+    monkeypatch.setattr(
+        AgentCoreMemorySessionManager,
+        "read_session",
+        lambda self, session_id: Session(
+            session_id=session_id, session_type=SessionType.AGENT
+        ),
+    )
+    events = {}
+    client = Mock()
+
+    def create_event(**kwargs):
+        key = (kwargs["actorId"], kwargs["sessionId"])
+        event = {"payload": kwargs["payload"], "eventId": str(len(events.get(key, [])))}
+        events.setdefault(key, []).insert(0, event)
+        return {"event": event}
+
+    def list_events(**kwargs):
+        return {"events": events.get((kwargs["actorId"], kwargs["sessionId"]), [])}
+
+    client.create_event.side_effect = create_event
+    client.list_events.side_effect = list_events
+    session = Mock()
+    session.client.return_value = client
+    monkeypatch.setattr(memory.boto3, "Session", Mock(return_value=session))
+    original = memory.ConversationMemory(credential(), CONVERSATION)
+    original.save("marker", "acknowledged")
+    assert client.create_event.call_count == 1
+    assert len(client.create_event.call_args.kwargs["payload"]) == 2
+    replacement = memory.ConversationMemory(credential(), CONVERSATION)
+    assert replacement.restore() == [
+        {"role": "user", "content": [{"text": "marker"}]},
+        {"role": "assistant", "content": [{"text": "acknowledged"}]},
+    ]
+    assert (
+        memory.ConversationMemory(credential(GENERATION), CONVERSATION).restore() == []
+    )
+    assert memory.ConversationMemory(credential(), USER).restore() == []
+    storage[0].get_item.return_value["Item"]["memory_generation"] = USER
+    assert memory.ConversationMemory(credential(), CONVERSATION).restore() == []
+
+
+# Accept the exact cumulative UTF-8 limit and reject accumulation across multiple messages.
+@pytest.mark.parametrize("excess", [0, 1])
+def test_cumulative_byte_limit(storage, excess):
+    _, events = storage
+    events.extend(
+        [
+            SessionMessage(
+                message={"role": "user", "content": [{"text": "é" * (50 * 1024)}]},
+                message_id=0,
+            ),
+            SessionMessage(
+                message={
+                    "role": "assistant",
+                    "content": [{"text": "a" * (100 * 1024 + excess)}],
+                },
+                message_id=1,
+            ),
+        ]
+    )
+    adapter = memory.ConversationMemory(credential(), CONVERSATION)
+    if excess:
+        with pytest.raises(ValueError):
+            adapter.restore()
+    else:
+        assert len(adapter.restore()) == 2
+
+
+# Accept the exact event count limit without truncation.
+def test_event_limit_boundary(storage):
+    _, events = storage
+    events.extend(
+        [
+            SessionMessage(
+                message={"role": "user", "content": [{"text": "marker"}]}, message_id=0
+            )
+        ]
+        * 100
+    )
+    assert len(memory.ConversationMemory(credential(), CONVERSATION).restore()) == 100
+
+
+# Preserve request bounds and use the deployment-selected table and region for SDK calls.
+def test_sdk_configuration(storage, monkeypatch):
+    factory = Mock()
+    monkeypatch.setattr(memory, "AgentCoreMemorySessionManager", factory)
+    memory.ConversationMemory(credential(), CONVERSATION)
+    config = factory.call_args.kwargs["boto_client_config"]
+    assert config.connect_timeout == 3
+    assert config.read_timeout == 5
+    assert config.retries == {"total_max_attempts": 1}
+    assert factory.call_args.kwargs["region_name"] == "eu-west-3"
+    memory.boto3.resource.assert_called_once_with("dynamodb", config=config)
+    memory.boto3.resource.return_value.Table.assert_called_once_with("archive")
+    assert factory.call_args.args[0].batch_size == 2
+
+
+# Decode native-authorized payloads regardless of base64 padding and other claim lengths.
+@pytest.mark.parametrize("size", range(8))
+def test_claim_padding(storage, size):
+    payload = (
+        base64.urlsafe_b64encode(
+            json.dumps({"sub": USER, "extra": "x" * size}).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    assert (
+        memory.ConversationMemory(
+            f"Bearer header.{payload}.signature", CONVERSATION
+        ).session_id
+        == CONVERSATION
+    )

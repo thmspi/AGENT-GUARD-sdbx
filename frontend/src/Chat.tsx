@@ -391,7 +391,7 @@ export default function Chat({
       const response = await fetch("/api/v1/chat/messages/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: token },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, conversationId: conversation.id }),
         signal: abort.signal,
       });
       if (response.status === 401) throw new SessionExpired();

@@ -39,6 +39,31 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
+    "memory.xǁConversationMemoryǁ__init____mutmut_14": (
+        '-        base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))',
+        '+        base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
+        "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
+    ),
+    "memory.xǁConversationMemoryǁsave__mutmut_7": (
+        '-            "chat",',
+        "+            None,",
+        "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
+    ),
+    "memory.xǁConversationMemoryǁsave__mutmut_12": (
+        '-            "chat",',
+        '+            "XXchatXX",',
+        "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
+    ),
+    "memory.xǁConversationMemoryǁsave__mutmut_13": (
+        '-            "chat",',
+        '+            "CHAT",',
+        "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
+    ),
+    "memory.xǁConversationMemoryǁsave__mutmut_15": (
+        "-                message_id=index,",
+        "+                message_id=None,",
+        "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",
+    ),
     "protected_tools.x_gateway_call__mutmut_239": (
         "-    return json.dumps(value, ensure_ascii=False)",
         "+    return json.dumps(value, ensure_ascii=None)",

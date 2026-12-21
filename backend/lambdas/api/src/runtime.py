@@ -15,6 +15,7 @@ import os
 import time
 from types import SimpleNamespace
 
+import history
 from http_helpers import request_body, valid_text
 from main import lambda_handler
 from reply import ToolDeniedError, reply
@@ -28,7 +29,7 @@ def frame(name, data):
 def stream_response(event):
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
     try:
-        identity(event)
+        user = identity(event)["id"]
         token = bearer_token(event)
     except UnauthorizedError:
         return (
@@ -44,6 +45,21 @@ def stream_response(event):
             iter([b'{"error":"Invalid message"}']),
         )
     message = body.get("message")
+    conversation_id = body.get("conversationId")
+    if "conversationId" in body:
+        try:
+            if not history.owns_conversation(user, conversation_id):
+                return (
+                    403,
+                    {**headers, "Content-Type": "application/json"},
+                    iter([b'{"error":"Conversation unavailable"}']),
+                )
+        except Exception:  # noqa: BLE001 - sanitize archive failures before streaming
+            return (
+                503,
+                {**headers, "Content-Type": "application/json"},
+                iter([b'{"error":"History unavailable"}']),
+            )
     if not valid_text(message, 48 * 1024):
         return (
             400,
@@ -53,7 +69,11 @@ def stream_response(event):
 
     def events():
         try:
-            for text in reply(message, token):
+            for text in (
+                reply(message, token, conversation_id)
+                if conversation_id is not None
+                else reply(message, token)
+            ):
                 yield frame("delta", {"text": text})
             yield frame("done", {})
         except ToolDeniedError:

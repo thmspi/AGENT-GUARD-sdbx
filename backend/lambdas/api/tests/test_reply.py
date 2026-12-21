@@ -242,3 +242,22 @@ def test_invalid_denial_body(runtime):
     runtime.getresponse.return_value = response(b"invalid", statusCode=403)
     with pytest.raises(ValueError, match="^Runtime response failed$"):
         next(reply.reply("question", "synthetic.jwt.token"))
+
+
+# Carry conversation scope outside the prompt while retaining fresh Runtime sandbox sessions.
+def test_conversation_payload(runtime):
+    runtime.getresponse.return_value = response()
+    conversation = "22222222-2222-4222-8222-222222222222"
+    assert list(reply.reply("Recall", "synthetic.jwt.token", conversation)) == [
+        "Checked answer"
+    ]
+    assert json.loads(runtime.request.call_args.kwargs["body"]) == {
+        "prompt": "Recall",
+        "conversation_id": conversation,
+    }
+    assert (
+        runtime.request.call_args.kwargs["headers"][
+            "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
+        ]
+        != conversation
+    )

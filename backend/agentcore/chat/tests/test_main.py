@@ -84,6 +84,7 @@ def test_success_and_request_isolation(runtime, reason):
         ("Synthetic reply", "OUTPUT"),
     ]
     kwargs = factory.call_args.kwargs
+    assert kwargs["messages"] == []
     assert kwargs["model"] is model.return_value
     assert {tool.tool_name for tool in kwargs["tools"]} == {
         "read_document",
@@ -380,3 +381,118 @@ def test_reply_size_limit(runtime, reply):
         ("Synthetic input", "INPUT"),
         (reply, "OUTPUT"),
     ]
+
+
+# Verify recalled text is checked before generation and only approved exchanges are saved.
+def test_conversation_recall_and_save(runtime, monkeypatch):
+    client, factory, _, _, check = runtime
+    memory = Mock()
+    recalled = [{"role": "user", "content": [{"text": "Synthetic marker"}]}]
+    memory.restore.return_value = recalled
+    constructor = Mock(return_value=memory)
+    monkeypatch.setattr(main, "ConversationMemory", constructor)
+    result = client.post(
+        "/invocations",
+        json={
+            "prompt": "Recall",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert result.status_code == 200
+    assert factory.call_args.kwargs["messages"] == recalled
+    assert check.call_args_list[1].args == (json.dumps(recalled), "INPUT")
+    memory.save.assert_called_once_with("Recall", "Synthetic reply")
+    constructor.assert_called_once_with(
+        "Bearer synthetic.jwt.token", "22222222-2222-4222-8222-222222222222"
+    )
+
+
+# Verify ownership and recall failures stop generation and redact provider details.
+@pytest.mark.parametrize(
+    "failure,status,error",
+    [
+        (main.ConversationUnavailable(), 403, "conversation_unavailable"),
+        (RuntimeError("private detail"), 503, "memory_unavailable"),
+    ],
+)
+def test_memory_setup_failure(runtime, monkeypatch, failure, status, error):
+    client, factory, _, _, _ = runtime
+    monkeypatch.setattr(main, "ConversationMemory", Mock(side_effect=failure))
+    response = client.post(
+        "/invocations",
+        json={
+            "prompt": "Recall",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert response.status_code == status
+    assert response.json() == {"error": error}
+    assert_private_headers(response)
+    factory.assert_not_called()
+
+
+# Verify unsafe recall and failed safety checks neither generate nor save messages.
+@pytest.mark.parametrize(
+    "decision,status", [(Decision.BLOCKED, 403), (Decision.SERVICE_ERROR, 503)]
+)
+def test_unsafe_recall(runtime, monkeypatch, decision, status):
+    client, factory, _, _, check = runtime
+    memory = Mock()
+    memory.restore.return_value = [
+        {"role": "user", "content": [{"text": "Unsafe recalled content"}]}
+    ]
+    monkeypatch.setattr(main, "ConversationMemory", Mock(return_value=memory))
+    check.side_effect = [Decision.ALLOWED, decision]
+    response = client.post(
+        "/invocations",
+        json={
+            "prompt": "Recall",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert response.status_code == status
+    assert_private_headers(response)
+    assert response.json() == {
+        "error": "input_blocked"
+        if decision == Decision.BLOCKED
+        else "safety_unavailable"
+    }
+    factory.assert_not_called()
+    memory.save.assert_not_called()
+
+
+# Verify blocked output never enters memory and storage failures withhold a successful reply.
+@pytest.mark.parametrize("blocked", [True, False])
+def test_memory_save_boundary(runtime, monkeypatch, blocked):
+    client, _, _, _, check = runtime
+    memory = Mock()
+    memory.restore.return_value = []
+    memory.save.side_effect = RuntimeError("private detail")
+    monkeypatch.setattr(main, "ConversationMemory", Mock(return_value=memory))
+    if blocked:
+        check.side_effect = [Decision.ALLOWED, Decision.BLOCKED]
+    response = client.post(
+        "/invocations",
+        json={
+            "prompt": "Recall",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert_private_headers(response)
+    assert response.status_code == (403 if blocked else 503)
+    if blocked:
+        memory.save.assert_not_called()
+    else:
+        assert response.json() == {"error": "memory_unavailable"}
+
+
+# Reject invalid or null conversation scopes before safety or storage access.
+@pytest.mark.parametrize("value", [None, "invalid", 123])
+def test_invalid_conversation_id(runtime, value):
+    client, factory, _, _, check = runtime
+    response = client.post(
+        "/invocations", json={"prompt": "Recall", "conversation_id": value}
+    )
+    assert response.status_code == 400
+    factory.assert_not_called()
+    check.assert_not_called()
