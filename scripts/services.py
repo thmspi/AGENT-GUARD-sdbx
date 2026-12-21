@@ -39,6 +39,11 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
+    "memory.xǁConversationMemoryǁrecall__mutmut_91": (
+        "-    text = json.dumps(records, ensure_ascii=False)",
+        "+    text = json.dumps(records, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
     "memory.xǁConversationMemoryǁ__init____mutmut_14": (
         '-        base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))',
         '+        base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',

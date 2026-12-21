@@ -6,6 +6,7 @@ Purpose:
 Responsibilities:
     - Query chat summaries and turns within the authenticated user partition.
     - Save, rename, and delete conversation records.
+    - Initialize immutable server-owned conversation and user memory generations.
 """
 
 import os
@@ -80,6 +81,17 @@ def save_turn(user_id, conversation, turn):
     user_partition_key = f"USER#{user_id}"
     db.meta.client.transact_write_items(
         TransactItems=[
+            {
+                "Update": {
+                    "TableName": db.name,
+                    "Key": {
+                        "user_partition_key": user_partition_key,
+                        "record_sort_key": "MEMORY#PROFILE",
+                    },
+                    "UpdateExpression": "SET memory_generation = if_not_exists(memory_generation, :generation)",
+                    "ExpressionAttributeValues": {":generation": str(uuid4())},
+                }
+            },
             {
                 "Update": {
                     "TableName": db.name,

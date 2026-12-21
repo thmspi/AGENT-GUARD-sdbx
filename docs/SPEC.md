@@ -64,6 +64,20 @@ approbations d’AGENTS.md. C06 finalise la mémoire après les stratégies de C
 avant la recette finale de C08 ; elle conserve également les exigences de
 suppression, de révocation et de remise à zéro utilisateur.
 
+### Stratégies de mémoire longue (C05)
+
+Les échanges approuvés alimentent une ressource AgentCore distincte du rappel court
+C04. Trois stratégies natives extraient les faits, les préférences et les résumés.
+Les faits et préférences sont partagés entre les conversations du même utilisateur
+et de la même génération serveur ; les résumés restent limités à la génération de
+la conversation. Les archives existantes ne sont pas importées automatiquement.
+Les résultats sont des données non fiables, bornées et soumises au contrôle de
+sécurité avant toute génération. Une panne de lecture bloque la requête ; un résultat
+vide ne prouve pas que l’extraction asynchrone est terminée. Les événements sources
+expirent après sept jours ; les enregistrements extraits nécessitent leur propre
+cycle de suppression. La rotation utilisateur, la suppression physique et le
+remplacement complet de DynamoDB restent dans C06.
+
 ### Architecture multi-agents obligatoire
 
 La livraison exige un orchestrateur et deux spécialistes distincts dans un même service AgentCore Runtime, conformément à C10 du [plan de livraison](ROADMAP.md#required-multi-agent-architecture). Un agent unique doté de plusieurs outils ne satisfait pas cette exigence.

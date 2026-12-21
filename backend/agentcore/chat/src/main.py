@@ -103,6 +103,7 @@ async def invoke(request):
                 ConversationMemory, credential, conversation_id
             )
             messages = await run_in_threadpool(memory.restore)
+            messages = await run_in_threadpool(memory.recall, prompt) + messages
             if messages:
                 recalled = await run_in_threadpool(check, json.dumps(messages), "INPUT")
                 if recalled != Decision.ALLOWED:

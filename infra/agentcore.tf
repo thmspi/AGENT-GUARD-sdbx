@@ -170,6 +170,10 @@ data "aws_iam_policy_document" "chat_runtime" {
     resources = [aws_bedrockagentcore_memory.chat.arn]
   }
   statement {
+    actions   = ["bedrock-agentcore:CreateEvent", "bedrock-agentcore:RetrieveMemoryRecords"]
+    resources = [aws_bedrockagentcore_memory.long_term.arn]
+  }
+  statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
     resources = [local.chat_logs_arn, "${local.chat_logs_arn}:*"]
   }
@@ -220,12 +224,14 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     server_protocol = "HTTP"
   }
   environment_variables = {
-    BEDROCK_INFERENCE_PROFILE_ARN = aws_bedrock_inference_profile.chat.arn
-    BEDROCK_GUARDRAIL_ID          = aws_bedrock_guardrail.chat.guardrail_id
-    BEDROCK_GUARDRAIL_VERSION     = aws_bedrock_guardrail_version.chat.version
-    AGENTCORE_TOOLS_URL           = aws_bedrockagentcore_gateway.tools.gateway_url
-    AGENTCORE_MEMORY_ID           = aws_bedrockagentcore_memory.chat.id
-    CHAT_MEMORY_TABLE             = aws_dynamodb_table.chat_memory.name
+    BEDROCK_INFERENCE_PROFILE_ARN  = aws_bedrock_inference_profile.chat.arn
+    BEDROCK_GUARDRAIL_ID           = aws_bedrock_guardrail.chat.guardrail_id
+    BEDROCK_GUARDRAIL_VERSION      = aws_bedrock_guardrail_version.chat.version
+    AGENTCORE_TOOLS_URL            = aws_bedrockagentcore_gateway.tools.gateway_url
+    AGENTCORE_MEMORY_ID            = aws_bedrockagentcore_memory.chat.id
+    AGENTCORE_LONG_TERM_MEMORY_ID  = aws_bedrockagentcore_memory.long_term.id
+    AGENTCORE_LONG_TERM_STRATEGIES = jsonencode({ for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id })
+    CHAT_MEMORY_TABLE              = aws_dynamodb_table.chat_memory.name
   }
   depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
 }
