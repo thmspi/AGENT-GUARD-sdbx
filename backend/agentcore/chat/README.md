@@ -168,7 +168,9 @@ The Lambda uses Gateway's tool-name metadata and validates the exact argument ma
 The Gateway service role is scoped to the tools encryption key because
 Gateway creation uses an assumed service-role session for KMS operations.
 Grant creation is limited to encryption-context-constrained decrypt and
-data-key generation grants.
+data-key generation grants. Terraform waits 90 seconds after Gateway role or
+policy changes before creating or updating the Gateway. The AWS provider does
+not retry a KMS encryption authorization error during Gateway creation.
 No file, network, database or user-owned data is read by the target.
 
 | Cognito group (exactly one) | `read_document(doc-a)` | `read_document(doc-b)` | `list_demo_catalog()` |

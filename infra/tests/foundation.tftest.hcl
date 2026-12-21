@@ -345,6 +345,12 @@ run "dev_security_boundaries" {
     error_message = "The Gateway must invoke only the signed synthetic Lambda with the two specified tools."
   }
 
+  # Give IAM policy changes time to propagate before Gateway creation.
+  assert {
+    condition     = time_sleep.tools_gateway_iam_propagation.create_duration == "90s"
+    error_message = "Gateway creation needs the bounded IAM propagation delay."
+  }
+
   # Gateway role can encrypt using its own key even when KMS receives a direct assumed-role call.
   assert {
     condition = (

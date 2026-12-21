@@ -122,6 +122,15 @@ resource "aws_iam_role_policy" "tools_gateway" {
   policy = data.aws_iam_policy_document.tools_gateway.json
 }
 
+# Gateway encryption authorization is not retried by AWS provider 6.74.0.
+resource "time_sleep" "tools_gateway_iam_propagation" {
+  create_duration = "90s"
+  depends_on      = [aws_iam_role_policy.tools_gateway]
+  lifecycle {
+    replace_triggered_by = [aws_iam_role.tools_gateway, aws_iam_role_policy.tools_gateway]
+  }
+}
+
 ###############################
 # Authenticated MCP Gateway and target
 ###############################
@@ -153,7 +162,7 @@ resource "aws_bedrockagentcore_gateway" "tools" {
     arn  = aws_bedrockagentcore_policy_engine.tools.policy_engine_arn
     mode = "ENFORCE"
   }
-  depends_on = [aws_iam_role_policy.tools_gateway]
+  depends_on = [time_sleep.tools_gateway_iam_propagation]
 }
 
 # Expose only the two read-only synthetic tools through the signed function.
