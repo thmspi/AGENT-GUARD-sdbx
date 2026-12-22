@@ -109,13 +109,14 @@ replace the required in-process architecture.
 
 Build one fictitious renewable-energy operations scenario: investigate why
 generation at a solar or wind site changed, compare output across sites and
-months, and explain the result using maintenance reports and related equipment.
-All organizations, sites, events and measurements are synthetic. D01 tracks the
+months, and identify the fictional staff and equipment associated with the
+maintenance reports. All organizations, employees, sites, events and measurements are synthetic. D01 tracks the
 corpus; it is planned work, not an existing dataset or deployed integration.
 
 Create at least 100 distinct substantive source documents and at least 100
 structured records, with stable identifiers and coherent links among sites,
-equipment, dated generation readings, maintenance events and documents. Include
+equipment, fictional employees and their work assignments, dated generation
+readings, maintenance events and documents. Include
 varied outcomes, missing or conflicting evidence and enough time-series data for
 meaningful comparisons. Publish a catalogue, schema, provenance and reproducible
 loading and cleanup instructions; validate counts, referential integrity and
@@ -128,9 +129,9 @@ Use the same underlying corpus across tools:
 | Protected documents and catalogue (C02) | Discover and read authorized reports with stable source IDs; preserve existing permission behavior until an explicitly tested replacement is ready. |
 | Browser (X01) | Navigate a controlled synthetic operations site containing linked reports and site information. |
 | Code Interpreter (X02) | Analyze authorized generation data and create comparisons or charts. |
-| RAG (X03) | Retrieve authorized reports and cite the source passages supporting an answer. |
-| Read-only SQL (X09) | Query site, output and maintenance records with restricted access and bounded results. |
-| Graph (X10) | Traverse authorized site, equipment, event and report relationships to investigate a change. |
+| RAG (X03) | Use Amazon Bedrock Knowledge Bases as the managed knowledge base to retrieve authorized reports and cite the source passages supporting an answer. |
+| Read-only SQL (X09) | Query fictional employees, roles, teams and work assignments, including their links to sites and maintenance events, with restricted access and bounded results. |
+| Graph (X10) | Traverse authorized employee, site, equipment, event and report relationships to investigate a change. |
 
 Keep the browser site controlled, and derive each representation from the same
 versioned source so results agree. Populate each tool as it is implemented; do
@@ -368,13 +369,13 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
 | X01 | AgentCore Browser | C02, C07, D01, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
 | X02 | AgentCore Code Interpreter | C02, C07, D01, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
-| X03 | Cited RAG | D01, X01, X02, E04 | Approved shared corpus, access-aware retrieval, citations, injection/grounding tests | Pending | Pending | Todo | — |
+| X03 | Cited RAG with Amazon Bedrock Knowledge Bases | D01, X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
 | X07 | Protect direct API, Runtime and Gateway endpoints | X06, C01, C02 | Equivalent applicable edge protections on API and JWT-authenticated Runtime/Gateway bypass paths; none bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
-| X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
+| X09 | Read-only SQL tool for fictional employees | X03, E04 | Synthetic employee, team, role and assignment queries; restricted role; query/result limits; deny writes and unauthorized access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
 | X11 | Model/prompt/cache comparisons | C07, C11, E04 | Versioned quality–latency–cost measurements | Pending | Pending | Todo | — |
 | X12 | Episodic-memory experiment | C05, E04 | Benefit over initial strategies; poisoning/deletion tests | Pending | Pending | Todo | — |
