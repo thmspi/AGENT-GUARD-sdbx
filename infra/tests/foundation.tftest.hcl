@@ -620,8 +620,7 @@ run "playground_isolation" {
   command   = plan
   providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
   variables {
-    environment       = "playground"
-    e2e_plan_role_arn = "arn:aws:iam::000000000000:role/terraform-plan"
+    environment = "playground"
   }
 
   # Keep resource names and stage separate from existing environments.
@@ -640,16 +639,6 @@ run "playground_isolation" {
       random_password.e2e[profile].length == 32
     ])
     error_message = "Playground needs three separate synthetic reader/evaluator pairs with generated, encrypted credentials."
-  }
-
-  # Limit the planning identity to decryption of the six synthetic parameters via SSM.
-  assert {
-    condition = anytrue([for statement in jsondecode(data.aws_iam_policy_document.e2e[0].json).Statement : try(
-      statement.Sid == "ReadSyntheticCredentialsViaSSM" && statement.Action == "kms:Decrypt" &&
-      statement.Principal.AWS == var.e2e_plan_role_arn &&
-      length(statement.Condition.StringEquals["kms:EncryptionContext:PARAMETER_ARN"]) == 6 &&
-    statement.Condition.StringEquals["kms:ViaService"] == "ssm.eu-west-3.amazonaws.com", false)])
-    error_message = "The automatic acceptance reader must only decrypt the dedicated SSM credentials."
   }
 
   # Preserve the existing account-level logging owner.

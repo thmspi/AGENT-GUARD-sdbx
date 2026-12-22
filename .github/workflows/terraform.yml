@@ -40,7 +40,6 @@ jobs:
       TARGET: ${{ inputs.target }}
       TF_IN_AUTOMATION: 'true'
       ALWAYS_BUILD: ${{ vars.ALWAYS_BUILD }}
-      TF_VAR_e2e_plan_role_arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
     steps:
       - name: Check plan encryption secret
         env:

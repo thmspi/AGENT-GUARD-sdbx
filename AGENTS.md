@@ -79,7 +79,8 @@ Use the [pull request template](.github/pull_request_template.md) and replace it
 
 ## Terraform and AWS access
 
-- Manage infrastructure through Terraform code. Run Terraform operations that can change infrastructure or Terraform state only on a GitHub Actions runner, after explicit manual approval. This includes apply, destroy, import, and state changes. The restriction applies to the local terminal, scripts, MCP tools, and any other execution path. Never make direct infrastructure changes outside Terraform.
+- Manage infrastructure through Terraform code. Run Terraform operations that can change infrastructure or Terraform state only on a GitHub Actions runner, after explicit manual approval. This includes apply, destroy, import, and state changes. The restriction applies to the local terminal, scripts, MCP tools, and any other execution path. Never make direct application infrastructure changes outside Terraform.
+- Maintain operational IAM policies for existing GitHub Actions planning and deployment roles directly in AWS, with explicit manual approval for each policy change. Application resources and their IAM policies remain Terraform-managed.
 - Edit Terraform files locally and run non-mutating checks such as `terraform fmt -check`, `terraform validate`, and static scans. Local plans may use read-only access if they leave remote state and backend locks untouched. Review the runner-generated plan before approving an apply.
 - Read-only AWS operations are permitted without asking the user. Every AWS operation that modifies resources, data, permissions, or configuration requires explicit manual approval for that operation. Approval does not override the runner requirement for Terraform.
 

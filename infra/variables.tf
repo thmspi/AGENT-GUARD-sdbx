@@ -21,13 +21,3 @@ variable "region" {
   type    = string
   default = "eu-west-3"
 }
-
-
-variable "e2e_plan_role_arn" {
-  type    = string
-  default = null
-  validation {
-    condition     = var.environment != "playground" || can(regex("^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$", var.e2e_plan_role_arn))
-    error_message = "Playground requires the existing read-only Terraform planning role ARN."
-  }
-}
