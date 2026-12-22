@@ -31,9 +31,9 @@ SCANNER = "aquasec/trivy:0.76.2"
 REVIEWED_API_DIAGNOSTICS = (
     ("archive_records.x_actor", 4, '        raise ValueError("Missing user identity")'),
     (
-        "archive_records.x_sessions",
-        21,
-        '                raise ValueError("Unexpected archive actor")',
+        "archive_records.x_actor_sessions",
+        19,
+        '                    raise ValueError("Unexpected memory actor")',
     ),
     (
         "archive_records.x_events",
