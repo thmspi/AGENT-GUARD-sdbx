@@ -272,7 +272,8 @@ run "dev_security_boundaries" {
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_MEMORY_ID == aws_bedrockagentcore_memory.chat.id &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_ARCHIVE_MEMORY_ID == aws_bedrockagentcore_memory.archive.id &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:ListMemoryRecords"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.archive.arn])]) &&
-      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])])
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])]) &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]) && toset(statement.resources) == toset([aws_kms_key.chat_memory.arn])])
     )
     error_message = "Short-term recall must use seven-day encrypted storage with scoped ownership and event permissions."
   }

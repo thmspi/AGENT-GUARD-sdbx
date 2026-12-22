@@ -158,7 +158,7 @@ data "aws_iam_policy_document" "chat_runtime" {
     resources = [aws_kms_key.chat_images.arn]
   }
   statement {
-    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+    actions   = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
     resources = [aws_kms_key.chat_memory.arn]
   }
   statement {

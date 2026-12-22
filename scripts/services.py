@@ -203,6 +203,11 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
+    "main.x_invoke__mutmut_163": (
+        "-                                    + json.dumps(records, ensure_ascii=False)",
+        "+                                    + json.dumps(records, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
     "archive_scope.x_resolve__mutmut_8": (
         "-    retained = False",
         "+    retained = None",

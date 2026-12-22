@@ -303,3 +303,6 @@ tfplan-*.binary
 
 # Local runner configuration reference
 /.local/runner-config/
+
+# Playwright test artifacts
+.playwright/
