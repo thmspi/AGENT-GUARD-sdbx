@@ -87,7 +87,7 @@ async function reply(
   });
   const frames = await streamFrames(page);
   const errorCode = frames?.match(
-    /"code":\s*"(tool_denied|input_blocked|output_blocked|safety_unavailable|conversation_unavailable|memory_unavailable|generation_unavailable)"/,
+    /"code":\s*"(configuration_unavailable|tool_denied|input_blocked|output_blocked|safety_unavailable|conversation_unavailable|memory_unavailable|generation_unavailable)"/,
   )?.[1];
   expect(
     Boolean(frames?.includes(`event: ${outcome}`)),

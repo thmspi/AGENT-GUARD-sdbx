@@ -359,6 +359,11 @@ No stale fallback is used. Cache and rollout assignment are per Runtime process,
 not per user. An in-flight invocation keeps its original snapshot across updates.
 See the [AWS polling contract](https://docs.aws.amazon.com/appconfig/2019-10-09/APIReference/API_appconfigdata_GetLatestConfiguration.html).
 
+The approved runner polls the exact AppConfig deployment until `COMPLETE`,
+including the final bake, before advancing the live Runtime endpoint. Rollback,
+unknown state, service failure or a 30-minute deadline stops the apply before
+endpoint promotion. Creating an AppConfig deployment alone is not readiness.
+
 Terraform manages the encrypted hosted version and JSON validator, read-only
 Runtime permissions, a five-minute linear rollout (20 percent per minute), and
 a ten-minute final bake. A CloudWatch alarm monitors sanitized configuration,
@@ -394,3 +399,21 @@ C07 remains open for deployed gradual-rollout/rollback evidence and the schema
 extensions required alongside C10 orchestration, C11 managed prompts, E02/E03
 experiment sampling and X05 safety-provider switching. Unsupported future
 capabilities are rejected until their execution paths are implemented and tested.
+
+
+### AppConfig rollout incident (2026-12-22)
+
+The first schema-2 deployment returned from Terraform resource creation while
+AppConfig was still delivering configuration gradually. The live endpoint became
+ready at 18:33:58 UTC, before rollout completed; first-version clients could
+receive no configuration. The failure alarm rolled the configuration back at
+18:35:28 UTC. The live acceptance run recorded eight failures and two passes.
+The correction gates endpoint promotion on actual AppConfig `COMPLETE`, not
+resource creation, and preserves a typed `configuration_unavailable` API error.
+
+This change does not restore an already broken endpoint remotely. Recovery needs
+a separately reviewed runner plan. If the current configuration failure alarm is
+still active, restore the prior working Runtime/configuration through an approved
+runner rollback and verify alarm health before deploying the correction. Do not
+bypass the alarm or approve the superseded plan. Live E2E acceptance must pass
+after the corrective approved apply before claiming recovery.

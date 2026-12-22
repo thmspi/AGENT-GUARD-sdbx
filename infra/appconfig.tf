@@ -155,6 +155,7 @@ resource "aws_appconfig_deployment_strategy" "chat" {
 
 # Apply configuration only through the same reviewed runner plan as the Runtime.
 resource "aws_appconfig_deployment" "chat" {
+  description              = "Schema-2 capabilities with successful rollout readiness gate"
   application_id           = aws_appconfig_application.chat.id
   environment_id           = aws_appconfig_environment.chat.environment_id
   configuration_profile_id = aws_appconfig_configuration_profile.chat.configuration_profile_id
@@ -162,4 +163,18 @@ resource "aws_appconfig_deployment" "chat" {
   deployment_strategy_id   = aws_appconfig_deployment_strategy.chat.id
   kms_key_identifier       = aws_kms_key.chat_images.arn
   depends_on               = [aws_cloudwatch_log_metric_filter.chat_config_failure]
+}
+
+
+# AppConfig creation returns immediately; require rollout and bake success before promotion.
+resource "terraform_data" "chat_config_ready" {
+  triggers_replace = [aws_appconfig_deployment.chat.id]
+  provisioner "local-exec" {
+    command = "python3 ../scripts/wait_appconfig.py"
+    environment = {
+      APPCONFIG_APPLICATION_ID    = aws_appconfig_application.chat.id
+      APPCONFIG_ENVIRONMENT_ID    = aws_appconfig_environment.chat.environment_id
+      APPCONFIG_DEPLOYMENT_NUMBER = tostring(aws_appconfig_deployment.chat.deployment_number)
+    }
+  }
 }

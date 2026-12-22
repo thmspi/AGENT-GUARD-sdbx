@@ -248,5 +248,5 @@ resource "aws_bedrockagentcore_agent_runtime_endpoint" "chat" {
   name                  = "live"
   agent_runtime_id      = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_id
   agent_runtime_version = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
-  depends_on            = [aws_cloudwatch_log_group.chat_runtime, aws_appconfig_deployment.chat]
+  depends_on            = [aws_cloudwatch_log_group.chat_runtime, terraform_data.chat_config_ready]
 }
