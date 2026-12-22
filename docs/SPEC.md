@@ -93,6 +93,10 @@ La livraison exige un orchestrateur et deux spécialistes distincts dans un mêm
 | Spécialiste recherche | Consulter les documents et le catalogue synthétiques autorisés, avec leurs références ; utiliser Browser et RAG lors de leur livraison. | Outils de recherche autorisés à la fois pour l’utilisateur authentifié et pour ce rôle. |
 | Spécialiste analyse | Analyser et comparer les éléments transmis ; utiliser Code Interpreter, SQL en lecture seule et le graphe lors de leur livraison. | Outils d’analyse autorisés à la fois pour l’utilisateur authentifié et pour ce rôle. |
 
+Le cas d’usage commun prévu est une investigation sur la variation de production d’un parc fictif solaire et éolien. Le corpus D01 comprendra au moins 100 documents substantiels et 100 enregistrements structurés reliés entre sites, équipements, mesures et événements de maintenance. Les documents et le catalogue, Browser, Code Interpreter, RAG, SQL et le graphe utiliseront des vues cohérentes de ce corpus, selon les exigences du [plan de livraison](ROADMAP.md#shared-synthetic-investigation-use-case). Ce corpus et ses intégrations restent à réaliser.
+
+Les instructions système publiées seront adaptées à ce scénario et aux outils autorisés de chaque rôle : orchestration et synthèse pour l’orchestrateur, recherche avec citations pour le spécialiste recherche, analyses bornées et hypothèses explicites pour le spécialiste analyse. Les données récupérées restent non fiables ; les agents signalent les preuves indisponibles ou refusées sans inventer de sources ni contourner les permissions.
+
 La composition, les instructions, les modèles, les listes d’outils et les schémas de transmission sont versionnés et figés pour une invocation. L’exécution initiale est séquentielle, avec au plus un appel par spécialiste et sans délégation récursive. Les limites validées portent sur l’ensemble de la requête : appels de modèles, de sécurité et d’outils, tokens, tentatives, durée et concurrence, synthèse finale comprise. L’épuisement du budget et l’annulation empêchent les appels suivants.
 
 La gestion des prompts dans Amazon Bedrock Prompt Management est obligatoire
