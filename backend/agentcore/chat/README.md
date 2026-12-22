@@ -417,3 +417,32 @@ still active, restore the prior working Runtime/configuration through an approve
 runner rollback and verify alarm health before deploying the correction. Do not
 bypass the alarm or approve the superseded plan. Live E2E acceptance must pass
 after the corrective approved apply before claiming recovery.
+
+
+### Shard-1 cleanup and model-tool regressions
+
+The next approved run (51140451896) passed shards 2 and 3, but shard 1 exposed
+synchronous cleanup HTTP 504 responses and model tool-denied errors. Physical
+cleanup now runs in a private Lambda worker after immediate revocation. The API
+returns a job ID; the authenticated `cleanup_status` history action reads only
+that user's job. Worker mode is selected through deployment configuration,
+accepts UUID subject/job pairs only and sanitizes failures while still raising
+for Lambda retries. Jobs never enter model recall or extraction, and are omitted
+from visible conversation history.
+
+The worker reuses the signed API artifact, has one reserved execution slot and a
+900-second timeout, permits two retries within a one-hour event age, and retains
+exhausted jobs for 14 days in a customer-key-encrypted private SQS queue. User
+subjects and job payloads are not logged or traced. Replay or cleanup of this
+queue requires separate operation approval. Failed jobs stay pending; another
+cleanup action retries physical removal without restoring revoked recall.
+
+Live acceptance resets each synthetic account's memory namespace before the
+scenario and waits up to 15 minutes per account for confirmed physical cleanup
+at teardown. Queued work alone does not pass cleanup acceptance. This extends
+acceptance runtime and adds worker invocations, status reads and failure-queue
+storage; include those bounds in deployment approval. The model-facing document
+schema now enumerates doc-a/doc-b, while runtime validation and Gateway/Cedar
+authorization remain enforced. The accounts' reader/evaluator group assignments
+were verified read-only. Another approved deployment and live run are required
+to establish that the timeout and model failures are resolved.

@@ -143,7 +143,7 @@ REVIEWED_API_DIAGNOSTICS = (
     ),
     (
         "history.x_write_history",
-        47,
+        51,
         '        raise ValueError("Invalid history action")',
     ),
 )
@@ -170,8 +170,13 @@ def reviewed_api_diagnostics():
 
 
 EQUIVALENT_API_MUTATIONS = {
+    "history.x_revoke_conversation__mutmut_17": (
+        '-        put_conversation(user_id, item, "delete", {}, key="delete")',
+        '+        put_conversation(user_id, item, "delete", None, key="delete")',
+        "Tombstone payloads are never read; revocation and cleanup scope use validated metadata only.",
+    ),
     **reviewed_api_diagnostics(),
-    "http_helpers.x_history_request__mutmut_100": (
+    "http_helpers.x_history_request__mutmut_117": (
         '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",

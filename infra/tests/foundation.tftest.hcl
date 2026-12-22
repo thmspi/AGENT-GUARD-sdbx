@@ -17,6 +17,10 @@ mock_provider "random" {}
 
 mock_provider "aws" {
   alias = "mocked"
+  mock_resource "aws_sqs_queue" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:sqs:eu-west-3:000000000000:cleanup-failed" }
+  }
   mock_resource "aws_appconfig_application" {
     override_during = plan
     defaults = {
@@ -253,6 +257,24 @@ run "dev_security_boundaries" {
   ###############################
   # Identity and runtime
   ###############################
+
+  # Physical cleanup is private, serialized, retry-bounded and retains failures encrypted.
+  assert {
+    condition = (
+      aws_lambda_function.cleanup.reserved_concurrent_executions == 1 &&
+      aws_lambda_function.cleanup.timeout == 900 &&
+      aws_lambda_function.cleanup.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
+      aws_lambda_function.cleanup.environment[0].variables.CLEANUP_WORKER == "true" &&
+      aws_lambda_function.cleanup.environment[0].variables.POWERTOOLS_LOGGER_LOG_EVENT == "false" &&
+      aws_lambda_function_event_invoke_config.cleanup.maximum_retry_attempts == 2 &&
+      aws_lambda_function_event_invoke_config.cleanup.maximum_event_age_in_seconds == 3600 &&
+      aws_lambda_function.cleanup.dead_letter_config[0].target_arn == aws_sqs_queue.cleanup_failed.arn &&
+      aws_sqs_queue.cleanup_failed.kms_master_key_id == aws_kms_key.chat_memory.arn &&
+      toset(data.aws_iam_policy_document.stream_history.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
+      toset(data.aws_iam_policy_document.stream_history.statement[0].resources) == toset(["arn:aws:lambda:eu-west-3:000000000000:function:agent-guard-dev-cleanup"])
+    )
+    error_message = "Cleanup must use a signed private worker with scoped invocation and an encrypted failure queue."
+  }
 
   # Authentication.
   assert {

@@ -53,6 +53,12 @@ def history_request(event):
     if not value:
         return None
     action = value.get("action")
+    if action == "cleanup_status":
+        return (
+            value
+            if set(value) == {"action", "jobId"} and history.valid_id(value["jobId"])
+            else None
+        )
     if action in ("forget", "cleanup"):
         return {"action": action} if set(value) == {"action"} else None
     if action in ("delete", "rename"):

@@ -442,3 +442,11 @@ def test_wrong_media_type(transport, media):
     response.getheader.return_value = media
     with pytest.raises(ValueError, match="^Gateway response failed$"):
         tools.gateway_call(TOKEN, "list_demo_catalog", {})
+
+
+# Constrain model-generated document identifiers to the same corpus enforced at execution.
+def test_document_schema_enum():
+    read, _ = tools.ProtectedTools(TOKEN).tools()
+    assert read.tool_spec["inputSchema"]["json"]["properties"]["document_id"][
+        "enum"
+    ] == ["doc-a", "doc-b"]

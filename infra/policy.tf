@@ -100,6 +100,19 @@ data "aws_iam_policy_document" "stream_history" {
   provider = aws.policy
 
   statement {
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:${data.aws_partition.current.partition}:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${local.name}-cleanup"]
+  }
+  statement {
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.cleanup_failed.arn]
+  }
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.cleanup.arn}:*"]
+  }
+
+  statement {
     effect = "Allow"
     actions = [
       "bedrock-agentcore:ListSessions",

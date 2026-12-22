@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from contextlib import closing
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -213,7 +214,7 @@ class ProtectedTools:
 
     def tools(self):
         @tool
-        async def read_document(document_id: str) -> str:
+        async def read_document(document_id: Literal["doc-a", "doc-b"]) -> str:
             """Read an authorized synthetic document with its source ID (doc-a or doc-b)."""
             return await run_in_threadpool(
                 self.call, "read_document", {"document_id": document_id}

@@ -166,9 +166,9 @@ resource "aws_lambda_function" "app" {
       POWERTOOLS_LOGGER_LOG_EVENT        = "false"
       POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
       POWERTOOLS_TRACER_CAPTURE_ERROR    = "false"
-    }, each.key == "api" ? { AGENTCORE_RUNTIME_HOST = "bedrock-agentcore.${var.region}.${data.aws_partition.current.dns_suffix}", AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, AGENTCORE_ARCHIVE_MEMORY_ID = aws_bedrockagentcore_memory.archive.id, AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.chat.id, AGENTCORE_LONG_TERM_MEMORY_ID = aws_bedrockagentcore_memory.long_term.id } : {})
+    }, each.key == "api" ? { CLEANUP_FUNCTION_ARN = "arn:${data.aws_partition.current.partition}:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${local.name}-cleanup", AGENTCORE_RUNTIME_HOST = "bedrock-agentcore.${var.region}.${data.aws_partition.current.dns_suffix}", AGENTCORE_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_arn, AGENTCORE_RUNTIME_ENDPOINT = aws_bedrockagentcore_agent_runtime_endpoint.chat.name, AGENTCORE_ARCHIVE_MEMORY_ID = aws_bedrockagentcore_memory.archive.id, AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.chat.id, AGENTCORE_LONG_TERM_MEMORY_ID = aws_bedrockagentcore_memory.long_term.id } : {})
   }
-  depends_on = [aws_iam_role_policy.lambda, aws_cloudwatch_log_group.chat_runtime]
+  depends_on = [aws_iam_role_policy.lambda, aws_cloudwatch_log_group.chat_runtime, aws_lambda_function.cleanup, aws_lambda_function_event_invoke_config.cleanup]
 }
 
 # Deploy the mock target separately to avoid a dependency cycle with Runtime and Gateway.
@@ -259,4 +259,61 @@ resource "aws_cloudwatch_metric_alarm" "lambda" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   dimensions          = { FunctionName = each.value[0] == "api" ? aws_lambda_function.app["api"].function_name : aws_lambda_function.mock.function_name }
+}
+
+
+###############################
+# Private memory cleanup worker
+###############################
+
+# Retain failed jobs privately for inspection and explicitly approved replay.
+resource "aws_sqs_queue" "cleanup_failed" {
+  name                      = "${local.name}-cleanup-failed"
+  kms_master_key_id         = aws_kms_key.chat_memory.arn
+  message_retention_seconds = 1209600
+}
+
+# Keep worker diagnostics encrypted without logging event subjects.
+resource "aws_cloudwatch_log_group" "cleanup" {
+  name              = "/aws/lambda/${local.name}-cleanup"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.logs.arn
+}
+
+# Reuse the signed API artifact in an isolated, serialized cleanup execution mode.
+resource "aws_lambda_function" "cleanup" {
+  function_name                  = "${local.name}-cleanup"
+  role                           = aws_iam_role.lambda["api"].arn
+  runtime                        = local.functions.api.runtime
+  handler                        = local.functions.api.handler
+  timeout                        = 900
+  memory_size                    = 256
+  architectures                  = ["arm64"]
+  reserved_concurrent_executions = 1
+  s3_bucket                      = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].bucket
+  s3_key                         = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].key
+  source_code_hash               = filebase64sha256("${path.module}/../artifacts/api.zip")
+  code_signing_config_arn        = aws_lambda_code_signing_config.app.arn
+  kms_key_arn                    = aws_kms_key.logs.arn
+  tracing_config { mode = "Active" }
+  dead_letter_config { target_arn = aws_sqs_queue.cleanup_failed.arn }
+  environment {
+    variables = {
+      CLEANUP_WORKER                     = "true"
+      POWERTOOLS_LOGGER_LOG_EVENT        = "false"
+      POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
+      POWERTOOLS_TRACER_CAPTURE_ERROR    = "false"
+      AGENTCORE_ARCHIVE_MEMORY_ID        = aws_bedrockagentcore_memory.archive.id
+      AGENTCORE_MEMORY_ID                = aws_bedrockagentcore_memory.chat.id
+      AGENTCORE_LONG_TERM_MEMORY_ID      = aws_bedrockagentcore_memory.long_term.id
+    }
+  }
+  depends_on = [aws_iam_role_policy.lambda, aws_iam_role_policy.stream_history, aws_cloudwatch_log_group.cleanup]
+}
+
+# Bound automatic retries while keeping exhausted jobs in the encrypted dead-letter queue.
+resource "aws_lambda_function_event_invoke_config" "cleanup" {
+  function_name                = aws_lambda_function.cleanup.function_name
+  maximum_event_age_in_seconds = 3600
+  maximum_retry_attempts       = 2
 }
