@@ -29,7 +29,6 @@ def assert_private_headers(response):
 @pytest.fixture
 def runtime(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "configured-profile")
     model = Mock()
     agent = Mock(
         invoke_async=AsyncMock(
@@ -97,7 +96,10 @@ def test_success_and_request_isolation(runtime, reason):
     assert kwargs["retry_strategy"] is None
     assert isinstance(kwargs["tool_executor"], main.SequentialToolExecutor)
     config = model.call_args.kwargs
-    assert config["model_id"] == "configured-profile"
+    assert (
+        config["model_id"]
+        == "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile"
+    )
     assert config["region_name"] == "eu-west-3"
     assert config["max_tokens"] == 2048
     assert config["boto_client_config"].connect_timeout == 3
@@ -196,26 +198,22 @@ def test_model_exception(runtime, caplog):
     assert "Private model error" not in caplog.text
 
 
-# Verify missing deployment configuration cannot select an SDK default model.
-def test_missing_model_configuration(runtime, monkeypatch):
-    client, factory, _, model, _ = runtime
-    monkeypatch.delenv("BEDROCK_INFERENCE_PROFILE_ARN")
-    result = client.post("/invocations", json={"prompt": "Synthetic input"})
-    assert result.status_code == 200
-    model.assert_not_called()
-    factory.assert_not_called()
+# Use the model selected by AppConfig without consulting a legacy environment override.
+def test_appconfig_model_selection(runtime, monkeypatch, configured_capabilities):
+    from dataclasses import replace
 
-
-# Verify empty model configuration never falls back to the SDK's default profile.
-def test_empty_model_configuration(runtime, monkeypatch):
-    client, factory, _, model, _ = runtime
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", " ")
-    assert (
-        client.post("/invocations", json={"prompt": "Synthetic input"}).status_code
-        == 200
+    client, _, _, model, _ = runtime
+    profile = (
+        "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/alternate"
     )
-    factory.assert_not_called()
-    model.assert_not_called()
+    configured_capabilities.return_value = replace(
+        configured_capabilities.return_value, model_profile=profile
+    )
+    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "legacy-ignored")
+    assert client.post("/invocations", json={"prompt": "Synthetic input"}).json() == {
+        "reply": "Synthetic reply"
+    }
+    assert model.call_args.kwargs["model_id"] == profile
 
 
 # Verify interrupted, empty, malformed, and oversized replies are withheld.
@@ -266,7 +264,6 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "eu.amazon.nova-micro-v1:0")
     monkeypatch.setattr(main, "check", lambda *_: Decision.ALLOWED)
     histories = []
 
@@ -633,7 +630,9 @@ def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode
     from capabilities import Capabilities
 
     client, factory, agent, model, check = runtime
-    configured_capabilities.return_value = Capabilities("v2", "chat", mode, (), 123, 17)
+    configured_capabilities.return_value = Capabilities(
+        "v2", "chat", mode, (), 123, 17, configured_capabilities.return_value.resources
+    )
     memory = Mock()
     memory.restore.return_value = []
     memory.recall.return_value = []
@@ -644,7 +643,13 @@ def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode
 
     async def generate(prompt):
         configured_capabilities.return_value = Capabilities(
-            "v3", "chat", "full", ("read_document",), 2048, 40
+            "v3",
+            "chat",
+            "full",
+            ("read_document",),
+            2048,
+            40,
+            configured_capabilities.return_value.resources,
         )
         return SimpleNamespace(
             stop_reason="end_turn", message={"content": [{"text": "Approved"}]}
@@ -716,3 +721,33 @@ def test_rollback_safety_signal(code, caplog):
     assert [record.getMessage() for record in caplog.records] == (
         ["Safety check failed"] if code == "safety_unavailable" else []
     )
+
+
+# Bind resource consumers to the selected snapshot and restore context after the response.
+def test_request_resource_snapshot(runtime, configured_capabilities):
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from capabilities import active_configuration, resource
+
+    client, _, _, model, check = runtime
+    original = active_configuration.get()
+    configured_capabilities.return_value = replace(
+        original,
+        resources=MappingProxyType(
+            {**original.resources, "region": "eu-west-1", "guardrail_version": "9"}
+        ),
+    )
+    observed = []
+
+    def safety_check(*args):
+        observed.append(resource("guardrail_version"))
+        return Decision.ALLOWED
+
+    check.side_effect = safety_check
+    assert client.post("/invocations", json={"prompt": "Synthetic input"}).json() == {
+        "reply": "Synthetic reply"
+    }
+    assert observed == ["9", "9"]
+    assert model.call_args.kwargs["region_name"] == "eu-west-1"
+    assert active_configuration.get() is original

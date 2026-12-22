@@ -203,7 +203,7 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
-    "main.x_invoke__mutmut_180": (
+    "main.x_execute__mutmut_109": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -213,7 +213,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+    retained = None",
         "Both falsey initial values deny a scope without a retained turn.",
     ),
-    "memory.xǁConversationMemoryǁrecall__mutmut_91": (
+    "memory.xǁConversationMemoryǁrecall__mutmut_92": (
         "-    text = json.dumps(records, ensure_ascii=False)",
         "+    text = json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -243,7 +243,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+                message_id=None,",
         "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",
     ),
-    "protected_tools.x_gateway_call__mutmut_239": (
+    "protected_tools.x_gateway_call__mutmut_241": (
         "-    return json.dumps(value, ensure_ascii=False)",
         "+    return json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",

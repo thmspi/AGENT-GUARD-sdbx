@@ -12,7 +12,6 @@ Responsibilities:
 import http.client
 import json
 import logging
-import os
 import re
 from contextlib import closing
 from urllib.parse import urlsplit
@@ -22,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from strands import tool
 from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
 
+from capabilities import resource
 from safety import Decision, check
 
 LOGGER = logging.getLogger(__name__)
@@ -48,8 +48,8 @@ def authorization(headers):
 
 
 def gateway_call(credential, name, arguments):
-    url = urlsplit(os.environ["AGENTCORE_TOOLS_URL"])
-    region = os.environ["AWS_REGION"]
+    url = urlsplit(resource("tools_url"))
+    region = resource("region")
     if (
         url.scheme != "https"
         or url.path != "/mcp"

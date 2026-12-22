@@ -8,13 +8,14 @@ Responsibilities:
     - Fail closed for missing configuration, malformed verdicts, and outages.
 """
 
-import os
 import re
 from enum import Enum
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
+from capabilities import resource
 
 
 class Decision(Enum):
@@ -25,8 +26,8 @@ class Decision(Enum):
 
 def check(text, source):
     try:
-        identifier = os.environ["BEDROCK_GUARDRAIL_ID"]
-        version = os.environ["BEDROCK_GUARDRAIL_VERSION"]
+        identifier = resource("guardrail_id")
+        version = resource("guardrail_version")
         if (
             not identifier.strip()
             or not re.fullmatch(r"[1-9][0-9]{0,7}", version)
@@ -35,7 +36,7 @@ def check(text, source):
             raise ValueError
         client = boto3.client(
             "bedrock-runtime",
-            region_name=os.environ["AWS_REGION"],
+            region_name=resource("region"),
             config=Config(
                 connect_timeout=3,
                 read_timeout=10,

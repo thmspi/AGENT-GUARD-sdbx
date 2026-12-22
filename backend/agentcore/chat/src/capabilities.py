@@ -13,10 +13,18 @@ import json
 import os
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
 
 import boto3
 from botocore.config import Config
+from jsonschema import Draft4Validator
+
+VALIDATOR = Draft4Validator(
+    json.loads(Path(__file__).with_name("capabilities.schema.json").read_text())
+)
 
 
 @dataclass(frozen=True)
@@ -27,35 +35,12 @@ class Capabilities:
     tools: tuple[str, ...]
     max_tokens: int
     timeout_seconds: int
+    resources: MappingProxyType
 
 
 def validate(value, version):
-    if not isinstance(value, dict) or set(value) != {
-        "schema_version",
-        "model_profile",
-        "memory",
-        "tools",
-        "safety_provider",
-        "max_tokens",
-        "timeout_seconds",
-    }:
-        raise ValueError
     if (
-        type(value["schema_version"]) is not int
-        or value["schema_version"] != 1
-        or value["model_profile"] != "chat"
-        or value["memory"] not in ("off", "short", "full")
-        or value["safety_provider"] != "bedrock"
-        or not isinstance(value["tools"], list)
-        or any(
-            tool not in ("read_document", "list_demo_catalog")
-            for tool in value["tools"]
-        )
-        or len(set(value["tools"])) != len(value["tools"])
-        or type(value["max_tokens"]) is not int
-        or not 1 <= value["max_tokens"] <= 2048
-        or type(value["timeout_seconds"]) is not int
-        or not 1 <= value["timeout_seconds"] <= 40
+        not VALIDATOR.is_valid(value)
         or not isinstance(version, str)
         or not version.strip()
     ):
@@ -67,6 +52,14 @@ def validate(value, version):
         tuple(value["tools"]),
         value["max_tokens"],
         value["timeout_seconds"],
+        MappingProxyType(
+            {
+                **value["resources"],
+                "long_term_strategies": MappingProxyType(
+                    dict(value["resources"]["long_term_strategies"])
+                ),
+            }
+        ),
     )
 
 
@@ -135,3 +128,10 @@ class Configuration:
 
 
 configuration = Configuration()
+
+
+active_configuration = ContextVar("active_configuration")
+
+
+def resource(name):
+    return active_configuration.get().resources[name]

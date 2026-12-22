@@ -17,13 +17,23 @@
 # Keep the initial behavior identical to the existing protected Runtime.
 locals {
   chat_capabilities = {
-    schema_version  = 1
-    model_profile   = "chat"
+    schema_version  = 2
+    model_profile   = aws_bedrock_inference_profile.chat.arn
     memory          = "full"
     tools           = ["read_document", "list_demo_catalog"]
     safety_provider = "bedrock"
     max_tokens      = 2048
     timeout_seconds = 40
+    resources = {
+      region               = var.region
+      guardrail_id         = aws_bedrock_guardrail.chat.guardrail_id
+      guardrail_version    = aws_bedrock_guardrail_version.chat.version
+      tools_url            = aws_bedrockagentcore_gateway.tools.gateway_url
+      memory_id            = aws_bedrockagentcore_memory.chat.id
+      archive_memory_id    = aws_bedrockagentcore_memory.archive.id
+      long_term_memory_id  = aws_bedrockagentcore_memory.long_term.id
+      long_term_strategies = { for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id }
+    }
   }
 }
 

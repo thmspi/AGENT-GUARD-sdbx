@@ -21,13 +21,25 @@ from botocore.exceptions import ReadTimeoutError
 import capabilities
 
 BASELINE = {
-    "schema_version": 1,
-    "model_profile": "chat",
+    "schema_version": 2,
+    "model_profile": "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile",
     "memory": "full",
     "tools": ["read_document", "list_demo_catalog"],
     "safety_provider": "bedrock",
     "max_tokens": 2048,
     "timeout_seconds": 40,
+    "resources": {
+        "region": "eu-west-3",
+        "guardrail_id": "synthetic-guardrail",
+        "guardrail_version": "1",
+        "tools_url": "https://demo-gateway.gateway.bedrock-agentcore.eu-west-3.amazonaws.com/mcp",
+        "memory_id": "memory-id",
+        "archive_memory_id": "archive",
+        "long_term_memory_id": "long-term",
+        "long_term_strategies": {
+            kind: kind + "-id" for kind in ("facts", "preferences", "summaries")
+        },
+    },
 }
 
 
@@ -71,7 +83,7 @@ def reader(monkeypatch):
         *[
             {**BASELINE, key: value}
             for key, values in {
-                "schema_version": [True, 2, "1"],
+                "schema_version": [True, 1, "2"],
                 "model_profile": ["foreign", None],
                 "memory": [None, "other"],
                 "tools": [
@@ -100,25 +112,14 @@ def test_invalid_version(version):
         capabilities.validate(BASELINE, version)
 
 
-# Keep the Terraform schema's fields, allowlists and budgets aligned with Runtime.
+# Load the exact schema file shared with the Terraform AppConfig validator.
 def test_schema_contract():
     schema = json.loads(
         (Path(capabilities.__file__).parent / "capabilities.schema.json").read_text()
     )
-    assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == set(BASELINE) == set(schema["properties"])
-    for key, values in {
-        "schema_version": [1],
-        "model_profile": ["chat"],
-        "memory": ["off", "short", "full"],
-        "safety_provider": ["bedrock"],
-    }.items():
-        assert schema["properties"][key]["enum"] == values
-    assert schema["properties"]["tools"]["uniqueItems"] is True
-    assert schema["properties"]["tools"]["items"]["enum"] == BASELINE["tools"]
-    for key in ("max_tokens", "timeout_seconds"):
-        assert schema["properties"][key]["minimum"] == 1
-        assert schema["properties"][key]["maximum"] == BASELINE[key]
+    capabilities.VALIDATOR.check_schema(schema)
+    assert capabilities.VALIDATOR.schema == schema
+    assert capabilities.VALIDATOR.is_valid(BASELINE)
 
 
 # Serialize token consumption and preserve old snapshots across changes and rollback.
@@ -228,7 +229,13 @@ def test_valid_settings(mode, tokens, seconds):
         "timeout_seconds": seconds,
     }
     assert capabilities.validate(value, "release") == capabilities.Capabilities(
-        "release", "chat", mode, (), tokens, seconds
+        "release",
+        BASELINE["model_profile"],
+        mode,
+        (),
+        tokens,
+        seconds,
+        capabilities.validate(BASELINE, "base").resources,
     )
 
 
@@ -287,3 +294,91 @@ def test_initial_poll_at_clock_origin(reader):
     client.get_latest_configuration.assert_called_once_with(
         ConfigurationToken="initial"
     )
+
+
+# Schema edits must control limits without a second Python allowlist rejecting them.
+def test_custom_schema_controls_validation(monkeypatch):
+    from copy import deepcopy
+
+    from jsonschema import Draft4Validator
+
+    schema = deepcopy(capabilities.VALIDATOR.schema)
+    schema["properties"]["max_tokens"]["maximum"] = 4096
+    monkeypatch.setattr(capabilities, "VALIDATOR", Draft4Validator(schema))
+    value = {**BASELINE, "max_tokens": 3072}
+    assert capabilities.validate(value, "custom").max_tokens == 3072
+    with pytest.raises(ValueError):
+        capabilities.validate({**value, "max_tokens": 4097}, "custom")
+
+
+# Accept an inference profile selected by AppConfig rather than a hardcoded alias.
+@pytest.mark.parametrize("kind", ["application-inference-profile", "inference-profile"])
+def test_configured_model_profile(kind):
+    profile = f"arn:aws:bedrock:eu-west-3:000000000000:{kind}/custom-profile"
+    assert (
+        capabilities.validate(
+            {**BASELINE, "model_profile": profile}, "custom"
+        ).model_profile
+        == profile
+    )
+
+
+# Reject incomplete resource snapshots before any service adapter can consume them.
+@pytest.mark.parametrize("name", list(BASELINE["resources"]))
+def test_missing_resource(name):
+    value = {
+        **BASELINE,
+        "resources": {
+            key: item for key, item in BASELINE["resources"].items() if key != name
+        },
+    }
+    with pytest.raises(ValueError):
+        capabilities.validate(value, "incomplete")
+
+
+# Freeze nested resource maps independently of the decoded AppConfig response.
+def test_resource_snapshot_is_immutable():
+    from copy import deepcopy
+
+    value = deepcopy(BASELINE)
+    snapshot = capabilities.validate(value, "frozen")
+    value["resources"]["memory_id"] = "changed"
+    value["resources"]["long_term_strategies"]["facts"] = "changed"
+    assert snapshot.resources["memory_id"] == "memory-id"
+    assert snapshot.resources["long_term_strategies"]["facts"] == "facts-id"
+    with pytest.raises(TypeError):
+        snapshot.resources["memory_id"] = "changed"
+    with pytest.raises(TypeError):
+        snapshot.resources["long_term_strategies"]["facts"] = "changed"
+
+
+# Keep concurrent request snapshots isolated through async tasks and worker threads.
+def test_resource_context_isolation():
+    import asyncio
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from starlette.concurrency import run_in_threadpool
+
+    snapshot = capabilities.validate(BASELINE, "frozen")
+    original = capabilities.active_configuration.get()
+
+    async def request(memory_id):
+        configured = replace(
+            snapshot,
+            resources=MappingProxyType({**snapshot.resources, "memory_id": memory_id}),
+        )
+        token = capabilities.active_configuration.set(configured)
+        try:
+            await asyncio.sleep(0)
+            assert (
+                await run_in_threadpool(capabilities.resource, "memory_id") == memory_id
+            )
+        finally:
+            capabilities.active_configuration.reset(token)
+
+    async def run():
+        await asyncio.gather(request("first"), request("second"))
+
+    asyncio.run(run())
+    assert capabilities.active_configuration.get() is original

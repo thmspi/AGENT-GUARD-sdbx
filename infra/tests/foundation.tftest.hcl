@@ -194,7 +194,8 @@ run "dev_security_boundaries" {
       toset(data.aws_iam_policy_document.chat_runtime.statement[9].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234"
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
+      toset(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables)) == toset(["APPCONFIG_APPLICATION_ID", "APPCONFIG_ENVIRONMENT_ID", "APPCONFIG_PROFILE_ID"])
     )
     error_message = "Runtime must only poll the selected AppConfig profile."
   }
@@ -337,8 +338,8 @@ run "dev_security_boundaries" {
     condition = (
       aws_bedrockagentcore_memory.chat.event_expiry_duration == 7 &&
       aws_bedrockagentcore_memory.chat.encryption_key_arn == aws_kms_key.chat_memory.arn &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_MEMORY_ID == aws_bedrockagentcore_memory.chat.id &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_ARCHIVE_MEMORY_ID == aws_bedrockagentcore_memory.archive.id &&
+      local.chat_capabilities.resources.memory_id == aws_bedrockagentcore_memory.chat.id &&
+      local.chat_capabilities.resources.archive_memory_id == aws_bedrockagentcore_memory.archive.id &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:ListMemoryRecords"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.archive.arn])]) &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["bedrock-agentcore:ListEvents", "bedrock-agentcore:CreateEvent"]) && toset(statement.resources) == toset([aws_bedrockagentcore_memory.chat.arn])]) &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]) && toset(statement.resources) == toset([aws_kms_key.chat_memory.arn])])
@@ -351,8 +352,8 @@ run "dev_security_boundaries" {
     condition = (
       aws_bedrockagentcore_memory.long_term.event_expiry_duration == 7 &&
       aws_bedrockagentcore_memory.long_term.encryption_key_arn == aws_kms_key.chat_memory.arn &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_LONG_TERM_MEMORY_ID == aws_bedrockagentcore_memory.long_term.id &&
-      jsondecode(aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_LONG_TERM_STRATEGIES) == { for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id } &&
+      local.chat_capabilities.resources.long_term_memory_id == aws_bedrockagentcore_memory.long_term.id &&
+      local.chat_capabilities.resources.long_term_strategies == { for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id } &&
       alltrue([for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : strategy.memory_id == aws_bedrockagentcore_memory.long_term.id && toset(strategy.namespace_templates) == toset([kind == "summaries" ? "/summaries/{actorId}/{sessionId}/" : "/${kind}/{actorId}/"])]) &&
       aws_bedrockagentcore_memory_strategy.long_term["facts"].type == "SEMANTIC" &&
       aws_bedrockagentcore_memory_strategy.long_term["preferences"].type == "USER_PREFERENCE" &&
@@ -396,7 +397,8 @@ run "dev_security_boundaries" {
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).test == "StringEquals" &&
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).variable == "bedrock:InferenceProfileArn" &&
       toset(one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).values) == toset([aws_bedrock_inference_profile.chat.arn]) &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_INFERENCE_PROFILE_ARN == aws_bedrock_inference_profile.chat.arn &&
+      jsondecode(aws_appconfig_hosted_configuration_version.chat.content).model_profile == aws_bedrock_inference_profile.chat.arn &&
+      !contains(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables), "BEDROCK_INFERENCE_PROFILE_ARN") &&
       aws_bedrock_inference_profile.chat.model_source[0].copy_from == "arn:aws:bedrock:eu-west-3:000000000000:inference-profile/eu.amazon.nova-micro-v1:0"
     )
     error_message = "Only the Strands Runtime may invoke the Nova Micro profile and its four EU model destinations."
@@ -460,7 +462,7 @@ run "dev_security_boundaries" {
       one(aws_bedrockagentcore_gateway.tools.authorizer_configuration).custom_jwt_authorizer == one(aws_bedrockagentcore_agent_runtime.chat.authorizer_configuration).custom_jwt_authorizer &&
       one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).mode == "ENFORCE" &&
       one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).arn == aws_bedrockagentcore_policy_engine.tools.policy_engine_arn &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.AGENTCORE_TOOLS_URL == aws_bedrockagentcore_gateway.tools.gateway_url &&
+      local.chat_capabilities.resources.tools_url == aws_bedrockagentcore_gateway.tools.gateway_url &&
       toset(keys(aws_cognito_user_group.tools)) == toset(["reader", "evaluator"])
     )
     error_message = "The original Cognito credential must be checked by the enforcing Gateway."
@@ -532,8 +534,8 @@ run "dev_security_boundaries" {
   # Runtime safety uses a published policy, and both endpoint log groups are encrypted.
   assert {
     condition = (
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_GUARDRAIL_ID == aws_bedrock_guardrail.chat.guardrail_id &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.BEDROCK_GUARDRAIL_VERSION == aws_bedrock_guardrail_version.chat.version &&
+      local.chat_capabilities.resources.guardrail_id == aws_bedrock_guardrail.chat.guardrail_id &&
+      local.chat_capabilities.resources.guardrail_version == aws_bedrock_guardrail_version.chat.version &&
       toset(data.aws_iam_policy_document.chat_runtime.statement[2].actions) == toset(["bedrock:ApplyGuardrail"]) &&
       toset(data.aws_iam_policy_document.chat_runtime.statement[2].resources) == toset([aws_bedrock_guardrail.chat.guardrail_arn]) &&
       toset(data.aws_iam_policy_document.chat_runtime.statement[3].actions) == toset(["kms:Decrypt"]) &&

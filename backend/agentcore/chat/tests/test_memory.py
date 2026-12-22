@@ -35,17 +35,11 @@ def credential(subject=USER):
 
 # Provide deterministic owned storage and a reconstructed SDK manager without network calls.
 @pytest.fixture
-def storage(monkeypatch):
-    monkeypatch.setenv("AGENTCORE_ARCHIVE_MEMORY_ID", "archive")
-    monkeypatch.setenv("AGENTCORE_MEMORY_ID", "memory-id")
-    monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("AGENTCORE_LONG_TERM_MEMORY_ID", "long-term")
-    monkeypatch.setenv(
-        "AGENTCORE_LONG_TERM_STRATEGIES",
-        json.dumps(
-            {kind: kind + "-id" for kind in ("facts", "preferences", "summaries")}
-        ),
-    )
+def storage(monkeypatch, runtime_resources):
+    runtime_resources["archive_memory_id"] = "archive"
+    runtime_resources["memory_id"] = "memory-id"
+    runtime_resources["region"] = "eu-west-3"
+    runtime_resources["long_term_memory_id"] = "long-term"
     db = Mock(return_value=(GENERATION, GENERATION, GENERATION))
     monkeypatch.setattr(memory, "resolve", db)
     monkeypatch.setattr(memory.boto3, "client", Mock())
@@ -245,9 +239,9 @@ def test_long_term_byte_boundary(storage, excess):
 
 
 # Require server-configured strategy categories and a valid user-level generation.
-def test_long_term_configuration_and_profile(storage, monkeypatch):
+def test_long_term_configuration_and_profile(storage, runtime_resources, monkeypatch):
     adapter = memory.ConversationMemory(credential(), CONVERSATION)
-    monkeypatch.setenv("AGENTCORE_LONG_TERM_STRATEGIES", "{}")
+    runtime_resources["long_term_strategies"] = {}
     with pytest.raises(ValueError):
         adapter.recall("Recall")
     storage[0].side_effect = memory.ConversationUnavailable
@@ -328,7 +322,7 @@ def test_event_limit(storage):
 
 
 # Exercise the installed SDK batching and converter across fresh managers with actor/session isolation.
-def test_sdk_round_trip(storage, monkeypatch):
+def test_sdk_round_trip(storage, runtime_resources, monkeypatch):
     from bedrock_agentcore.memory.integrations.strands.session_manager import (
         AgentCoreMemorySessionManager,
     )
@@ -420,7 +414,7 @@ def test_event_limit_boundary(storage):
 
 
 # Preserve request bounds and use the deployment-selected service and region for SDK calls.
-def test_sdk_configuration(storage, monkeypatch):
+def test_sdk_configuration(storage, runtime_resources, monkeypatch):
     factory = Mock()
     monkeypatch.setattr(memory, "AgentCoreMemorySessionManager", factory)
     memory.ConversationMemory(credential(), CONVERSATION)
@@ -488,7 +482,9 @@ def test_scope_reset_during_save(storage):
 
 
 # Verify the real SDK resolves the archive endpoint when only the Runtime's AWS_REGION exists.
-def test_archive_client_without_default_region(storage, monkeypatch, tmp_path):
+def test_archive_client_without_default_region(
+    storage, runtime_resources, monkeypatch, tmp_path
+):
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "credentials"))

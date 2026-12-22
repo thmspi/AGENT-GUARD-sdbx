@@ -18,10 +18,10 @@ from safety import Decision
 
 
 @pytest.fixture
-def provider(monkeypatch):
-    monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_GUARDRAIL_ID", "synthetic-guardrail")
-    monkeypatch.setenv("BEDROCK_GUARDRAIL_VERSION", "1")
+def provider(monkeypatch, runtime_resources):
+    runtime_resources["region"] = "eu-west-3"
+    runtime_resources["guardrail_id"] = "synthetic-guardrail"
+    runtime_resources["guardrail_version"] = "1"
     client = Mock()
     factory = Mock(return_value=client)
     monkeypatch.setattr(safety.boto3, "client", factory)
@@ -74,9 +74,15 @@ def test_service_failure(provider):
 @pytest.mark.parametrize(
     "name", ["AWS_REGION", "BEDROCK_GUARDRAIL_ID", "BEDROCK_GUARDRAIL_VERSION"]
 )
-def test_missing_configuration(provider, monkeypatch, name):
+def test_missing_configuration(provider, runtime_resources, monkeypatch, name):
     _, client = provider
-    monkeypatch.delenv(name)
+    runtime_resources.pop(
+        {
+            "AWS_REGION": "region",
+            "BEDROCK_GUARDRAIL_ID": "guardrail_id",
+            "BEDROCK_GUARDRAIL_VERSION": "guardrail_version",
+        }[name]
+    )
     assert safety.check("Synthetic passage", "INPUT") == Decision.SERVICE_ERROR
     client.apply_guardrail.assert_not_called()
 
@@ -91,9 +97,14 @@ def test_missing_configuration(provider, monkeypatch, name):
         ("BEDROCK_GUARDRAIL_VERSION", "123456789"),
     ],
 )
-def test_invalid_configuration(provider, monkeypatch, name, value):
+def test_invalid_configuration(provider, runtime_resources, monkeypatch, name, value):
     _, client = provider
-    monkeypatch.setenv(name, value)
+    runtime_resources[
+        {
+            "BEDROCK_GUARDRAIL_ID": "guardrail_id",
+            "BEDROCK_GUARDRAIL_VERSION": "guardrail_version",
+        }[name]
+    ] = value
     assert safety.check("Synthetic passage", "INPUT") == Decision.SERVICE_ERROR
     client.apply_guardrail.assert_not_called()
 

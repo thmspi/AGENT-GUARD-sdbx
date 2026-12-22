@@ -37,7 +37,7 @@ from strands.types.exceptions import (
 )
 
 from archive_scope import ConversationUnavailable, valid_id
-from capabilities import configuration
+from capabilities import active_configuration, configuration, resource
 from memory import ConversationMemory
 from protected_tools import (
     ProtectedTools,
@@ -107,6 +107,14 @@ async def invoke(request):
         LOGGER.warning("Capability configuration unavailable")
         return application_error("configuration_unavailable")
 
+    token = active_configuration.set(capabilities)
+    try:
+        return await execute(prompt, credential, conversation_id, capabilities)
+    finally:
+        active_configuration.reset(token)
+
+
+async def execute(prompt, credential, conversation_id, capabilities):
     protected = ProtectedTools(credential)
     decision = await run_in_threadpool(check, prompt, "INPUT")
     if decision != Decision.ALLOWED:
@@ -175,14 +183,9 @@ async def invoke(request):
             return application_error("memory_unavailable")
 
     try:
-        profile = {"chat": os.environ["BEDROCK_INFERENCE_PROFILE_ARN"]}[
-            capabilities.model_profile
-        ]
-        if not profile.strip():
-            raise ValueError
         model = BedrockModel(
-            model_id=profile,
-            region_name=os.environ["AWS_REGION"],
+            model_id=capabilities.model_profile,
+            region_name=resource("region"),
             max_tokens=capabilities.max_tokens,
             boto_client_config=Config(
                 connect_timeout=3,

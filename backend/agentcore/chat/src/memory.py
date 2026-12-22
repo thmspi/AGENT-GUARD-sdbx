@@ -14,7 +14,6 @@ import base64
 import hashlib
 import json
 import logging
-import os
 
 import boto3
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
@@ -25,6 +24,7 @@ from botocore.config import Config
 from strands.types.session import SessionMessage
 
 from archive_scope import ConversationUnavailable, resolve, valid_id
+from capabilities import resource
 
 # The SDK logs actor identifiers and provider exceptions; keep these out of application logs.
 logging.getLogger("bedrock_agentcore.memory.client").disabled = True
@@ -52,7 +52,7 @@ class ConversationMemory:
             connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 1}
         )
         self.client = boto3.client(
-            "bedrock-agentcore", region_name=os.environ["AWS_REGION"], config=config
+            "bedrock-agentcore", region_name=resource("region"), config=config
         )
         self.subject = subject
         self.session_id = conversation_id
@@ -71,12 +71,12 @@ class ConversationMemory:
         ).hexdigest()
         self.manager = AgentCoreMemorySessionManager(
             AgentCoreMemoryConfig(
-                memory_id=os.environ["AGENTCORE_MEMORY_ID"],
+                memory_id=resource("memory_id"),
                 actor_id=actor,
                 session_id=conversation_id,
                 batch_size=2,
             ),
-            region_name=os.environ["AWS_REGION"],
+            region_name=resource("region"),
             boto_client_config=config,
         )
 
@@ -108,7 +108,7 @@ class ConversationMemory:
 
     def recall(self, prompt):
         # The SDK helper hides service failures as empty results; use its native client.
-        strategies = json.loads(os.environ["AGENTCORE_LONG_TERM_STRATEGIES"])
+        strategies = resource("long_term_strategies")
         if set(strategies) != {"facts", "preferences", "summaries"}:
             raise ValueError
         records = []
@@ -117,7 +117,7 @@ class ConversationMemory:
             if kind == "summaries":
                 namespace += f"{self.generation}/"
             response = self.manager.memory_client.gmdp_client.retrieve_memory_records(
-                memoryId=os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"],
+                memoryId=resource("long_term_memory_id"),
                 namespace=namespace,
                 searchCriteria={
                     "searchQuery": prompt[:10000],
@@ -162,7 +162,7 @@ class ConversationMemory:
             )
         if long_term:
             self.manager.memory_client.create_event(
-                memory_id=os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"],
+                memory_id=resource("long_term_memory_id"),
                 actor_id=self.user_actor,
                 session_id=self.generation,
                 messages=[(prompt, "USER"), (reply, "ASSISTANT")],

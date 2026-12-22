@@ -303,19 +303,41 @@ before safety, recall or inference. The deployment supplies
 failed refresh returns sanitized `configuration_unavailable` and prevents
 inference. Health checks remain independent of configuration delivery.
 
-The hosted freeform JSON uses `src/capabilities.schema.json` (Draft 4). Runtime
-also validates the payload before accepting it. Version labels identify snapshots;
+The hosted freeform JSON uses `src/capabilities.schema.json` (Draft 4). Runtime loads that same file with the installed JSON Schema validator before
+accepting a payload; there is no duplicate Python list of schema limits. Version labels identify snapshots;
 unknown fields and unsupported settings fail closed. Current supported settings:
 
 | Field | Allowed values / behavior |
 | --- | --- |
-| `schema_version` | `1` |
-| `model_profile` | `chat`, resolved to the deployment's IAM-scoped inference profile |
+| `schema_version` | `2` |
+| `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
 | `tools` | Any unique subset of `read_document`, `list_demo_catalog` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
 | `timeout_seconds` | Integer 1–40 for the agent generation stage |
+| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs and extraction strategy IDs |
+
+Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
+`APPCONFIG_PROFILE_ID`, bootstrap `AWS_REGION`) and the Strands telemetry setting
+remain environment based. Model, memory, safety and Gateway adapters consume
+resources from the active immutable invocation snapshot, including calls made in
+worker threads. The request context is restored on completion or failure, so
+concurrent invocations cannot exchange resource configuration. Legacy resource
+environment variables are no longer read.
+
+Changing schema limits now changes Runtime validation too; editing the schema
+still requires deploying the matching Runtime artifact because the schema is
+bundled in the image. Model ARN changes in hosted configuration need no Python
+alias update, but invoking a new model also requires its reviewed Terraform IAM
+permissions. Provider and tool implementations must exist before adding them to
+the schema. Bedrock remains the only safety adapter; the schema does not create
+new executable adapters. The schema's required fields remain the Runtime contract.
+
+Schema 2 replaces the schema-1 `chat` model alias with an ARN and adds the required
+resource snapshot. Deploy the matching container and hosted configuration together;
+old configuration or artifacts are not compatible. Review a new runner plan for
+this revision rather than approving the superseded schema-1 plan.
 
 `off` disables recalled passages and approved-exchange persistence, while still
 validating archive ownership and checking for concurrent revocation. `short`

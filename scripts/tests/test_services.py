@@ -241,7 +241,7 @@ def test_runtime_mutation_review(tmp_path, monkeypatch, new_value, kind, name, i
     service = services.Service(
         services.ROOT / "backend" / kind / name, kind, "python", kind == "agentcore"
     )
-    mutant = "protected_tools.x_gateway_call__mutmut_239"
+    mutant = "protected_tools.x_gateway_call__mutmut_241"
     diff = f"-    return json.dumps(value, ensure_ascii=False)\n+    return json.dumps(value, ensure_ascii={new_value})\n"
 
     def run(*command, **kwargs):

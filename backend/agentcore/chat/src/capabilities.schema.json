@@ -2,14 +2,128 @@
   "$schema": "http://json-schema.org/draft-04/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "model_profile", "memory", "tools", "safety_provider", "max_tokens", "timeout_seconds"],
+  "required": [
+    "schema_version",
+    "model_profile",
+    "memory",
+    "tools",
+    "safety_provider",
+    "max_tokens",
+    "timeout_seconds",
+    "resources"
+  ],
   "properties": {
-    "schema_version": {"type": "integer", "enum": [1]},
-    "model_profile": {"type": "string", "enum": ["chat"]},
-    "memory": {"type": "string", "enum": ["off", "short", "full"]},
-    "tools": {"type": "array", "uniqueItems": true, "items": {"type": "string", "enum": ["read_document", "list_demo_catalog"]}},
-    "safety_provider": {"type": "string", "enum": ["bedrock"]},
-    "max_tokens": {"type": "integer", "minimum": 1, "maximum": 2048},
-    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 40}
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        2
+      ]
+    },
+    "model_profile": {
+      "type": "string",
+      "pattern": "^arn:(aws|aws-cn|aws-us-gov):bedrock:[a-z0-9-]+:[0-9]{12}:(application-inference-profile|inference-profile)/[A-Za-z0-9._:-]+$"
+    },
+    "memory": {
+      "type": "string",
+      "enum": [
+        "off",
+        "short",
+        "full"
+      ]
+    },
+    "tools": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "read_document",
+          "list_demo_catalog"
+        ]
+      }
+    },
+    "safety_provider": {
+      "type": "string",
+      "enum": [
+        "bedrock"
+      ]
+    },
+    "max_tokens": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2048
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 40
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "guardrail_id",
+        "guardrail_version",
+        "tools_url",
+        "memory_id",
+        "archive_memory_id",
+        "long_term_memory_id",
+        "long_term_strategies"
+      ],
+      "properties": {
+        "region": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guardrail_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guardrail_version": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,7}$"
+        },
+        "tools_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "memory_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "archive_memory_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "long_term_memory_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "long_term_strategies": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "facts",
+            "preferences",
+            "summaries"
+          ],
+          "properties": {
+            "facts": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preferences": {
+              "type": "string",
+              "minLength": 1
+            },
+            "summaries": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
   }
 }
