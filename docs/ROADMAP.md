@@ -292,6 +292,29 @@ AWS provisioning prerequisites and separate Terraform states remain technical
 requirements within this delivery, not separate product releases. Hosting and
 pricing decisions are tasks to resolve, not reasons to omit implementation.
 
+### Current delivery priorities
+
+1. **Multi-agent orchestration and tools:** Advance C11 managed prompts and C10
+   orchestration and specialists, followed by C08 streaming contracts and C09
+   real activity monitoring. Deliver the required tools and protections in their
+   dependency order, including X01–X03 and X07–X10. Continue C01–C07 and their
+   verification where needed to unblock this work.
+2. **Observability:** Deliver O01–O07 tracing, metrics, Grafana and alarms. Start
+   prerequisite instrumentation alongside orchestration where useful, including
+   O02 for the activity monitor, and complete correlated end-to-end evidence.
+3. **Canaries and load acceptance:** Deliver E07 synthetic journeys and the
+   100-user load test after their dependencies are ready. Prepare the F06 bounded
+   manifest and scenarios earlier; execute with the required approvals and cost
+   limits, then investigate and retest failures.
+
+Available credit is assumed for planning. Verify service eligibility, expiry,
+baseline charges and campaign costs privately alongside the relevant work (F02);
+do not treat credit availability as proof of eligibility or approval to spend.
+Additional credit redemption (F03) remains subject to explicit approval. Other
+evaluation, security, experiment and final-audit tasks remain in scope and must
+be scheduled around these priorities and their dependencies. This ordering does
+not create partial sign-offs or change the January 14 target.
+
 The delivery is complete only when every task is Done, all required local and
 cloud checks pass, and the final requirement audit has evidence. If credit,
 compatibility, approval, or time constraints prevent this, keep the affected tasks

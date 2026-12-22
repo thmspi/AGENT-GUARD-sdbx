@@ -4,6 +4,8 @@
 
 The [development specification and task backlog](docs/ROADMAP.md) covers AgentCore memory, evaluations, OpenTelemetry/X-Ray, Managed Grafana, and credit-funded experiments.
 
+The current delivery priorities are multi-agent orchestration and tools, then observability, then canaries and load acceptance. The roadmap retains the full delivery scope and required evidence.
+
 Un agent IA peut consulter des fichiers et appeler des services. Sans règles d’accès claires, il risque d’exécuter une action non autorisée. AGENT-GUARD propose une passerelle de politiques qui contrôle les opérations d’un agent expérimental sur des outils factices.
 
 Pour commencer à contribuer, consultez le [guide de travail en équipe](docs/GUIDE-EQUIPE.md).
