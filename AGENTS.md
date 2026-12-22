@@ -53,6 +53,12 @@ resource "aws_iam_role" "lambda" {
 }
 ```
 
+## Feature development workflow
+
+- Develop each feature completely on its own branch. Trace affected code and requirements before implementation, and use test-driven development: add or update focused failing tests first, then implement and refactor until they pass.
+- Add or update end-to-end tests for applicable user flows, including browser regression tests for shipped UI flows. Run applicable local checks before committing or pushing.
+- Commit and push the feature branch autonomously, then open a pull request using the repository template. Monitor the pull request and fix the code and tests until all required checks pass; repeat local checks before each push. Do not merge without explicit authorization. CI dispatches, reruns, cancellations, approvals and other CI writes still require explicit manual approval.
+
 ## Test locally before using CI
 
 - Run the relevant tests and checks locally after each change, including docs checks for docs-only changes when available. Use the same commands and configuration as CI. Fix failures locally before any authorized commit, push, or CI run. Batch related changes to minimize commits and runner usage.
@@ -89,7 +95,7 @@ Use the [pull request template](.github/pull_request_template.md) and replace it
 - Always prefer the CLI for direct service access. Use `gh` for GitHub, including GitHub Actions, and `aws` for AWS. Use another access method only when the CLI is unavailable or cannot perform the required operation. The same approval requirements apply regardless of access method.
 - Prefer the Strands MCP server for Strands Agents and AgentCore guidance when it covers the topic. Prefer the Terraform MCP server for Terraform providers, resources, and modules. Use official AWS or HashiCorp documentation when the relevant MCP server is unavailable or does not answer the question. Inspect the repository and deployed configuration for project-specific facts.
 - Read-only GitHub Actions operations are permitted without asking the user. Get explicit manual approval before any CI write, including dispatching, rerunning, cancelling, approving, or deleting a run, or editing remote workflow settings, secrets, variables, or environments.
-- Never commit or push without explicit user authorization for that action. Authorization to commit does not authorize a push.
+- The user authorizes agents to commit and push feature branches autonomously. Merging and CI writes remain subject to the separate approval rules above.
 
 ## Public repository and secrets
 
