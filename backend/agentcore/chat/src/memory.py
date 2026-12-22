@@ -51,7 +51,9 @@ class ConversationMemory:
         config = Config(
             connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 1}
         )
-        self.client = boto3.client("bedrock-agentcore", config=config)
+        self.client = boto3.client(
+            "bedrock-agentcore", region_name=os.environ["AWS_REGION"], config=config
+        )
         self.subject = subject
         self.session_id = conversation_id
         self.scope = resolve(self.client, subject, conversation_id)

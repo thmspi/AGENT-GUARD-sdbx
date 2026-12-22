@@ -11,6 +11,7 @@ Responsibilities:
 
 import asyncio
 import json
+import logging
 import os
 
 # Strands otherwise records message content when a deployment enables tracing.
@@ -45,7 +46,13 @@ from protected_tools import (
 )
 from safety import Decision, check
 
+LOGGER = logging.getLogger(__name__)
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def application_error(code):
+    # AgentCore maps container HTTP failures to generic 424 responses.
+    return JSONResponse({"error": code}, headers=HEADERS)
 
 
 async def ping(request):
@@ -86,44 +93,42 @@ async def invoke(request):
     protected = ProtectedTools(credential)
     decision = await run_in_threadpool(check, prompt, "INPUT")
     if decision != Decision.ALLOWED:
-        return JSONResponse(
-            {
-                "error": "input_blocked"
-                if decision == Decision.BLOCKED
-                else "safety_unavailable"
-            },
-            403 if decision == Decision.BLOCKED else 503,
-            headers=HEADERS,
+        return application_error(
+            "input_blocked" if decision == Decision.BLOCKED else "safety_unavailable"
         )
 
     memory = None
     messages = []
     if conversation_id is not None:
+        stage = "scope"
         try:
             memory = await run_in_threadpool(
                 ConversationMemory, credential, conversation_id
             )
+            stage = "restore"
             messages = await run_in_threadpool(memory.restore)
+            stage = "recall"
             messages = await run_in_threadpool(memory.recall, prompt) + messages
+            stage = "recheck"
             await run_in_threadpool(memory.check_scope)
             if messages:
                 recalled = await run_in_threadpool(check, json.dumps(messages), "INPUT")
                 if recalled != Decision.ALLOWED:
-                    return JSONResponse(
-                        {
-                            "error": "input_blocked"
-                            if recalled == Decision.BLOCKED
-                            else "safety_unavailable"
-                        },
-                        403 if recalled == Decision.BLOCKED else 503,
-                        headers=HEADERS,
+                    return application_error(
+                        "input_blocked"
+                        if recalled == Decision.BLOCKED
+                        else "safety_unavailable"
                     )
         except ConversationUnavailable:
-            return JSONResponse(
-                {"error": "conversation_unavailable"}, 403, headers=HEADERS
+            return application_error("conversation_unavailable")
+        except Exception as error:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
+            LOGGER.warning(
+                "Memory %s failed: %s (%s)",
+                stage,
+                type(error).__name__,
+                type(error.__cause__).__name__,
             )
-        except Exception:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
-            return JSONResponse({"error": "memory_unavailable"}, 503, headers=HEADERS)
+            return application_error("memory_unavailable")
 
     try:
         profile = os.environ["BEDROCK_INFERENCE_PROFILE_ARN"]
@@ -175,27 +180,29 @@ async def invoke(request):
         ModelThrottledException,
     ) as error:
         if isinstance(protected.failure or error, ToolDeniedError):
-            return JSONResponse({"error": "tool_denied"}, 403, headers=HEADERS)
+            return application_error("tool_denied")
         if isinstance(protected.failure or error, ToolSafetyError):
-            return JSONResponse({"error": "input_blocked"}, 403, headers=HEADERS)
-        return JSONResponse({"error": "generation_unavailable"}, 503, headers=HEADERS)
+            return application_error("input_blocked")
+        LOGGER.warning("Generation failed: %s", type(error).__name__)
+        return application_error("generation_unavailable")
 
     decision = await run_in_threadpool(check, reply, "OUTPUT")
     if decision != Decision.ALLOWED:
-        return JSONResponse(
-            {
-                "error": "output_blocked"
-                if decision == Decision.BLOCKED
-                else "safety_unavailable"
-            },
-            403 if decision == Decision.BLOCKED else 503,
-            headers=HEADERS,
+        return application_error(
+            "output_blocked" if decision == Decision.BLOCKED else "safety_unavailable"
         )
     if memory is not None:
         try:
             await run_in_threadpool(memory.save, prompt, reply)
-        except Exception:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
-            return JSONResponse({"error": "memory_unavailable"}, 503, headers=HEADERS)
+        except ConversationUnavailable:
+            return application_error("conversation_unavailable")
+        except Exception as error:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary
+            LOGGER.warning(
+                "Memory save failed: %s (%s)",
+                type(error).__name__,
+                type(error.__cause__).__name__,
+            )
+            return application_error("memory_unavailable")
     return JSONResponse({"reply": reply}, headers=HEADERS)
 
 

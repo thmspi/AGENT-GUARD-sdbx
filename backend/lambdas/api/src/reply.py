@@ -23,6 +23,10 @@ class ToolDeniedError(ValueError):
     pass
 
 
+class RuntimeReplyError(ValueError):
+    pass
+
+
 def reply(message, token, conversation_id=None):
     conn = http.client.HTTPSConnection(os.environ["AGENTCORE_RUNTIME_HOST"], timeout=3)
     try:
@@ -73,6 +77,19 @@ def reply(message, token, conversation_id=None):
             if len(body) > 1300000:
                 raise ValueError("Runtime response too large")
             value = json.loads(body)
+            if isinstance(value, dict) and set(value) == {"error"}:
+                code = value["error"]
+                if code == "tool_denied":
+                    raise ToolDeniedError("Tool access denied")
+                if code in (
+                    "input_blocked",
+                    "output_blocked",
+                    "safety_unavailable",
+                    "conversation_unavailable",
+                    "memory_unavailable",
+                    "generation_unavailable",
+                ):
+                    raise RuntimeReplyError(code)
             if (
                 not isinstance(value, dict)
                 or set(value) != {"reply"}

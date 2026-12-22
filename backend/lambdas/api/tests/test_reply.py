@@ -91,7 +91,14 @@ def test_runtime_invocations_are_isolated(runtime):
             {"contentType": "text/event-stream"},
             "^Runtime response failed$",
         ),
-        (b'{"error":"input_blocked"}', {}, "^Invalid Runtime response$"),
+        (b'{"error":"unknown"}', {}, "^Invalid Runtime response$"),
+        (b'{"error":null}', {}, "^Invalid Runtime response$"),
+        (b'{"error":[]}', {}, "^Invalid Runtime response$"),
+        (
+            b'{"error":"tool_denied","reply":"private"}',
+            {},
+            "^Invalid Runtime response$",
+        ),
         (b"not JSON", {}, None),
         (b"null", {}, "^Invalid Runtime response$"),
         (b"[]", {}, "^Invalid Runtime response$"),
@@ -261,3 +268,29 @@ def test_conversation_payload(runtime):
         ]
         != conversation
     )
+
+
+# Verify authenticated application failures survive AgentCore's native HTTP envelope.
+@pytest.mark.parametrize(
+    "code",
+    [
+        "tool_denied",
+        "input_blocked",
+        "output_blocked",
+        "safety_unavailable",
+        "conversation_unavailable",
+        "memory_unavailable",
+        "generation_unavailable",
+    ],
+)
+def test_application_error(runtime, code):
+    stream = response(json.dumps({"error": code}).encode())
+    runtime.getresponse.return_value = stream
+    expected = (
+        reply.ToolDeniedError if code == "tool_denied" else reply.RuntimeReplyError
+    )
+    message = "Tool access denied" if code == "tool_denied" else code
+    with pytest.raises(expected, match=f"^{message}$"):
+        next(reply.reply("question", "synthetic.jwt.token"))
+    stream.close.assert_called_once_with()
+    runtime.close.assert_called_once_with()

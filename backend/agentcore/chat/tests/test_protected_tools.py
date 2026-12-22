@@ -362,10 +362,10 @@ def test_real_tool_loop(monkeypatch, name, args, denied, decision):
     assert histories, result.text
     gateway.assert_called_once_with(TOKEN, name, args)
     if denied:
-        assert result.status_code == 403 and result.json() == {"error": "tool_denied"}
+        assert result.status_code == 200 and result.json() == {"error": "tool_denied"}
         assert len(histories) == 1
     elif decision == Decision.BLOCKED:
-        assert result.status_code == 403 and result.json() == {"error": "input_blocked"}
+        assert result.status_code == 200 and result.json() == {"error": "input_blocked"}
         assert len(histories) == 1
     else:
         assert result.status_code == 200 and result.json() == {
