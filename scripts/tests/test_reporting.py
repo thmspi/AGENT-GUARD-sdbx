@@ -241,15 +241,14 @@ def test_apply_failure_preserves_status_and_removes_plaintext(
 @pytest.mark.parametrize(
     "stage,code", [("init", 7), ("plan", 42), ("show", 7), ("pack", 42)]
 )
-@pytest.mark.parametrize("repair", [False, True])
 def test_plan_failure_cleans_plaintext_and_retains_published_summary(
-    tmp_path, monkeypatch, stage, code, repair
+    tmp_path, monkeypatch, stage, code
 ):
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
     (tmp_path / "run").mkdir()
     for name, script in {
-        "terraform": f'if [[ $1 == plan ]]; then printf "plan-argument: %s\\n" "$@"; fi\nif [[ $1 == {stage} ]]; then echo original-plan-error >&2; exit {code}; fi\nif [[ $1 == plan ]]; then touch "${{@: -1}}"; fi\nif [[ $1 == show ]]; then echo raw-plan-json-fixture; fi',
+        "terraform": f'if [[ $1 == {stage} ]]; then echo original-plan-error >&2; exit {code}; fi\nif [[ $1 == plan ]]; then touch "${{@: -1}}"; fi\nif [[ $1 == show ]]; then echo raw-plan-json-fixture; fi',
         "tf-summarize": 'cat >/dev/null; echo "Reviewed plan table"',
         "python": f"echo bundle-error >&2; exit {code}",
     }.items():
@@ -273,7 +272,6 @@ def test_plan_failure_cleans_plaintext_and_retains_published_summary(
         "TARGET": "dev",
         "AWS_REGION": "fixture",
         "SHA": "fixture",
-        "REPAIR_E2E_KEY": "true" if repair else "false",
     }.items():
         monkeypatch.setenv(key, value)
     result = subprocess.run(
@@ -286,9 +284,6 @@ def test_plan_failure_cleans_plaintext_and_retains_published_summary(
     assert result.returncode == code
     assert not list(tmp_path.glob("tmp.*"))
     assert "raw-plan-json-fixture" not in result.stdout + result.stderr
-    assert ("plan-argument: -target=aws_kms_key.e2e" in result.stdout) == (
-        repair and stage != "init"
-    )
     report_file = tmp_path / "summary.md"
     report = report_file.read_text() if report_file.exists() else ""
     assert ("Reviewed plan table" in report) == (stage == "pack")

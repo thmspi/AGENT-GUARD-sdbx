@@ -5,9 +5,6 @@ on:
       target:
         type: string
         required: true
-      repair_e2e_key:
-        type: boolean
-        default: false
     secrets:
       PLAN_BUNDLE_PASSPHRASE:
         required: true
@@ -44,7 +41,6 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       ALWAYS_BUILD: ${{ vars.ALWAYS_BUILD }}
       TF_VAR_e2e_plan_role_arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
-      REPAIR_E2E_KEY: ${{ inputs.repair_e2e_key }}
     steps:
       - name: Check plan encryption secret
         env:
@@ -197,12 +193,8 @@ jobs:
             terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \
             -backend-config="region=$AWS_REGION"
-          plan_args=(-var-file="environments/$TARGET.tfvars")
-          if [[ "${REPAIR_E2E_KEY:-false}" == true ]]; then
-            plan_args+=(-target=aws_kms_key.e2e)
-          fi
           ci_run 'Create Terraform plan' 'Inspect Terraform diagnostics above, then generate a fresh plan in the workflow.' \
-            terraform plan -input=false -lock=false "${plan_args[@]}" -out="$plan_dir/plan"
+            terraform plan -input=false -lock=false -var-file="environments/$TARGET.tfvars" -out="$plan_dir/plan"
           summarize_plan() {
             terraform show -json "$plan_dir/plan" | tf-summarize -md > "$plan_dir/table"
           }
@@ -210,11 +202,7 @@ jobs:
           publish_plan() {
             printf '### Terraform plan\n\nEnvironment **%s** · Commit **%s**\n\n' "$TARGET" "$SHA"
             cat "$plan_dir/table"
-            if [[ "${REPAIR_E2E_KEY:-false}" == true ]]; then
-              printf '\nThis recovery plan changes only the test credential key read policy. Review and approve it, then generate a fresh full deployment plan.\n'
-            else
-              printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Three isolated shards use six dedicated synthetic accounts, send at most 14 chat requests in total, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
-            fi
+            printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Three isolated shards use six dedicated synthetic accounts, send at most 14 chat requests in total, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
           }
           publish_plan
           ci_summary "$(publish_plan)"
@@ -338,7 +326,7 @@ jobs:
   acceptance:
     name: Live E2E acceptance
     needs: apply
-    if: ${{ needs.apply.result == 'success' && !inputs.repair_e2e_key }}
+    if: ${{ needs.apply.result == 'success' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

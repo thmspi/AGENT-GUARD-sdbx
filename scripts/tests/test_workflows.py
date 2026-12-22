@@ -319,7 +319,7 @@ def test_browser_e2e_gates_and_evidence():
     assert "terraform apply -input=false" in apply
     assert "npm run test:e2e" not in apply
     assert "needs: apply" in acceptance
-    assert "needs.apply.result == 'success' && !inputs.repair_e2e_key" in acceptance
+    assert "needs.apply.result == 'success'" in acceptance
     assert "environment: playground" not in acceptance
     assert "role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}" in acceptance
     assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
