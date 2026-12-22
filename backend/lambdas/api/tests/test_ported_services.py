@@ -158,6 +158,9 @@ def test_delete_retry(memory_service):
     assert [archive.metadata(e)["kind"] for e in archive.events("alice", ID)] == [
         "delete"
     ]
+    with patch("archive_records.put", wraps=archive.put) as put:
+        history.delete_conversation("alice", ID)
+        put.assert_not_called()
     history.delete_conversation("alice", OTHER_ID)
 
 
@@ -648,3 +651,131 @@ def test_consistent_invalid_scope(memory_service, field):
             event["metadata"][field]["stringValue"] = "invalid"
     with pytest.raises(ValueError):
         history.get_conversation("alice", ID, payloads=False)
+
+
+# Distinguish the service's empty actor from a missing memory or an unrelated actor.
+@pytest.mark.parametrize(
+    "code,message",
+    [
+        ("ResourceNotFoundException", "Memory not found"),
+        ("ResourceNotFoundException", "Actor another-actor not found"),
+        ("AccessDeniedException", "Actor synthetic not found"),
+    ],
+)
+def test_list_sessions_keeps_unexpected_errors(memory_service, code, message):
+    memory_service.client.get_paginator.side_effect = None
+    memory_service.client.get_paginator.return_value.paginate.side_effect = ClientError(
+        {"Error": {"Code": code, "Message": message}}, "ListSessions"
+    )
+    with pytest.raises(ClientError):
+        list(archive.actor_sessions("archive", "synthetic"))
+
+
+# Treat the observed native empty-actor response as an empty history and retryable cleanup.
+def test_empty_actor_list_sessions(memory_service):
+    assert history.read_history("new-user") == []
+    history.save_turn("new-user", CONV, chat_turn())
+    history.delete_conversation("new-user", ID)
+    history.forget("new-user")
+    history.cleanup("new-user")
+    assert history.read_history("new-user") == []
+
+
+# Verify repeated cleanup scans only possible short-term generations and deletes retired long-term data once.
+def test_cleanup_reuses_generation_scope(memory_service):
+    history.forget("alice")
+    first = history.active_profile("alice")["generation"]
+    history.forget("alice")
+    second = history.active_profile("alice")["generation"]
+    history.save_turn("alice", CONV, chat_turn())
+    item = history.get_conversation("alice", ID)
+    history.delete_conversation("alice", ID)
+    history.forget("alice")
+    active = history.active_profile("alice")["generation"]
+    history.save_turn("alice", {"id": OTHER_ID, "title": "Visible"}, chat_turn(ID))
+    visible = history.get_conversation("alice", OTHER_ID)
+    for generation in [second, active]:
+        recall_actor = history.short_actor("alice", item, generation)
+        key = ("short", recall_actor, ID, "late")
+        memory_service.events[key] = dict(
+            zip(("memoryId", "actorId", "sessionId", "eventId"), key, strict=True)
+        )
+        user_actor = history.actor("alice", generation)
+        recalled_record(
+            memory_service,
+            "long",
+            f"/summaries/{user_actor}/{item['generation']}/",
+            generation,
+        )
+    visible_key = (
+        "short",
+        history.short_actor("alice", visible, active),
+        OTHER_ID,
+        "visible",
+    )
+    memory_service.events[visible_key] = dict(
+        zip(("memoryId", "actorId", "sessionId", "eventId"), visible_key, strict=True)
+    )
+    with (
+        patch("history.remove_events", wraps=history.remove_events) as remove,
+        patch(
+            "archive_records.delete_records", wraps=archive.delete_records
+        ) as records,
+    ):
+        history.cleanup("alice")
+    assert sorted(
+        call.args for call in remove.call_args_list if call.args[0] == "short"
+    ) == sorted(
+        [
+            ("short", history.short_actor("alice", item, second), ID),
+            ("short", history.short_actor("alice", item, active), ID),
+        ]
+    )
+    assert ("long", second) not in memory_service.records
+    assert ("long", active) not in memory_service.records
+    assert visible_key in memory_service.events
+    assert len([key for key in memory_service.events if key[0] == "short"]) == 1
+    assert all(
+        call.args[1]
+        != f"/summaries/{history.actor('alice', first)}/{item['generation']}/"
+        for call in records.call_args_list
+    )
+    assert all(
+        call.args[1]
+        != f"/summaries/{history.actor('alice', second)}/{item['generation']}/"
+        for call in records.call_args_list
+    )
+    assert (
+        len(
+            [
+                call
+                for call in records.call_args_list
+                if call.args[1] == f"/summaries/{history.actor('alice', second)}/"
+            ]
+        )
+        == 1
+    )
+
+
+# Preserve the baseline generation and break equal-issuance ties exactly as the active profile does.
+@pytest.mark.parametrize("known_baseline", [True, False])
+def test_cleanup_baseline_order(memory_service, known_baseline):
+    earlier = "10000000-0000-4000-8000-000000000000"
+    baseline = "20000000-0000-4000-8000-000000000000"
+    later = "30000000-0000-4000-8000-000000000000"
+    item = {"id": ID, "generation": OTHER_ID, "profile": baseline, "deleted": True}
+    generations = {earlier: NOW, later: NOW}
+    if known_baseline:
+        generations[baseline] = NOW
+    expected = [baseline, later] if known_baseline else [earlier, later]
+    with (
+        patch("history.remove_events") as remove,
+        patch("archive_records.delete_records"),
+    ):
+        history.clean_conversation("alice", item, generations)
+    assert sorted(
+        call.args for call in remove.call_args_list if call.args[0] == "short"
+    ) == sorted(
+        ("short", history.short_actor("alice", item, generation), ID)
+        for generation in expected
+    )

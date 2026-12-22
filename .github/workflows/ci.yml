@@ -83,6 +83,26 @@ jobs:
           ci_run 'Typecheck frontend' 'cd frontend && npm run typecheck' npm run typecheck
           ci_run 'Build frontend' 'cd frontend && npm run build' npm run build
         working-directory: frontend
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: |
+          source "$GITHUB_WORKSPACE/.github/ci/report.sh"
+          ci_run 'Install Playwright Chromium' 'cd frontend && npx playwright install --with-deps chromium --only-shell' npx playwright install --with-deps chromium --only-shell
+      - name: Run browser regression tests
+        working-directory: frontend
+        run: |
+          source "$GITHUB_WORKSPACE/.github/ci/report.sh"
+          ci_run 'Browser regression tests' 'cd frontend && npm run test:browser' npm run test:browser
+      - name: Upload browser test evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-evidence
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   backend:
     name: Backend services

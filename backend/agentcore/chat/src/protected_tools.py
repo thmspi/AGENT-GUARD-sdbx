@@ -11,6 +11,7 @@ Responsibilities:
 
 import http.client
 import json
+import logging
 import os
 import re
 from contextlib import closing
@@ -22,6 +23,8 @@ from strands import tool
 from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
 
 from safety import Decision, check
+
+LOGGER = logging.getLogger(__name__)
 
 
 class ToolDeniedError(Exception):
@@ -173,6 +176,7 @@ class ProtectedTools:
                 and arguments["document_id"] in ("doc-a", "doc-b")
             )
         ):
+            LOGGER.warning("Rejected invalid model tool request")
             self.failure = ToolDeniedError()
             event.cancel_tool = "Invalid tool request"
 
@@ -191,6 +195,7 @@ class ProtectedTools:
                 raise ValueError
             return passage
         except ToolDeniedError:
+            LOGGER.warning("Gateway denied model tool request")
             self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()

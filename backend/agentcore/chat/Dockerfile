@@ -12,7 +12,11 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache --no-python-downloads
 
 FROM python
-RUN addgroup -g 10001 runtime && adduser -D -H -u 10001 -G runtime runtime
+# Normalize the locked runtime account's password-age field after adduser writes the current day.
+RUN addgroup -g 10001 runtime \
+    && adduser -D -H -u 10001 -G runtime runtime \
+    && sed -i -E 's/^runtime:([^:]*):[0-9]+:/runtime:\1:0:/' /etc/shadow \
+    && awk -F: '$1 == "runtime" && $2 ~ /^[!*]/ && $3 == "0" { found = 1 } END { exit !found }' /etc/shadow
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY src/ ./src/

@@ -4,7 +4,7 @@
 
 Use `main` as the integration branch and create short-lived `feature/<topic>` branches from it. Open PRs into `main` and require `CI gate` before merge. The existing migration PR branch may remain until it is merged; no historical branches are deleted automatically.
 
-There is one GitHub environment: `playground`. The `Deploy playground` workflow runs on a push to any branch or by manual dispatch on a selected branch. Planning runs automatically without an environment and uses a separate read-only IAM role. Only apply uses playground, its required reviewer and disabled administrator bypass. Review the completed plan before approving apply. Deployment does not require promotion through develop/dev/prod.
+There is one GitHub environment: `playground`. The `Deploy playground` workflow runs on a push to any branch or by manual dispatch on a selected branch. Planning runs automatically without an environment and uses a separate read-only IAM role. Only apply uses playground, its required reviewer and disabled administrator bypass. Review the completed plan before approving apply and the automatic bounded post-apply E2E suite. Deployment does not require promotion through develop/dev/prod.
 
 The shared workflow accepts only the `playground` target. Terraform uses `infra/environments/playground.tfvars`, resource prefix `agent-guard-playground`, and state key `playground/terraform.tfstate`. Existing dev/prod state keys and resources remain untouched. Legacy dev/prod Terraform fixtures are retained for regression checks; they are not deployment targets.
 
@@ -14,7 +14,7 @@ Configure `AWS_PLAN_ROLE_ARN`, `AWS_REGION` and `TF_STATE_BUCKET` as repository 
 
 PR CI runs for `main`, selects component suites by changed paths, always scans secrets and evaluates the required `CI gate`. Fork PRs remain refused under the existing same-repository policy. PR jobs cannot request deployment OIDC credentials or secrets. Mutation reporting is separate from required gates.
 
-General checks use `ubuntu-24.04`; backend container checks, Terraform and native ARM packaging use `ubuntu-24.04-arm`. Setup actions pin Node 22.23.5, Python 3.14.10, uv 0.8.17 and Terraform 1.13.5. Architecture-specific caches, checksum verification, encrypted plan bundles, immutable build artifacts and one-day artifact retention remain in place. Apply restores the exact approved plan and artifacts and is serialized for playground; it never rebuilds. Stale/expired plans require a fresh plan and review. Prior custom runner infrastructure has not been retired.
+General checks use `ubuntu-24.04`; backend container checks, Terraform and native ARM packaging use `ubuntu-24.04-arm`. Setup actions pin Node 22.23.5, Python 3.14.10, uv 0.8.17 and Terraform 1.13.5. Architecture-specific caches, checksum verification, encrypted plan bundles, immutable build artifacts and one-day artifact retention remain in place. Apply restores the exact approved plan and artifacts and is serialized for playground. After a successful apply, the separate `acceptance` job depends explicitly on `apply` and runs in a three-runner matrix under the shared deployment workflow concurrency group. It verifies the applied state object ETag before sending any live traffic, so a newer deployment cannot receive acceptance credit for an older apply. Each shard uses the read-only planning role with a scoped OIDC session to retrieve its own two Terraform-generated synthetic account credentials from encrypted SSM parameters and clears AWS credentials before launching the browser. Stale/expired plans require a fresh plan and review. Prior custom runner infrastructure has not been retired.
 
 ## Backend service convention
 
@@ -30,7 +30,9 @@ that exact archive, then records its image ID and archive checksum as before.
 Publication verifies the approved configuration or manifest digest against ECR,
 covering both Docker image-store formats.
 The Docker context excludes local Python bytecode, and the OS installation removes
-its machine-specific linker auxiliary cache. Identical source and resolved
+its machine-specific linker auxiliary cache. The locked runtime account has a
+constant password-age day in `/etc/shadow` because `adduser` otherwise writes the
+current UTC day into the image. Identical source and resolved
 dependencies therefore retain the same deployment identity across fresh checkouts;
 branch-scoped GitHub caches remain a build optimization.
 
@@ -55,10 +57,18 @@ Run applicable checks before pushing:
 - Shared tooling: `backend/lambdas/api/.venv/bin/python -m pytest scripts/tests`, Ruff lint/format and Bandit for scripts.
 - Workflows: `bash .github/ci/self-check.sh`, Actionlint 1.7.7 and Gitleaks 8.24.3.
 - Backend: `python3 scripts/services.py check`, including full-source pytest coverage, Ruff, Bandit and Trivy; Docker is required for scans. Mutation tests are optional outside required gates.
-- Frontend: `npm ci`, lint, format check, Vitest, typecheck and build from frontend.
+- Frontend: `npm ci`, lint, format check, Vitest, typecheck and build from frontend. Install Chromium with `npx playwright install chromium --only-shell` and run `npm run test:browser`. CI retains the Playwright HTML report, screenshots and failure traces for seven days. The local browser suite uses synthetic Cognito/API responses and exercises the normal frontend entry point.
 - Infrastructure: build artifacts with `bash .github/ci/build.sh`; Terraform fmt, backend-disabled init, validate, mocked tests, TFLint and Checkov. Never run infrastructure/state mutations locally.
 
 Hosted suite equivalence, ARM execution on the target and timing comparisons remain required before runner migration acceptance. Compare at least three comparable cold/warm runs where available, separate queue time and approval waits from execution, record cache outcomes, and investigate a repeatable median increase exceeding both 5% and 5 seconds. Local mocks do not prove cloud acceptance.
 
 
 The infrastructure job also evaluates the actual Cedar policy templates using the pinned development-only Cedar WASM evaluator. Run `npm ci --prefix infra/tests/cedar --ignore-scripts --no-audit` followed by `npm --prefix infra/tests/cedar test` from the repository root. Terraform mock tests bind the deployed statements to those templates. Native Gateway enforcement and target invocation evidence still require approved cloud verification.
+
+## Browser acceptance coverage
+
+The PR suite builds and serves the production frontend locally. It uses synthetic Cognito and HTTP responses to exercise sign-in, reset, logout, session expiry, owned-conversation request contracts, ordered streaming/archive history, failed tool and safety responses, stopped requests, message size limits, storage outages, rename, delete, retention notice, memory reset/cleanup and mobile panels. The monitor is explicitly labelled simulated. The backend integration, SDK and Cedar suites cover application and authorization logic independently.
+
+The approved playground deployment runs `npm run test:e2e` after apply using isolated dedicated `reader` and `evaluator` users across three parallel runners. The test profiles are limited to playground and use generated passwords in KMS-encrypted SecureString parameters `/agent-guard-playground/e2e/reader` and `/agent-guard-playground/e2e/evaluator` for the first shard, and corresponding `-2` and `-3` parameters for the other shards. The deployment role must have access to create these resources and read/decrypt the test parameters; the existing read-only planning role has an operational inline policy maintained directly in AWS granting `kms:Decrypt` on the dedicated E2E key only via regional SSM and only for the six synthetic parameters. The Terraform key policy uses the same account IAM delegation as the other project KMS keys. Maintain the operational policy directly in AWS with explicit manual approval if the test key is replaced. Passwords are sensitive Terraform state and must remain in the encrypted backend. The live suite uses bounded prompts, checks both tool permission profiles, guardrail interruption, owned short-term recall, cross-user denial, history restoration, rename and deletion, confirmed memory reset and cleanup, and cross-conversation long-term fact/preference recall. It deletes the synthetic conversations it created and resets only the dedicated accounts. Live traces and videos are disabled, and only explicit synthetic screenshots are uploaded.
+
+Live recall can fail while service-managed extraction is pending. The suite waits 45 seconds between at most three cross-conversation probes. Native extraction-record inspection for each strategy, target invocation absence, runtime replacement/rollback, output-safety provider outage and asynchronous seven-day cleanup still require the bounded AWS acceptance procedures in the Runtime guide. Keep these roadmap criteria open until native evidence is collected.

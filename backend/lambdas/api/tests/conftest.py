@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 import archive_records
 import history
@@ -125,6 +126,16 @@ def memory_service(monkeypatch):
                     }
                 )
             ]
+            if not selected:
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "ResourceNotFoundException",
+                            "Message": f"Actor {kwargs['actorId']} not found",
+                        }
+                    },
+                    "ListSessions",
+                )
             field = "sessionSummaries"
         else:
             selected = [

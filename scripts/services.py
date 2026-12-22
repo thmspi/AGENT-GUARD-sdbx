@@ -31,9 +31,9 @@ SCANNER = "aquasec/trivy:0.76.2"
 REVIEWED_API_DIAGNOSTICS = (
     ("archive_records.x_actor", 4, '        raise ValueError("Missing user identity")'),
     (
-        "archive_records.x_sessions",
-        21,
-        '                raise ValueError("Unexpected archive actor")',
+        "archive_records.x_actor_sessions",
+        19,
+        '                    raise ValueError("Unexpected memory actor")',
     ),
     (
         "archive_records.x_events",
@@ -203,6 +203,11 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
+    "main.x_invoke__mutmut_163": (
+        "-                                    + json.dumps(records, ensure_ascii=False)",
+        "+                                    + json.dumps(records, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
     "archive_scope.x_resolve__mutmut_8": (
         "-    retained = False",
         "+    retained = None",

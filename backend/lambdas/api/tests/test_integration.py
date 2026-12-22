@@ -170,7 +170,7 @@ def test_stream_tool_denial():
         )
         assert status == 200
         assert list(chunks) == [
-            b'event: error\ndata: {"message": "Tool access denied."}\n\n'
+            b'event: error\ndata: {"message": "Tool access denied.", "code": "tool_denied"}\n\n'
         ]
 
 
@@ -468,3 +468,13 @@ def test_ownership_store_unavailable():
         }
         assert json.loads(b"".join(chunks)) == {"error": "History unavailable"}
         generate.assert_not_called()
+
+
+# Verify a specific Runtime safety error reaches the browser without exposing input or output.
+def test_stream_application_error():
+    with patch("runtime.reply", side_effect=runtime.RuntimeReplyError("input_blocked")):
+        status, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
+        assert status == 200
+        assert list(chunks) == [
+            b'event: error\ndata: {"message": "Response interrupted. Please try again.", "code": "input_blocked"}\n\n'
+        ]

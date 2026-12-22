@@ -334,14 +334,39 @@ def remove_events(memory_id, actor_id, session_id):
         archive.delete_event(memory_id, actor_id, session_id, event["eventId"])
 
 
-def clean_conversation(user, item, generations):
+def clean_conversation(user, item, generations, *, retired=None):
     short = os.environ["AGENTCORE_MEMORY_ID"]
     long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
-    for generation in generations:
-        user_actor = actor(user, generation)
+    baseline = generations.get(item["profile"])
+    for generation, issued in generations.items():
+        # A conversation cannot have recall in a profile preceding its creation.
+        if baseline is not None and (issued, generation) < (baseline, item["profile"]):
+            continue
+        if (
+            retired is not None
+            and generation not in retired
+            and not item.get("deleted")
+        ):
+            continue
         remove_events(short, short_actor(user, item, generation), item["id"])
-        remove_events(long, user_actor, item["generation"])
-        archive.delete_records(long, f"/summaries/{user_actor}/{item['generation']}/")
+        # User-wide cleanup handles all retired long-term records in one pass.
+        if retired is None or generation not in retired:
+            user_actor = actor(user, generation)
+            remove_events(long, user_actor, item["generation"])
+            archive.delete_records(
+                long, f"/summaries/{user_actor}/{item['generation']}/"
+            )
+
+
+def purge_archive(user, conversation_id):
+    for event in archive.events(user, conversation_id, payloads=False):
+        if archive.metadata(event)["kind"] != "delete":
+            archive.delete_event(
+                archive.memory_id(),
+                archive.actor(user),
+                conversation_id,
+                event["eventId"],
+            )
 
 
 def delete_conversation(user_id, conversation_id):
@@ -352,14 +377,7 @@ def delete_conversation(user_id, conversation_id):
         put_conversation(user_id, item, "delete", {}, key="delete")
     # Revocation precedes all physical cleanup. The marker survives failed retries.
     clean_conversation(user_id, item, profile_generations(user_id))
-    for event in archive.events(user_id, conversation_id, payloads=False):
-        if archive.metadata(event)["kind"] != "delete":
-            archive.delete_event(
-                archive.memory_id(),
-                archive.actor(user_id),
-                conversation_id,
-                event["eventId"],
-            )
+    purge_archive(user_id, conversation_id)
 
 
 def cleanup(user_id):
@@ -371,21 +389,14 @@ def cleanup(user_id):
         )
     retired = set(generations) - ({profile["generation"]} if profile else set())
     for item in all_conversations(user_id, payloads=False):
+        clean_conversation(user_id, item, generations, retired=retired)
         if item.get("deleted"):
-            delete_conversation(user_id, item["id"])
-        else:
-            clean_conversation(user_id, item, retired)
+            purge_archive(user_id, item["id"])
     long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
     for generation in retired:
         user_actor = actor(user_id, generation)
-        pages = (
-            archive.client()
-            .get_paginator("list_sessions")
-            .paginate(memoryId=long, actorId=user_actor, maxResults=100)
-        )
-        for page in pages:
-            for session in page["sessionSummaries"]:
-                remove_events(long, user_actor, session["sessionId"])
+        for session in archive.actor_sessions(long, user_actor):
+            remove_events(long, user_actor, session)
         for kind in ("facts", "preferences", "summaries"):
             archive.delete_records(long, f"/{kind}/{user_actor}/", descendants=True)
 

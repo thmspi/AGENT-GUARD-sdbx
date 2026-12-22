@@ -219,7 +219,7 @@ def test_large_response(transport):
         (None, Decision.SERVICE_ERROR, ValueError),
     ],
 )
-def test_failure_is_sticky(monkeypatch, failure, decision, expected):
+def test_failure_is_sticky(monkeypatch, failure, decision, expected, caplog):
     call = Mock(return_value="Synthetic", side_effect=failure)
     monkeypatch.setattr(tools, "gateway_call", call)
     safety = Mock(return_value=decision)
@@ -239,6 +239,8 @@ def test_failure_is_sticky(monkeypatch, failure, decision, expected):
         safety.assert_called_once_with("Synthetic", "INPUT")
     else:
         safety.assert_not_called()
+    if isinstance(failure, tools.ToolDeniedError):
+        assert "Gateway denied model tool request" in caplog.messages
 
 
 # Verify the two-tool and three-model-call limits fail closed.
@@ -271,11 +273,12 @@ def test_call_limits(monkeypatch):
         ("read_document", {"document_id": ["doc-a"]}),
     ],
 )
-def test_invalid_model_tool(name, arguments):
+def test_invalid_model_tool(name, arguments, caplog):
     invocation = tools.ProtectedTools(TOKEN)
     event = Mock(tool_use={"name": name, "input": arguments}, cancel_tool=False)
     invocation.before_tool(event)
     assert event.cancel_tool == "Invalid tool request"
+    assert "Rejected invalid model tool request" in caplog.messages
     with pytest.raises(tools.ToolDeniedError):
         invocation.before_model(None)
 
@@ -362,10 +365,10 @@ def test_real_tool_loop(monkeypatch, name, args, denied, decision):
     assert histories, result.text
     gateway.assert_called_once_with(TOKEN, name, args)
     if denied:
-        assert result.status_code == 403 and result.json() == {"error": "tool_denied"}
+        assert result.status_code == 200 and result.json() == {"error": "tool_denied"}
         assert len(histories) == 1
     elif decision == Decision.BLOCKED:
-        assert result.status_code == 403 and result.json() == {"error": "input_blocked"}
+        assert result.status_code == 200 and result.json() == {"error": "input_blocked"}
         assert len(histories) == 1
     else:
         assert result.status_code == 200 and result.json() == {

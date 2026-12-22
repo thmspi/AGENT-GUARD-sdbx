@@ -160,6 +160,7 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
             {
                 "actions/checkout@v4": 10,
                 "actions/cache@v4": 6,
+                "actions/upload-artifact@v4": 1,
                 "terraform-linters/setup-tflint@v6": 1,
                 "actions/setup-node@v4": 3,
                 "actions/setup-python@v5": 3,
@@ -170,16 +171,16 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
         ),
         (
             "terraform",
-            {"plan", "apply"},
+            {"plan", "apply", "acceptance"},
             {
-                "actions/checkout@v4": 4,
+                "actions/checkout@v4": 5,
                 "actions/cache@v4": 5,
                 "actions/cache/restore@v4": 1,
                 "actions/cache/save@v4": 1,
-                "aws-actions/configure-aws-credentials@v4": 2,
-                "actions/upload-artifact@v4": 1,
+                "aws-actions/configure-aws-credentials@v4": 3,
+                "actions/upload-artifact@v4": 2,
                 "actions/download-artifact@v4": 1,
-                "actions/setup-node@v4": 1,
+                "actions/setup-node@v4": 2,
                 "actions/setup-python@v5": 2,
                 "astral-sh/setup-uv@v6": 1,
                 "hashicorp/setup-terraform@v3": 2,
@@ -303,3 +304,34 @@ def test_runtime_packaging_initializes_buildx(workflow, job):
     assert steps.index("docker/setup-buildx-action@v3") < steps.index(
         "bash .github/ci/build.sh"
     )
+
+
+# Verify browser regression and cloud acceptance execute in their corresponding gates.
+def test_browser_e2e_gates_and_evidence():
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    ci = (root / "ci.yml").read_text()
+    frontend = ci.split("  frontend:\n", 1)[1].split("  backend:\n", 1)[0]
+    assert "npm run test:browser" in frontend
+    assert "frontend/playwright-report/" in frontend
+    assert "frontend/test-results/" in frontend
+    deployment = (root / "terraform.yml").read_text()
+    apply, acceptance = deployment.split("  acceptance:\n", 1)
+    assert "terraform apply -input=false" in apply
+    assert "npm run test:e2e" not in apply
+    assert "needs: apply" in acceptance
+    assert "needs.apply.result == 'success'" in acceptance
+    assert "environment: playground" not in acceptance
+    assert "role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}" in acceptance
+    assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
+    assert "fail-fast: false" in acceptance
+    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 4))
+    assert '--shard="$E2E_SHARD/3"' in acceptance
+    assert "playground-browser-evidence-${{ matrix.shard }}" in acceptance
+    assert acceptance.index(
+        "Verify the playground still matches this apply"
+    ) < acceptance.index("npm run test:e2e")
+    assert "--with-decryption" in acceptance
+    assert (
+        "unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN" in acceptance
+    )
+    assert "live-test-results/**/*.png" in acceptance
