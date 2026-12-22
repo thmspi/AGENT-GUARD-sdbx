@@ -85,6 +85,7 @@ def test_success_and_request_isolation(runtime, reason):
     ]
     kwargs = factory.call_args.kwargs
     assert kwargs["messages"] == []
+    assert kwargs["system_prompt"] == main.SYSTEM_PROMPT
     assert kwargs["model"] is model.return_value
     assert {tool.tool_name for tool in kwargs["tools"]} == {
         "read_document",
@@ -270,6 +271,7 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     histories = []
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        assert system_prompt == main.SYSTEM_PROMPT
         assert {spec["name"] for spec in tool_specs} == {
             "read_document",
             "list_demo_catalog",

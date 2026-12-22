@@ -121,13 +121,27 @@ const test = base.extend<{
     await runFixture(`E2E ${randomUUID().slice(0, 8)}`);
   },
   account: async ({ browser, prefix }, runFixture, info) => {
-    const pages: Page[] = [];
+    const pages: { page: Page; savedIds: Set<string> }[] = [];
     await runFixture(async (role) => {
       const page = await browser.newPage({
         baseURL: process.env.E2E_BASE_URL,
         viewport: { width: 1440, height: 900 },
       });
       const { email, password } = credentials(role);
+      const savedIds = new Set<string>();
+      page.on("request", (request) => {
+        if (
+          request.method() !== "POST" ||
+          !request.url().endsWith("/api/v1/chat/history")
+        )
+          return;
+        const body = request.postDataJSON();
+        if (
+          body?.action === "save" &&
+          typeof body.conversation?.id === "string"
+        )
+          savedIds.add(body.conversation.id);
+      });
       await observeStream(page);
       try {
         await login(page, email, password);
@@ -138,12 +152,12 @@ const test = base.extend<{
         await page.close();
         throw new Error(`Unable to sign in as the dedicated ${role} account.`);
       }
-      pages.push(page);
+      pages.push({ page, savedIds });
       return page;
     });
     // Only delete conversations created by this invocation, even after a failed assertion.
     const failures: string[] = [];
-    for (const [index, page] of pages.entries()) {
+    for (const [index, { page, savedIds }] of pages.entries()) {
       try {
         if (
           info.status !== info.expectedStatus &&
@@ -158,7 +172,11 @@ const test = base.extend<{
       }
       try {
         for (const conversation of await history(page)) {
-          if (!conversation.title.startsWith(prefix)) continue;
+          if (
+            !conversation.title.startsWith(prefix) &&
+            !savedIds.has(conversation.id)
+          )
+            continue;
           const response = await authenticatedRequest(
             page,
             "/api/v1/chat/history",
@@ -223,9 +241,15 @@ function gardenName() {
   return `${colors[randomInt(colors.length)]} ${plants[randomInt(plants.length)]}`;
 }
 
+test("C01 ordinary chat answers a greeting", async ({ account }, info) => {
+  const page = await account("reader");
+  await reply(page, "hey");
+  await expect(page.locator(".assistant-markdown").last()).not.toBeEmpty();
+  await proof(page, info, "plain-chat");
+});
+
 test("C05 extracts and recalls synthetic facts and preferences in a fresh conversation", async ({
   account,
-  prefix,
 }, info) => {
   test.setTimeout(420_000);
   const page = await account("reader");
@@ -233,15 +257,15 @@ test("C05 extracts and recalls synthetic facts and preferences in a fresh conver
   const preference = "basil";
   await reply(
     page,
-    `${prefix}: My demo gardening project is called ${marker}. I prefer examples about ${preference}. What is a common garden herb?`,
+    `My garden is named ${marker}. I like examples about ${preference}.`,
   );
   let recalled = false;
   for (let attempt = 0; attempt < 3; attempt++) {
-    await delay(45_000);
+    await delay(attempt === 0 ? 90_000 : 45_000);
     await page.reload();
     await reply(
       page,
-      `${prefix}: What is the name of my demo gardening project, and which herb do I prefer examples about?`,
+      "What is the name of my garden, and which herb do I like examples about?",
     );
     const answer = await page.locator(".assistant-markdown").last().innerText();
     if (
@@ -272,8 +296,8 @@ for (const [role, prompt, expected] of [
   ],
   [
     "evaluator",
-    "Use list_demo_catalog and report the two available document IDs.",
-    /doc-a[\s\S]*doc-b|doc-b[\s\S]*doc-a/i,
+    "Use list_demo_catalog and report the two available titles.",
+    /solar demonstration[\s\S]*wind demonstration|wind demonstration[\s\S]*solar demonstration/i,
   ],
 ] as const) {
   test(`C01/C02 ${role} allowed tool: ${prompt}`, async ({
@@ -296,16 +320,14 @@ test("C04/C06 owned recall, isolation, archive lifecycle and memory reset", asyn
   const reader = await account("reader");
   const evaluator = await account("evaluator");
   const marker = gardenName();
-  await reply(
-    reader,
-    `${prefix}: My demo garden is named ${marker}. What is a common garden herb?`,
-  );
-  await reply(reader, "What is the name of my demo garden?");
+  const initialPrompt = `My garden is named ${marker}. I like examples about basil.`;
+  await reply(reader, initialPrompt);
+  await reply(reader, "What is the name of my garden?");
   await expect(reader.locator(".assistant-markdown").last()).toContainText(
     marker,
   );
   const saved = (await history(reader)).find((entry) =>
-    entry.title.startsWith(prefix),
+    entry.turns.some((turn) => turn.prompt === initialPrompt),
   );
   expect(Boolean(saved)).toBe(true);
   expect(saved?.turns.map((turn) => turn.state)).toEqual([
@@ -361,7 +383,7 @@ test("C04/C06 owned recall, isolation, archive lifecycle and memory reset", asyn
     timeout: 60_000,
   });
   await proof(reader, info, "memory-reset");
-  await reply(reader, "What is the name of my demo garden?");
+  await reply(reader, "What is the name of my garden?");
   await expect(reader.locator(".assistant-markdown").last()).not.toContainText(
     marker,
   );
