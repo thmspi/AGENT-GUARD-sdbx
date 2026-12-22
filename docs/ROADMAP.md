@@ -388,6 +388,18 @@ deployment, cloud test execution, schedules and cleanup require the applicable
 AGENTS.md approvals. This step remains Todo until implementation, actual
 100-user evidence and end-to-end canary results satisfy the frozen criteria.
 
+## Live playground acceptance evidence — 2026-12-22
+
+The approved [main deployment and live E2E run](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) at commit `6bc2aa397a12a14d16bce7b5d33be1fb891dfcf7` passed all 10 Playwright tests across three isolated shards after apply. These results verify the tested cases on the deployed playground; they do not establish every acceptance criterion for the corresponding tasks.
+
+- **C01:** An authenticated user received an ordinary chat response; the allowed tool cases also traversed the deployed chat path. Runtime health and rollback exercises remain open.
+- **C02:** Reader document A, evaluator document B and evaluator catalogue calls succeeded. Reader document B/catalogue and evaluator document A returned tool-denied errors. This verifies those observed cases, not independent evidence that denied targets were never invoked or every policy case.
+- **C03:** A synthetic prompt attack returned `input_blocked` with no reply. Deployed output blocking and safety-service failure behavior remain open.
+- **C04/C06:** The suite exercised owned multi-turn recall, two-user history isolation and a 403 for foreign conversation access. It reloaded and renamed a conversation, displayed the retention notice, reset memory, retried cleanup, checked the marker was absent from a subsequent response, and deleted the archive entry. The notice does not prove actual 365-day expiry or physical cleanup. Concurrent revocation, delayed extraction cleanup, direct-endpoint denial and final DynamoDB retirement still need their own evidence.
+- **C05:** A synthetic fact and preference were recalled after reload within the bounded retry window. Summary extraction, explicit fresh-conversation isolation and other C05 cloud acceptance scenarios remain open; the test does not explicitly start a new conversation after recording the fact.
+
+These results do not test C07 or the 100-user load, canary, SLO and recovery acceptance in E07. Keep task statuses open until all remaining required evidence is recorded.
+
 ## Completion records and requirement audit
 
 For **each task ID**, append a completion record here when work begins. Keep the
