@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "model_profile", "memory", "tools", "safety_provider", "max_tokens", "timeout_seconds"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "model_profile": {"type": "string", "enum": ["chat"]},
+    "memory": {"type": "string", "enum": ["off", "short", "full"]},
+    "tools": {"type": "array", "uniqueItems": true, "items": {"type": "string", "enum": ["read_document", "list_demo_catalog"]}},
+    "safety_provider": {"type": "string", "enum": ["bedrock"]},
+    "max_tokens": {"type": "integer", "minimum": 1, "maximum": 2048},
+    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 40}
+  }
+}

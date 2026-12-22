@@ -17,6 +17,21 @@ mock_provider "random" {}
 
 mock_provider "aws" {
   alias = "mocked"
+  mock_resource "aws_appconfig_application" {
+    override_during = plan
+    defaults = {
+      id  = "app1234"
+      arn = "arn:aws:appconfig:eu-west-3:000000000000:application/app1234"
+    }
+  }
+  mock_resource "aws_appconfig_environment" {
+    override_during = plan
+    defaults        = { environment_id = "env1234" }
+  }
+  mock_resource "aws_appconfig_configuration_profile" {
+    override_during = plan
+    defaults        = { configuration_profile_id = "cfg1234" }
+  }
   mock_resource "aws_bedrockagentcore_memory" {
     override_during = plan
     defaults = {
@@ -127,9 +142,62 @@ override_resource {
   }
 }
 
+# Give the rollback alarm a stable identity for plan-only monitor assertions.
+override_resource {
+  target          = aws_cloudwatch_metric_alarm.chat_config_failure
+  override_during = plan
+  values          = { arn = "arn:aws:cloudwatch:eu-west-3:000000000000:alarm:config-failure" }
+}
+
+# Give the monitoring role a stable identity without replacing its trust policy.
+override_resource {
+  target          = aws_iam_role.chat_config_monitor
+  override_during = plan
+  values          = { arn = "arn:aws:iam::000000000000:role/config-monitor" }
+}
+
 run "dev_security_boundaries" {
   command   = plan
   providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
+
+  # Reject unsupported capabilities with the same schema shipped in the Runtime image.
+  assert {
+    condition = (
+      one(aws_appconfig_configuration_profile.chat.validator).type == "JSON_SCHEMA" &&
+      jsondecode(one(aws_appconfig_configuration_profile.chat.validator).content).additionalProperties == false &&
+      jsondecode(aws_appconfig_hosted_configuration_version.chat.content) == local.chat_capabilities &&
+      aws_appconfig_configuration_profile.chat.kms_key_identifier == aws_kms_key.chat_images.arn &&
+      aws_appconfig_deployment.chat.kms_key_identifier == aws_kms_key.chat_images.arn
+    )
+    error_message = "Hosted configuration must be encrypted and validated against the Runtime schema."
+  }
+
+  # Preserve bounded rollout and monitored bake time for automatic rollback.
+  assert {
+    condition = (
+      aws_appconfig_deployment_strategy.chat.growth_factor == 20 &&
+      aws_appconfig_deployment_strategy.chat.growth_type == "LINEAR" &&
+      aws_appconfig_deployment_strategy.chat.deployment_duration_in_minutes == 5 &&
+      aws_appconfig_deployment_strategy.chat.final_bake_time_in_minutes == 10 &&
+      one(aws_appconfig_environment.chat.monitor).alarm_arn == aws_cloudwatch_metric_alarm.chat_config_failure.arn &&
+      one(aws_appconfig_environment.chat.monitor).alarm_role_arn == aws_iam_role.chat_config_monitor.arn &&
+      aws_cloudwatch_metric_alarm.chat_config_failure.threshold == 1 &&
+      length(aws_cloudwatch_log_metric_filter.chat_config_failure) == 2
+    )
+    error_message = "Configuration rollout must retain gradual delivery and failure-triggered rollback."
+  }
+
+  # Limit configuration data access to this environment and profile, without deployment writes.
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.chat_runtime.statement[9].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[9].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234"
+    )
+    error_message = "Runtime must only poll the selected AppConfig profile."
+  }
 
   # Supply stable resource attributes for plan-time security assertions.
   override_resource {

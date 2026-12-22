@@ -203,7 +203,7 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
-    "main.x_invoke__mutmut_163": (
+    "main.x_invoke__mutmut_180": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -223,22 +223,22 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+        base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
         "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_7": (
+    "memory.xǁConversationMemoryǁsave__mutmut_8": (
         '-            "chat",',
         "+            None,",
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_12": (
+    "memory.xǁConversationMemoryǁsave__mutmut_13": (
         '-            "chat",',
         '+            "XXchatXX",',
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_13": (
+    "memory.xǁConversationMemoryǁsave__mutmut_14": (
         '-            "chat",',
         '+            "CHAT",',
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_15": (
+    "memory.xǁConversationMemoryǁsave__mutmut_16": (
         "-                message_id=index,",
         "+                message_id=None,",
         "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",

@@ -610,3 +610,109 @@ def test_invalid_conversation_id(runtime, value):
     assert response.status_code == 400
     factory.assert_not_called()
     check.assert_not_called()
+
+
+# Stop before inference and suppress provider details when configuration fails.
+def test_configuration_unavailable(runtime, configured_capabilities, caplog):
+    client, factory, _, model, check = runtime
+    configured_capabilities.side_effect = RuntimeError("private provider detail")
+    result = client.post("/invocations", json={"prompt": "Synthetic request"})
+    assert result.json() == {"error": "configuration_unavailable"}
+    assert "private provider detail" not in result.text + caplog.text
+    assert [record.getMessage() for record in caplog.records] == [
+        "Capability configuration unavailable"
+    ]
+    factory.assert_not_called()
+    model.assert_not_called()
+    check.assert_not_called()
+
+
+# Freeze tools, limits and memory mode while preserving mandatory safety and scope checks.
+@pytest.mark.parametrize("mode", ["off", "short", "full"])
+def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode):
+    from capabilities import Capabilities
+
+    client, factory, agent, model, check = runtime
+    configured_capabilities.return_value = Capabilities("v2", "chat", mode, (), 123, 17)
+    memory = Mock()
+    memory.restore.return_value = []
+    memory.recall.return_value = []
+    constructor = Mock(return_value=memory)
+    monkeypatch.setattr(main, "ConversationMemory", constructor)
+    timeout = Mock(wraps=asyncio.timeout)
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=timeout))
+
+    async def generate(prompt):
+        configured_capabilities.return_value = Capabilities(
+            "v3", "chat", "full", ("read_document",), 2048, 40
+        )
+        return SimpleNamespace(
+            stop_reason="end_turn", message={"content": [{"text": "Approved"}]}
+        )
+
+    agent.invoke_async.side_effect = generate
+    result = client.post(
+        "/invocations",
+        json={
+            "prompt": "Synthetic request",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert result.json() == {"reply": "Approved"}
+    configured_capabilities.assert_called_once_with()
+    constructor.assert_called_once()
+    assert factory.call_args.kwargs["tools"] == []
+    assert model.call_args.kwargs["max_tokens"] == 123
+    timeout.assert_called_once_with(17)
+    assert [call.args for call in check.call_args_list] == [
+        ("Synthetic request", "INPUT"),
+        ("Approved", "OUTPUT"),
+    ]
+    if mode == "off":
+        memory.restore.assert_not_called()
+        memory.recall.assert_not_called()
+        memory.save.assert_not_called()
+        assert memory.check_scope.call_count == 2
+    elif mode == "short":
+        memory.restore.assert_called_once_with()
+        memory.recall.assert_not_called()
+        memory.save.assert_called_once_with(
+            "Synthetic request", "Approved", long_term=False
+        )
+    else:
+        memory.restore.assert_called_once_with()
+        memory.recall.assert_called_once_with("Synthetic request")
+        memory.save.assert_called_once_with("Synthetic request", "Approved")
+
+
+# Disabled recall must still prevent inference against an unowned conversation.
+def test_memory_off_preserves_ownership(runtime, monkeypatch, configured_capabilities):
+    from dataclasses import replace
+
+    client, factory, _, _, _ = runtime
+    configured_capabilities.return_value = replace(
+        configured_capabilities.return_value, memory="off"
+    )
+    monkeypatch.setattr(
+        main, "ConversationMemory", Mock(side_effect=main.ConversationUnavailable)
+    )
+    result = client.post(
+        "/invocations",
+        json={
+            "prompt": "Synthetic request",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert result.json() == {"error": "conversation_unavailable"}
+    factory.assert_not_called()
+
+
+# Preserve exact sanitized failure messages consumed by the configuration rollback alarm.
+@pytest.mark.parametrize(
+    "code", ["safety_unavailable", "input_blocked", "output_blocked"]
+)
+def test_rollback_safety_signal(code, caplog):
+    main.application_error(code)
+    assert [record.getMessage() for record in caplog.records] == (
+        ["Safety check failed"] if code == "safety_unavailable" else []
+    )

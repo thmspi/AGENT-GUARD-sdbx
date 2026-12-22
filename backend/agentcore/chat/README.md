@@ -293,3 +293,82 @@ After an approved apply, verify with bounded synthetic data:
 
 References: [AWS built-in summary namespace requirements](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/summary-strategy.html),
 [pinned Terraform strategy resource](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagentcore_memory_strategy).
+
+## AppConfig capabilities (C07)
+
+Every authenticated invocation obtains one immutable, validated AppConfig snapshot
+before safety, recall or inference. The deployment supplies
+`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID` and
+`APPCONFIG_PROFILE_ID`. Missing configuration, denied access, malformed data or a
+failed refresh returns sanitized `configuration_unavailable` and prevents
+inference. Health checks remain independent of configuration delivery.
+
+The hosted freeform JSON uses `src/capabilities.schema.json` (Draft 4). Runtime
+also validates the payload before accepting it. Version labels identify snapshots;
+unknown fields and unsupported settings fail closed. Current supported settings:
+
+| Field | Allowed values / behavior |
+| --- | --- |
+| `schema_version` | `1` |
+| `model_profile` | `chat`, resolved to the deployment's IAM-scoped inference profile |
+| `memory` | `off`, `short`, `full` |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog` |
+| `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
+| `max_tokens` | Integer 1–2048 |
+| `timeout_seconds` | Integer 1–40 for the agent generation stage |
+
+`off` disables recalled passages and approved-exchange persistence, while still
+validating archive ownership and checking for concurrent revocation. `short`
+restores and saves approved short-term turns without long-term retrieval or
+extraction writes. `full` retains the existing short-term and long-term behavior.
+These settings do not delete stored memories or affect the UI archive, reset or
+cleanup endpoints. Enabled tools still require Gateway/Cedar user authorization.
+The generation deadline does not cover configuration, safety or memory calls;
+C08 still owns the common invocation deadline and cancellation contract.
+
+The reader uses the AppConfig Data API directly because this Runtime container
+has no AppConfig Agent sidecar. A lock serializes polling within each process;
+tokens are consumed once, SDK retries are disabled, and the next poll respects
+`NextPollIntervalInSeconds` (at least 60 seconds). Empty responses retain the
+current validated snapshot. Failed refreshes invalidate the cache; subsequent
+requests fail until a successful validated refresh, with a minimum 60-second
+failure backoff. An uncertain consumed token starts a new session on recovery.
+No stale fallback is used. Cache and rollout assignment are per Runtime process,
+not per user. An in-flight invocation keeps its original snapshot across updates.
+See the [AWS polling contract](https://docs.aws.amazon.com/appconfig/2019-10-09/APIReference/API_appconfigdata_GetLatestConfiguration.html).
+
+Terraform manages the encrypted hosted version and JSON validator, read-only
+Runtime permissions, a five-minute linear rollout (20 percent per minute), and
+a ten-minute final bake. A CloudWatch alarm monitors sanitized configuration,
+generation, safety-service and memory failures from both Runtime log groups.
+An observed failure during deployment/bake triggers AppConfig rollback. Idle
+traffic supplies no success evidence; the alarm treats missing data as nonbreaching.
+After bake completes, recovery requires a separately approved Terraform change
+that republishes the known-good settings. All configuration deployment and alarm
+exercises require the existing runner plan and explicit operation approval.
+
+The existing GitHub planning/deployment roles may need additional AppConfig and
+CloudWatch permissions. Review those operational IAM changes separately and
+obtain explicit approval for each change; application permissions remain in
+Terraform. No remote role policies are modified by this implementation.
+
+Cloud verification, after approval:
+
+1. Review the encrypted configuration, scoped IAM, rollout strategy and alarm in
+   the runner plan. Initial settings must match current behavior.
+2. Exercise authenticated calls while gradually changing tools, memory mode and
+   limits. Record private deployment state/version evidence and verify one
+   invocation keeps its original settings. Run cross-user denial in every mode.
+3. Prove an invalid hosted version is rejected before deployment, and denied
+   AppConfig access stops inference without exposing provider details.
+4. Exercise a bounded synthetic failure during rollout/bake, verify the alarm
+   reaches ALARM and deployment reaches ROLLED_BACK, and verify subsequent
+   snapshots restore the prior tool/memory/limit behavior. Restore alarm health.
+5. Reconcile AppConfig polls/configuration deliveries, custom metric/alarm, KMS
+   and log costs under F02 before sustained traffic. No paid calls are part of
+   local tests.
+
+C07 remains open for deployed gradual-rollout/rollback evidence and the schema
+extensions required alongside C10 orchestration, C11 managed prompts, E02/E03
+experiment sampling and X05 safety-provider switching. Unsupported future
+capabilities are rejected until their execution paths are implemented and tested.

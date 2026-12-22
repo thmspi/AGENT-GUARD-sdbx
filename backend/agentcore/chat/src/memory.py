@@ -149,7 +149,7 @@ class ConversationMemory:
         if resolve(self.client, self.subject, self.session_id) != self.scope:
             raise ConversationUnavailable
 
-    def save(self, prompt, reply):
+    def save(self, prompt, reply, *, long_term=True):
         self.check_scope()
         for index, (role, text) in enumerate((("user", prompt), ("assistant", reply))):
             self.manager.create_message(
@@ -160,10 +160,11 @@ class ConversationMemory:
                     message_id=index,
                 ),
             )
-        self.manager.memory_client.create_event(
-            memory_id=os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"],
-            actor_id=self.user_actor,
-            session_id=self.generation,
-            messages=[(prompt, "USER"), (reply, "ASSISTANT")],
-        )
+        if long_term:
+            self.manager.memory_client.create_event(
+                memory_id=os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"],
+                actor_id=self.user_actor,
+                session_id=self.generation,
+                messages=[(prompt, "USER"), (reply, "ASSISTANT")],
+            )
         self.check_scope()

@@ -500,3 +500,15 @@ def test_archive_client_without_default_region(storage, monkeypatch, tmp_path):
     adapter = memory.ConversationMemory(credential(), CONVERSATION)
     assert adapter.client.meta.region_name == "eu-west-3"
     adapter.client.close()
+
+
+# Short-only mode saves approved turns without long-term extraction writes.
+def test_short_only_save(storage):
+    _, events = storage
+    adapter = memory.ConversationMemory(credential(), CONVERSATION)
+    adapter.save("Synthetic prompt", "Approved reply", long_term=False)
+    assert [event.message["content"] for event in events] == [
+        [{"text": "Synthetic prompt"}],
+        [{"text": "Approved reply"}],
+    ]
+    adapter.manager.memory_client.create_event.assert_not_called()
