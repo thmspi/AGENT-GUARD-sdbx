@@ -76,19 +76,10 @@ resource "awscc_bedrock_prompt_version" "release" {
   }
 }
 
-# shortcut: frozen per-release versions from before the fix; this apply only destroys the
-# objects the failed apply deposed. Replace with a removed block (destroy = false) in the
-# next apply, because forgetting and destroying deposed objects in one plan forms a cycle.
-resource "awscc_bedrock_prompt_version" "chat" {
-  for_each = toset([
-    "orchestrator-27fed032ea896c28", "orchestrator-66c6511299efdfec", "orchestrator-9859dcfd81e211aa", "orchestrator-fb01916f1f29bca3",
-    "research-26761519ecd824f1", "research-17a8e5a3481e5e47", "research-ca2ff3b4ba21bc09", "research-8e70265f4a5b83da",
-    "analysis-d4a54b11e91c3a22",
-  ])
-  prompt_arn  = aws_bedrockagent_prompt.chat[split("-", each.key)[0]].arn
-  description = "superseded"
+# Forget the superseded per-release versions without deleting them; concurrent deletes on one prompt conflict.
+removed {
+  from = awscc_bedrock_prompt_version.chat
   lifecycle {
-    create_before_destroy = true
-    ignore_changes        = [description]
+    destroy = false
   }
 }

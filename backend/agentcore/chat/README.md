@@ -570,9 +570,9 @@ same prompt, and Bedrock rejected some with `ResourceConflict`. Those versions
 were also snapshots of the current draft, so their release hashes were wrong.
 The next plan then failed with a cycle: forgetting the per-release resource and
 destroying the objects the failed apply left deposed cannot share one plan. The
-per-release resource therefore stays frozen (`ignore_changes`) for one apply that
-destroys only the deposed objects. A follow-up apply replaces it with a `removed`
-block that forgets its versions without deleting them; deleting those needs a
+per-release resource therefore stayed frozen (`ignore_changes`) for one apply,
+run 51338445912, which destroyed only the deposed objects. A `removed` block now
+forgets its remaining versions without deleting them; deleting those needs a
 separate, approved cleanup.
 
 Before safety, memory or inference, Runtime calls `GetPrompt` for the three
