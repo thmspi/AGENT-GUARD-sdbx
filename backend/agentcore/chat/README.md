@@ -477,8 +477,8 @@ and recalled memories. It has two delegation tools and no data tools:
 All roles use Claude Sonnet 4.6 through the EU application inference profile set by
 `local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
 which followed routing instructions unreliably. Each prompt version records its
-model, so changing the model republishes every release; the old profile and
-versions are removed only after their replacements exist.
+model, so changing the model publishes a replacement version per role; the old
+profile and versions are removed only after their replacements exist.
 
 Backend code, not the model, enforces the handoff rules:
 
@@ -557,9 +557,19 @@ The NAT gateway costs about $0.05 per hour plus data processing in eu-west-3.
 
 Terraform (`infra/prompts.tf`) publishes each role's template from
 `infra/prompts/<role>.txt` with Bedrock Prompt Management. `releases.json` records
-each role's published template hashes, oldest first. Every recorded hash keeps
-its published version for rollback; the plan fails if a template changes without
-its new hash being appended. AppConfig selects the newest version of each role.
+each role's reviewed template hash, and the plan fails if a template changes
+without it. Each role has one published version, recording the template hash and
+model. A template or model change creates its replacement before the AppConfig
+deployment; the old version is deleted only after that deployment and its bake
+finish, so an automatic rollback can still use it. Rolling back later takes a
+new apply. AppConfig selects the published version of each role.
+
+Run 51336103998 showed why each prompt gets one version per apply. Republishing
+every recorded release at once sent concurrent `CreatePromptVersion` calls to the
+same prompt, and Bedrock rejected some with `ResourceConflict`. Those versions
+were also snapshots of the current draft, so their release hashes were wrong.
+The earlier per-release resource is removed from state without deleting its
+versions; deleting them needs a separate, approved cleanup.
 
 Before safety, memory or inference, Runtime calls `GetPrompt` for the three
 selected versions and validates the TEXT template, the `default` variant, the
