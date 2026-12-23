@@ -5,6 +5,7 @@ Purpose:
 
 Responsibilities:
     - Build frontend, OpenAPI, Lambda, and AgentCore deployment artifacts.
+    - Key the build cache on artifact sources only, so test-only changes reuse it.
     - Package locked dependencies and the custom Python runtime.
 """
 
@@ -13,6 +14,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess  # nosec B404
 import sys
 import tarfile
 import tempfile
@@ -23,6 +25,24 @@ from urllib.request import urlopen
 from services import cli, discover, operation, run
 
 ROOT = Path(__file__).resolve().parents[1]
+# Committed paths that deployment artifacts are built from.
+BUILD_INPUTS = (
+    "frontend",
+    "backend",
+    "infra/openapi",
+    "scripts/build.py",
+    "scripts/services.py",
+    ".github/ci/build.sh",
+    ".github/ci/report.sh",
+    ".github/workflows/terraform.yml",
+)
+# Tests and local tooling inside the inputs never reach an artifact.
+TEST_ONLY = re.compile(
+    r"backend/[^/]+/[^/]+/tests/"
+    r"|frontend/(e2e|local-preview)/"
+    r"|frontend/playwright(\.live)?\.config\.ts$"
+    r"|frontend/src/.*\.test\.tsx?$"
+)
 
 
 def zip_tree(source: Path, target: Path):
@@ -289,13 +309,33 @@ def prepare():
     output.mkdir()
 
 
+def build_inputs_digest(listing):
+    """Hash `git ls-tree -r` output of the build inputs, skipping test-only paths."""
+    kept = [
+        line
+        for line in listing.splitlines()
+        if not TEST_ONLY.match(line.partition("\t")[2])
+    ]
+    return hashlib.sha256("\n".join(kept).encode()).hexdigest()
+
+
 def entrypoint():
     if sys.argv[1:] == ["--prepare"]:
         prepare()
+    elif sys.argv[1:] == ["--inputs-digest"]:
+        # Fixed arguments without shell interpolation.
+        listing = subprocess.run(  # nosec B603 B607
+            ["git", "ls-tree", "-r", "HEAD", "--", *BUILD_INPUTS],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        print(build_inputs_digest(listing))
     elif not sys.argv[1:]:
         main()
     else:
-        raise SystemExit("Usage: build.py [--prepare]")
+        raise SystemExit("Usage: build.py [--prepare | --inputs-digest]")
 
 
 if __name__ == "__main__":

@@ -87,13 +87,19 @@ jobs:
           ci_run 'Verify plan summary tool' 'Check the pinned archive checksum; never skip verification.' sha256sum -c - <<<'c2007ade5045f99571e30415f84dbf26279de6f35683177284b5543832151854  tf-summarize.tar.gz'
           ci_run 'Extract plan summary tool' 'From .ci-cache/tf-summarize: tar -xzf tf-summarize.tar.gz tf-summarize' tar -xzf tf-summarize.tar.gz tf-summarize
           echo "$PWD" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
+      - name: Check runner Python
+        run: |
+          test "$(python3 --version)" = 'Python 3.14.10'
+      # Test-only paths are excluded, so fixing a test reuses the cached build.
       - name: Identify deployment build inputs
         id: build_inputs
         working-directory: source
         run: |
-          digest=$(git rev-parse HEAD:frontend HEAD:backend HEAD:infra/openapi \
-            HEAD:scripts/build.py HEAD:scripts/services.py HEAD:.github/ci/build.sh HEAD:.github/ci/report.sh HEAD:.github/workflows/terraform.yml | sha256sum | cut -d ' ' -f 1)
-          echo "key=deployment-build-v1-${RUNNER_OS}-${RUNNER_ARCH}-${digest}" >> "$GITHUB_OUTPUT"
+          digest=$(python3 scripts/build.py --inputs-digest)
+          echo "key=deployment-build-v2-${RUNNER_OS}-${RUNNER_ARCH}-${digest}" >> "$GITHUB_OUTPUT"
       - name: Restore deployment build
         id: build_cache
         if: env.ALWAYS_BUILD != 'true'
@@ -116,12 +122,6 @@ jobs:
         with:
           path: .ci-cache/npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/frontend/package-lock.json') }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14.10'
-      - name: Check runner Python
-        run: |
-          test "$(python3 --version)" = 'Python 3.14.10'
       - name: Prepare Terraform provider cache
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.ci-cache/terraform-plugins"
@@ -201,7 +201,7 @@ jobs:
           publish_plan() {
             printf '### Terraform plan\n\nEnvironment **%s** · Commit **%s**\n\n' "$TARGET" "$SHA"
             cat "$plan_dir/table"
-            printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Three isolated shards use six dedicated synthetic accounts, send at most 15 chat requests in total, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
+            printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Four isolated shards use eight dedicated synthetic accounts, send at most 22 chat requests in total, browse allowlisted public sites, run sandboxed code, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
           }
           publish_plan
           ci_summary "$(publish_plan)"
@@ -337,6 +337,9 @@ jobs:
             suffix: '-2'
           - shard: 3
             suffix: '-3'
+          # Tool and orchestration acceptance runs separately on its own account pair.
+          - shard: 4
+            suffix: '-4'
     permissions:
       contents: read
       id-token: write
@@ -396,7 +399,8 @@ jobs:
           E2E_SUFFIX: ${{ matrix.suffix }}
         run: |
           source "$GITHUB_WORKSPACE/source/.github/ci/live-credentials.sh"
-          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; approved deployment includes live acceptance.' npm run test:e2e -- --project=acceptance --shard="$E2E_SHARD/3"
+          if [ "$E2E_SHARD" = 4 ]; then suite=(e2e/tools.live.ts); else suite=(--shard="$E2E_SHARD/3" e2e/playground.live.ts); fi
+          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; approved deployment includes live acceptance.' npm run test:e2e -- --project=acceptance "${suite[@]}"
       - name: Upload deployed browser screenshot evidence
         if: ${{ always() && steps.reset.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4

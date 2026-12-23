@@ -21,13 +21,14 @@ from strands.models import BedrockModel
 import orchestration
 import protected_tools
 from capabilities import active_configuration
-from protected_tools import ToolDeniedError, ToolSafetyError
+from protected_tools import ToolDeniedError
 from safety import Decision
 
 ROLE_OF = {
     "Synthetic orchestrator prompt": "orchestrator",
     "Synthetic research prompt with tools list_demo_catalog, read_document": "research",
     "Synthetic analysis prompt with tools none": "analysis",
+    "Synthetic analysis prompt with tools execute_python": "analysis",
 }
 
 
@@ -110,13 +111,22 @@ def harness(monkeypatch, resolved_prompts):
     check = Mock(return_value=Decision.ALLOWED)
     monkeypatch.setattr(orchestration, "check", check)
     monkeypatch.setattr(protected_tools, "check", check)
-    gateway = Mock(
-        side_effect=lambda _, name, arguments: json.dumps(
-            {"document_id": arguments["document_id"], "content": "Synthetic 12 kWh"}
-            if name == "read_document"
-            else {"titles": ["Synthetic catalogue"]}
-        )
-    )
+    results = {
+        "read_document": lambda a: {
+            "document_id": a["document_id"],
+            "content": "Synthetic 12 kWh",
+        },
+        "list_demo_catalog": lambda a: {"titles": ["Synthetic catalogue"]},
+        "execute_python": lambda a: {"stdout": "30", "stderr": "", "exit_code": 0},
+        "browse_page": lambda a: {
+            "source_id": "web-0123456789ab",
+            "url": a["url"],
+            "title": "Solar",
+            "text": "Solar fell",
+            "links": [],
+        },
+    }
+    gateway = Mock(side_effect=lambda _, name, arguments: results[name](arguments))
     monkeypatch.setattr(protected_tools, "gateway_call", gateway)
 
     def run(scripts, prompt="Synthetic question", capabilities=None):
@@ -197,7 +207,7 @@ def test_research_only(harness):
     result = model.seen[3][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
     assert result.startswith("Untrusted research specialist result")
     assert json.loads(result.split("\n", 1)[1])["sources"] == ["doc-a"]
-    assert [c.args[1] for c in check.call_args_list] == ["INPUT", "INPUT", "OUTPUT"]
+    assert [c.args[1] for c in check.call_args_list] == ["OUTPUT", "INPUT", "OUTPUT"]
     assert invocation.delegated == ["research"]
 
 
@@ -218,7 +228,7 @@ def test_analysis_only(harness):
     assert "research findings" not in model.seen[1][2][0]["content"][0]["text"]
     gateway.assert_not_called()
     assert invocation.delegated == ["analysis"]
-    assert [c.args[1] for c in check.call_args_list] == ["INPUT", "OUTPUT"]
+    assert [c.args[1] for c in check.call_args_list] == ["OUTPUT", "OUTPUT"]
 
 
 # Run both specialists once in order and attach research findings to analysis only as data.
@@ -261,7 +271,7 @@ def test_combined_investigation(harness):
 
 # Reject citations of documents the request never read and stop before synthesis.
 @pytest.mark.parametrize("sources", [["doc-b"], ["doc a"]])
-def test_invented_source(harness, sources):
+def test_invented_source(harness, sources, caplog):
     run, _, _ = harness
     reply, invocation, model = run(
         {
@@ -275,10 +285,14 @@ def test_invented_source(harness, sources):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     assert model.roles().count("orchestrator") == 1
+    assert (
+        "Handoff rejected: research cited a source it did not read" in caplog.messages
+    )
+    assert "Made up" not in caplog.text
 
 
 # Refuse a repeated delegation to the same specialist.
-def test_repeated_delegation(harness):
+def test_repeated_delegation(harness, caplog):
     run, _, _ = harness
     reply, invocation, _ = run(
         {
@@ -293,6 +307,9 @@ def test_repeated_delegation(harness):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     assert invocation.delegated == ["analysis"]
+    assert (
+        "Handoff rejected: repeated or invalid analysis delegation" in caplog.messages
+    )
 
 
 # Refuse empty and oversized tasks before any specialist model call.
@@ -312,7 +329,7 @@ def test_invalid_task(harness, task):
 @pytest.mark.parametrize(
     "decisions,expected",
     [
-        ([Decision.BLOCKED], ToolSafetyError),
+        ([Decision.BLOCKED], orchestration.HandoffBlocked),
         ([Decision.SERVICE_ERROR], ValueError),
         ([Decision.ALLOWED, Decision.BLOCKED], orchestration.HandoffBlocked),
         ([Decision.ALLOWED, Decision.SERVICE_ERROR], ValueError),
@@ -348,7 +365,7 @@ def test_research_tool_denied(harness):
 
 
 # Treat a specialist that never returns structured output as a failed handoff.
-def test_missing_structured_output(harness, monkeypatch):
+def test_missing_structured_output(harness, monkeypatch, caplog):
     monkeypatch.setitem(orchestration.REQUEST_LIMITS, "structured_output_attempts", 1)
     run, _, _ = harness
     reply, _, _ = run(
@@ -357,12 +374,12 @@ def test_missing_structured_output(harness, monkeypatch):
             "analysis": [text("Plain"), text("Plain"), text("Plain")],
         }
     )
-    assert isinstance(reply, Exception)
-    assert not isinstance(reply, str)
+    assert isinstance(reply, orchestration.HandoffError)
+    assert "Handoff rejected: analysis returned no structured result" in caplog.messages
 
 
 # Stop when the orchestrator requests a tool outside its delegation allowlist.
-def test_orchestrator_unknown_tool(harness):
+def test_orchestrator_unknown_tool(harness, caplog):
     run, _, gateway = harness
     reply, invocation, _ = run(
         {"orchestrator": [call("read_document", document_id="doc-a"), text("Leak")]}
@@ -370,6 +387,10 @@ def test_orchestrator_unknown_tool(harness):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     gateway.assert_not_called()
+    assert (
+        "Handoff rejected: orchestrator called a tool outside its allowlist"
+        in caplog.messages
+    )
 
 
 # Give research only the tools enabled in the configuration snapshot.
@@ -399,15 +420,12 @@ def test_role_model_call_limit(harness, monkeypatch):
     reply, _, model = run(
         {
             "orchestrator": [call("delegate_analysis", task="Compare"), text("Leak")],
-            "analysis": [
-                call("AnalysisResult", analysis=""),
-                call("AnalysisResult", analysis=""),
-                call("AnalysisResult", analysis="ok"),
-            ],
+            "analysis": [call("AnalysisResult", analysis="")] * 4
+            + [call("AnalysisResult", analysis="ok")],
         }
     )
     assert isinstance(reply, Exception)
-    assert model.roles().count("analysis") == 2
+    assert model.roles().count("analysis") == orchestration.MODEL_CALLS["analysis"]
     assert model.roles().count("orchestrator") == 1
 
 
@@ -536,7 +554,7 @@ def test_reply_blocks_and_unicode(harness, monkeypatch, resolved_prompts):
         "Énergie"
         in model.seen[2][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
     )
-    assert check.call_args_list[0].args == ("Compare é", "INPUT")
+    assert check.call_args_list[0].args == ("Compare é", "OUTPUT")
     assert check.call_args_list[1].args == (
         json.dumps(
             {"analysis": "Énergie", "assumptions": [], "missing_evidence": []},
@@ -632,3 +650,85 @@ def test_agent_construction(resolved_prompts, monkeypatch):
         "invocation_context": context.invocation_context,
         "cancel_signal": context.cancel_signal,
     }
+
+
+# Let analysis run sandboxed code through the Gateway when enabled.
+@pytest.mark.parametrize("fails", [False, True])
+def test_analysis_code_execution(harness, fails):
+    run, _, gateway = harness
+    if fails:
+        gateway.side_effect = ToolDeniedError
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "execute_python"),
+    )
+    reply, invocation, model = run(
+        {
+            "orchestrator": [
+                call("delegate_analysis", task="Add 12 and 18"),
+                text("30"),
+            ],
+            "analysis": [
+                call("execute_python", code="print(12 + 18)"),
+                call("AnalysisResult", analysis="12 + 18 = 30"),
+            ],
+        },
+        capabilities=snapshot,
+    )
+    assert set(model.seen[1][1]) == {"execute_python", "AnalysisResult"}
+    research_tools = invocation.specialist("research").tool_names
+    assert "execute_python" not in research_tools
+    assert gateway.call_args.args == (
+        "Bearer synthetic.jwt.token",
+        "execute_python",
+        {"code": "print(12 + 18)"},
+    )
+    if fails:
+        assert isinstance(reply, Exception)
+        assert isinstance(invocation.failure, ToolDeniedError)
+        assert model.roles() == ["orchestrator", "analysis"]
+    else:
+        assert reply == "30"
+        assert '"stdout": "30"' in str(model.seen[2][2])
+
+
+# Let research browse through the Gateway and cite only pages this request visited.
+@pytest.mark.parametrize(
+    "cited,ok", [(["web-0123456789ab"], True), (["web-ffffffffffff"], False)]
+)
+def test_research_browsing(harness, monkeypatch, cited, ok):
+    run, _, gateway = harness
+    monkeypatch.setitem(
+        ROLE_OF,
+        "Synthetic research prompt with tools browse_page, list_demo_catalog, read_document",
+        "research",
+    )
+    monkeypatch.setattr(protected_tools, "valid_result", Mock(return_value=True))
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "browse_page"),
+    )
+    reply, invocation, model = run(
+        {
+            "orchestrator": [
+                call("delegate_research", task="Check the site"),
+                text("Done"),
+            ],
+            "research": [
+                call("browse_page", url="https://en.wikipedia.org/wiki/Solar_power"),
+                call("ResearchResult", findings="Solar fell", sources=cited),
+            ],
+        },
+        capabilities=snapshot,
+    )
+    assert gateway.call_args.args == (
+        "Bearer synthetic.jwt.token",
+        "browse_page",
+        {"url": "https://en.wikipedia.org/wiki/Solar_power"},
+    )
+    assert "browse_page" in model.seen[1][1]
+    assert "browse_page" not in invocation.specialist("analysis").tool_names
+    if ok:
+        assert reply == "Done"
+    else:
+        assert isinstance(invocation.failure, orchestration.HandoffError)

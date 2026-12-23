@@ -9,6 +9,7 @@ Responsibilities:
 """
 
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -117,11 +118,14 @@ def test_separate_roles_preserve_read_only_planning():
         assert "inline-session-policy:" not in steps
 
 
-# Verify deployment build cache has complete inputs and force override.
+# Verify deployment build cache keys on every artifact source and allows a forced build.
 def test_deployment_build_cache_has_complete_inputs_and_force_override():
     root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "scripts"))
+    import build
+
     workflow = (root / ".github/workflows/terraform.yml").read_text()
-    for path in (
+    assert set(build.BUILD_INPUTS) == {
         "frontend",
         "backend",
         "infra/openapi",
@@ -130,8 +134,10 @@ def test_deployment_build_cache_has_complete_inputs_and_force_override():
         ".github/ci/build.sh",
         ".github/ci/report.sh",
         ".github/workflows/terraform.yml",
-    ):
-        assert f"HEAD:{path}" in workflow
+    }
+    block = re.search(r"(?ms)^  plan:\n(.*?)(?=^  \w+:\n|\Z)", workflow).group(1)
+    key = block.index("digest=$(python3 scripts/build.py --inputs-digest)")
+    assert block.index("test \"$(python3 --version)\" = 'Python 3.14.10'") < key
     assert "ALWAYS_BUILD: ${{ vars.ALWAYS_BUILD }}" in workflow
     assert "if: env.ALWAYS_BUILD != 'true'" in workflow
     assert "if: steps.build_cache.outputs.cache-hit != 'true'" in workflow
@@ -324,8 +330,10 @@ def test_browser_e2e_gates_and_evidence():
     assert "role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}" in acceptance
     assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
     assert "fail-fast: false" in acceptance
-    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 4))
-    assert '--project=acceptance --shard="$E2E_SHARD/3"' in acceptance
+    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 5))
+    assert '--shard="$E2E_SHARD/3" e2e/playground.live.ts' in acceptance
+    assert "suite=(e2e/tools.live.ts)" in acceptance
+    assert '--project=acceptance "${suite[@]}"' in acceptance
     assert acceptance.index("--project=memory-reset") < acceptance.index(
         "--project=acceptance"
     )

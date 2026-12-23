@@ -17,7 +17,7 @@
     "schema_version": {
       "type": "integer",
       "enum": [
-        3
+        5
       ]
     },
     "model_profile": {
@@ -39,7 +39,9 @@
         "type": "string",
         "enum": [
           "read_document",
-          "list_demo_catalog"
+          "list_demo_catalog",
+          "execute_python",
+          "browse_page"
         ]
       }
     },
@@ -137,7 +139,7 @@
     "timeout_seconds": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 40
+      "maximum": 90
     },
     "resources": {
       "type": "object",

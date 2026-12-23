@@ -17,8 +17,16 @@ from botocore.exceptions import ClientError
 
 import archive_records
 import history
+import runtime
 
 NOW = 1_800_000_000_000
+
+
+# Keep stream heartbeat waits short so a stalled reply fails fast instead of hanging.
+@pytest.fixture(autouse=True)
+def fast_heartbeats(monkeypatch):
+    monkeypatch.setattr(runtime, "HEARTBEAT_SECONDS", 0.01)
+    monkeypatch.setattr(runtime, "IDLE_LIMIT_SECONDS", 0.3)
 
 
 @pytest.fixture

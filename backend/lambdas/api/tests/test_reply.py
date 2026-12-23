@@ -172,7 +172,7 @@ def test_connection_configuration(runtime):
         "runtime.example.invalid", timeout=3
     )
     runtime.connect.assert_called_once_with()
-    runtime.sock.settimeout.assert_called_once_with(50)
+    runtime.sock.settimeout.assert_called_once_with(100)
     runtime.request.assert_called_once()
     runtime.close.assert_called_once_with()
 

@@ -80,8 +80,9 @@ export async function reply(
   await send(page, prompt);
   const response = await stream;
   expect(response.status()).toBe(200);
+  // The Runtime may take up to 90 seconds; keepalives hold the stream open meanwhile.
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible({
-    timeout: 60_000,
+    timeout: 120_000,
   });
   const frames = await streamFrames(page);
   const errorCode = frames?.match(
@@ -181,9 +182,8 @@ export const test = base.extend<{
     const pages: { page: Page; savedIds: Set<string> }[] = [];
     await runFixture(async (role) => {
       const signedIn = await signIn(browser, role);
+      // The memory-reset step clears recall once per run; a reset per case would only queue more cleanup.
       pages.push(signedIn);
-      // Start each case without recall from earlier cases; the reset job confirms physical cleanup.
-      await forget(signedIn.page);
       return signedIn.page;
     });
     // Only delete conversations created by this invocation, even after a failed assertion.

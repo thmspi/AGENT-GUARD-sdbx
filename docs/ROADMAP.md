@@ -129,7 +129,7 @@ Use the same underlying corpus across tools:
 | Tool | Required use of the scenario |
 | --- | --- |
 | Protected documents and catalogue (C02) | Discover and read authorized reports with stable source IDs; preserve existing permission behavior until an explicitly tested replacement is ready. |
-| Browser (X01) | Navigate a controlled synthetic operations site containing linked reports and site information. |
+| Browser (X01) | Read allowlisted public reference pages (Wikipedia, dictionaries, known media, technical documentation); the synthetic corpus is not published to the web. |
 | Code Interpreter (X02) | Analyze authorized generation data and create comparisons or charts. |
 | RAG (X03) | Use Amazon Bedrock Knowledge Bases as the managed knowledge base to retrieve authorized reports and cite the source passages supporting an answer. |
 | Read-only SQL (X09) | Query fictional employees, roles, teams and work assignments, including their links to sites and maintenance events, with restricted access and bounded results. |
@@ -369,8 +369,8 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
 | E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
-| X01 | AgentCore Browser | C02, C07, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
-| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
+| X01 | AgentCore Browser | C02, C07, O05 | Allowlisted public reference sites (Wikipedia, dictionaries, known media, technical documentation) through DNS Firewall and Chrome policy; redirect, IP-literal and private-network refusal; isolation/cleanup | Complete | In progress | Verification | Owner: Codex; VPC browser behind NAT with fail-closed DNS Firewall allowlist, managed Chrome policy, research-only `browse_page`, bounded per-request session and safety-checked results implemented with offline tests; cloud reachability, blocking and cleanup evidence pending |
+| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Complete | In progress | Verification | Owner: Codex; SANDBOX-mode interpreter without execution role, analysis-only `execute_python`, per-request session with bounded code, executions, lifetime and output, and safety-checked results implemented with offline tests; charts, O05 dashboard links and cloud isolation evidence pending |
 | X03 | Cited RAG with Amazon Bedrock Knowledge Bases | X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
@@ -952,7 +952,9 @@ plan succeeds without it; the policy repair needs separate explicit approval.
 
 Cloud/integration tests: Pending; research-only, analysis-only and combined UI flows,
 denial during research, injection in a task, gradual rollout with an in-flight
-invocation and rollback to the previous prompt release.
+invocation and rollback to the previous prompt release. The live tool shard
+(`frontend/e2e/tools.live.ts`, shard 4) automates the combined flow: research reads
+doc-a and analysis hashes its value in the sandbox.
 
 [Run 51303769572](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51303769572)
 (PR #17 apply) failed four live tool cases. The orchestrator answered
@@ -960,12 +962,20 @@ invocation and rollback to the previous prompt release.
 specialist holds which tool, so both denial cases completed without a denial and
 the allowed catalogue case reported no such tool. In the reader doc-a case,
 research called a denied tool, most likely list_demo_catalog, which ended the
-request with tool_denied. The orchestrator prompt now names each tool and its
-specialist, copies tool names and document IDs into the task, and describes the
-two corpus documents by topic without their figures. The research prompt calls
-exactly the named tool, maps solar to doc-a and wind to doc-b, and uses the
-catalogue only when asked which documents exist. A Terraform test requires the
-orchestrator prompt to name every enabled tool. A new live run must confirm the fix.
+request with tool_denied. The orchestrator prompt now names every tool and its
+specialist and copies tool names, document IDs, URLs and code into the task. The
+research prompt calls exactly the named tool and uses the catalogue only when asked.
+A Terraform test requires the orchestrator prompt to name every enabled tool.
+PR #17 carries the document-tool part of the fix; PR #18 extends it to the
+browser and sandbox. A new live run must confirm both.
+
+Users rarely know tool names, so the prompts also route by intent. The orchestrator
+prompt describes the two corpus documents by topic, without their figures, and
+sends dated or reference facts to research and hashing, statistics and non-trivial
+calculations to analysis. The research prompt maps the solar demonstration to doc-a
+and the wind demonstration to doc-b, so a reader does not need the denied catalogue.
+Shard 4 adds three live cases with no tool names: the solar generation figure,
+today's Wikipedia featured article and a nonce SHA-256 prefix.
 
 [Run 51315695389](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51315695389)
 passed shards 2 and 3, including both denial cases and the allowed catalogue case.
@@ -976,3 +986,66 @@ about the user from the conversation and recalled memories without delegating, a
 research calls no tool when the task names no document. Gateway denials now log the
 tool name and its validated arguments, so the next failure identifies the call.
 
+With explicit approval, the planning role's operational `terraform-e2e-kms-read`
+policy now allows decryption of the `reader-4` and `evaluator-4` parameters
+(validated with IAM Access Analyzer and the policy simulator on 2026-12-23).
+The orchestration budget rises from 40 to 90 seconds. The API's Runtime read
+timeout is 100 seconds, the Lambda timeout 110 seconds and the streaming
+integration timeout 120 seconds. The API sends an SSE keepalive comment every
+15 seconds, so CloudFront's 60-second idle timeout stays unchanged, and it ends
+the stream with a sanitized error after 105 silent seconds.
+
+## X02 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval. O05 remains a
+dependency for dashboard evidence, not for the sandbox itself.
+
+Implementation: `infra/code-interpreter.tf` creates the `SANDBOX` interpreter. Only
+the signed `workbench` Gateway target (`backend/lambdas/workbench`, `infra/workbench.tf`)
+may start, invoke and stop its sessions, and Cedar permits `execute_python` to readers
+and evaluators. It is the analysis specialist's only tool. Details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#analysis-code-sandbox-x02).
+
+Cloud/integration tests: Pending; a synthetic generation comparison through the UI,
+an attempted outbound network call failing inside the sandbox, the session stopped
+after the request, a timeout and a code error reported without a fabricated result.
+The live tool shard automates the outbound network check with a nonce digest that
+only a real sandbox run can produce.
+
+## X01 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval.
+
+Scope decision: the browser reaches real public sites restricted to the reviewed
+allowlist in `infra/browser/allowed-domains.json` (option B: VPC, one NAT gateway
+and Route 53 Resolver DNS Firewall) instead of a controlled synthetic site. AWS
+Network Firewall category filtering was not chosen because of its fixed cost.
+The browser is served by the same `workbench` Gateway target; Cedar permits
+`browse_page` to evaluators only, for `https://` URLs.
+Implementation details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#research-browser-x01).
+
+Cloud/integration tests: Pending; a Wikipedia, dictionary, media and documentation
+page through the UI; a non-allowlisted domain, an IP literal and an HTTP URL refused;
+a redirect off the allowlist; DNS Firewall and Chrome policy enforcement visible in
+query and flow logs; and the session stopped after the request. The live tool shard
+automates one allowed and one blocked case in a single request: today's Wikipedia
+featured article must appear and current Hacker News titles must not. The
+orchestrator prompt now routes public web pages to research.
+
+## Governed sandbox and browser record
+
+Scope decision: `execute_python` and `browse_page` first ran inside the Runtime,
+outside Gateway and Cedar, so every signed-in user could use them. They now run in
+the signed `workbench` Lambda, a second Gateway target. The Runtime sends each call
+with the caller's Cognito token and no longer has interpreter or browser
+permissions. Cedar allows the sandbox to readers and evaluators, and the browser
+to evaluators only, because a URL can carry data out even on an allowlisted site.
+Each call uses its own sandbox or browser session. Capability schema 5 drops the
+interpreter and browser IDs.
+
+Local evidence: workbench Lambda, Runtime and Cedar evaluator tests; Terraform
+tests. Live acceptance adds a reader browser denial and runs the browser case as
+an evaluator. Cloud evidence is pending an approved apply.

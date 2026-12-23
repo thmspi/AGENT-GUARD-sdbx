@@ -33,6 +33,24 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { arn = "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001" }
   }
+  mock_resource "aws_bedrockagentcore_browser" {
+    override_during = plan
+    defaults = {
+      browser_id  = "research-abcdefghij"
+      browser_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"
+    }
+  }
+  mock_resource "aws_vpc_endpoint" {
+    override_during = plan
+    defaults        = { id = "vpce-browser", prefix_list_id = "pl-s3" }
+  }
+  mock_resource "aws_bedrockagentcore_code_interpreter" {
+    override_during = plan
+    defaults = {
+      code_interpreter_id  = "analysis-abcdefghij"
+      code_interpreter_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"
+    }
+  }
   mock_resource "aws_appconfig_application" {
     override_during = plan
     defaults = {
@@ -158,6 +176,16 @@ override_resource {
   }
 }
 
+# Give the browser policy bucket a stable name for policy assertions.
+override_resource {
+  target          = aws_s3_bucket.browser_policy
+  override_during = plan
+  values = {
+    bucket = "agent-guard-dev-browser-policy-abc"
+    arn    = "arn:aws:s3:::agent-guard-dev-browser-policy-abc"
+  }
+}
+
 # Give the rollback alarm a stable identity for plan-only monitor assertions.
 override_resource {
   target          = aws_cloudwatch_metric_alarm.chat_config_failure
@@ -243,6 +271,84 @@ run "dev_security_boundaries" {
   assert {
     condition     = alltrue([for tool in local.chat_capabilities.tools : strcontains(local.prompt_templates.orchestrator, tool)])
     error_message = "The orchestrator prompt must name every enabled tool and its specialist."
+  }
+
+  # Run analysis code only on a network-isolated interpreter that only the workbench target may drive.
+  assert {
+    condition = (
+      one(aws_bedrockagentcore_code_interpreter.analysis.network_configuration).network_mode == "SANDBOX" &&
+      aws_bedrockagentcore_code_interpreter.analysis.execution_role_arn == null &&
+      toset(data.aws_iam_policy_document.workbench.statement[0].actions) == toset(["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[0].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"]) &&
+      aws_lambda_function.workbench.environment[0].variables.CODE_INTERPRETER_ID == "analysis-abcdefghij" &&
+      !contains(keys(local.chat_capabilities.resources), "code_interpreter_id") &&
+      contains(local.chat_capabilities.tools, "execute_python")
+    )
+    error_message = "Analysis code must run only in the isolated interpreter, through the workbench target."
+  }
+
+  # The Runtime reaches the sandbox and browser only through the Gateway, never directly.
+  assert {
+    condition = (
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : alltrue([for action in statement.actions : !can(regex("CodeInterpreter|Browser", action))])]) &&
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "s3:GetObject")])
+    )
+    error_message = "The Runtime must not drive the interpreter or browser outside Gateway policy."
+  }
+
+  # Limit research browsing to the reviewed domains through Chrome policy and session-only access.
+  assert {
+    condition = (
+      one(aws_bedrockagentcore_browser.research.network_configuration).network_mode == "VPC" &&
+      aws_bedrockagentcore_browser.research.execution_role_arn == null &&
+      one(one(one(aws_bedrockagentcore_browser.research.enterprise_policy).location).s3).prefix == "policy/managed.json" &&
+      jsondecode(aws_s3_object.browser_policy.content).URLBlocklist == ["*"] &&
+      contains(jsondecode(aws_s3_object.browser_policy.content).URLAllowlist, "https://wikipedia.org") &&
+      length(jsondecode(aws_s3_object.browser_policy.content).URLAllowlist) == length(local.browser_domains) + 1 &&
+      jsondecode(aws_s3_object.browser_policy.content).DnsOverHttpsMode == "off" &&
+      jsondecode(aws_s3_object.browser_policy.content).DownloadRestrictions == 3 &&
+      aws_lambda_function.workbench.environment[0].variables.BROWSER_ID == "research-abcdefghij" &&
+      !contains(keys(local.chat_capabilities.resources), "browser_id") &&
+      contains(local.chat_capabilities.tools, "browse_page") &&
+      toset(data.aws_iam_policy_document.workbench.statement[1].actions) == toset(["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[1].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[2].resources) == toset(["arn:aws:s3:::agent-guard-dev-browser-policy-abc/policy/managed.json"])
+    )
+    error_message = "The research browser must use the reviewed Chrome policy and scoped workbench access."
+  }
+
+  # Resolve only reviewed domains and their CDN aliases, fail closed and refuse every other name.
+  assert {
+    condition = (
+      contains(aws_route53_resolver_firewall_domain_list.browser_allowed.domains, "wikipedia.org.") &&
+      contains(aws_route53_resolver_firewall_domain_list.browser_allowed.domains, "*.wikipedia.org.") &&
+      length(aws_route53_resolver_firewall_domain_list.browser_allowed.domains) == 2 * length(local.browser_domains) &&
+      aws_route53_resolver_firewall_domain_list.browser_everything.domains == toset(["*."]) &&
+      aws_route53_resolver_firewall_rule.browser_allow.action == "ALLOW" &&
+      aws_route53_resolver_firewall_rule.browser_allow.firewall_domain_redirection_action == "TRUST_REDIRECTION_DOMAIN" &&
+      aws_route53_resolver_firewall_rule.browser_block.action == "BLOCK" &&
+      aws_route53_resolver_firewall_rule.browser_block.block_response == "NXDOMAIN" &&
+      aws_route53_resolver_firewall_rule.browser_allow.priority < aws_route53_resolver_firewall_rule.browser_block.priority &&
+      aws_route53_resolver_firewall_config.browser.firewall_fail_open == "DISABLED" &&
+      alltrue([for group, domains in jsondecode(file("browser/allowed-domains.json")) : length(domains) > 0 && alltrue([for domain in domains : can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", domain))])])
+    )
+    error_message = "Browser DNS must allow only the reviewed domains and fail closed."
+  }
+
+  # Give browser interfaces no public address, only NAT egress over HTTPS and DNS to the VPC resolver.
+  assert {
+    condition = (
+      alltrue([for subnet in aws_subnet.browser : !subnet.map_public_ip_on_launch]) &&
+      toset([for route in aws_route_table.browser.route : route.cidr_block]) == toset(["0.0.0.0/0"]) &&
+      alltrue([for route in aws_route_table.browser.route : route.gateway_id == null]) &&
+      length(aws_security_group.browser.egress) == 3 &&
+      alltrue([for rule in aws_security_group.browser.egress : (rule.from_port == 443 && rule.protocol == "tcp") || (rule.from_port == 53 && toset(rule.cidr_blocks) == toset(["10.42.0.2/32"]))]) &&
+      aws_flow_log.browser.traffic_type == "ALL" &&
+      aws_cloudwatch_log_group.browser_flow.kms_key_id == aws_kms_key.logs.arn &&
+      aws_cloudwatch_log_group.browser_dns.kms_key_id == aws_kms_key.logs.arn &&
+      aws_s3_bucket_public_access_block.browser_policy.block_public_policy
+    )
+    error_message = "The browser network must expose no public interfaces and allow only HTTPS and VPC DNS."
   }
 
   # Count prompt resolution failures toward automatic configuration rollback.
@@ -537,17 +643,19 @@ run "dev_security_boundaries" {
     error_message = "The original Cognito credential must be checked by the enforcing Gateway."
   }
 
-  # Gateway is the only application role granted invocation of the signed mock target.
+  # Gateway is the only application role granted invocation of the signed tool targets.
   assert {
     condition = (
-      aws_lambda_function.mock.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
-      aws_lambda_function.mock.runtime == "python3.14" &&
-      one(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == aws_lambda_function.mock.arn &&
+      alltrue([for function in [aws_lambda_function.mock, aws_lambda_function.workbench] : function.code_signing_config_arn == aws_lambda_code_signing_config.app.arn && function.runtime == "python3.14"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == toset([aws_lambda_function.mock.arn, aws_lambda_function.workbench.arn]) &&
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
       alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "lambda:InvokeFunction")]) &&
-      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"])
+      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"]) &&
+      aws_bedrockagentcore_gateway_target.workbench.name == "workbench" &&
+      aws_lambda_function.workbench.environment[0].variables.TOOL_TARGET_NAME == "workbench" &&
+      toset([for tool in aws_bedrockagentcore_gateway_target.workbench.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["execute_python", "browse_page"])
     )
-    error_message = "The Gateway must invoke only the signed synthetic Lambda with the two specified tools."
+    error_message = "The Gateway must invoke only the signed tool Lambdas with their specified tools."
   }
 
   # Give IAM policy changes time to propagate before Gateway creation.
@@ -595,6 +703,15 @@ run "dev_security_boundaries" {
       ]) &&
       one(one(aws_bedrockagentcore_policy.catalogue.definition).cedar).statement == templatefile("${path.module}/policies/list_demo_catalog.cedar.tftpl", {
         target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["evaluator"]))
+      }) &&
+      toset(keys(aws_bedrockagentcore_policy.execute_python)) == toset(["reader", "evaluator"]) &&
+      alltrue([for profile in ["reader", "evaluator"] :
+        one(one(aws_bedrockagentcore_policy.execute_python[profile].definition).cedar).statement == templatefile("${path.module}/policies/execute_python.cedar.tftpl", {
+          target_name = "workbench", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode([profile]))
+        })
+      ]) &&
+      one(one(aws_bedrockagentcore_policy.browse_page.definition).cedar).statement == templatefile("${path.module}/policies/browse_page.cedar.tftpl", {
+        target_name = "workbench", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["evaluator"]))
       })
     )
     error_message = "Cedar permissions must implement the specified reader/evaluator matrix."
@@ -616,14 +733,14 @@ run "dev_security_boundaries" {
     error_message = "Require published content safety checks and pre-created encrypted Runtime logs."
   }
 
-  # Allow a buffered safety-checked answer enough time across the complete delivery path.
+  # Allow a 90-second Runtime answer; stream keepalives keep CloudFront's 60-second idle timeout from firing.
   assert {
     condition = (
-      aws_lambda_function.app["api"].timeout == 60 &&
+      aws_lambda_function.app["api"].timeout == 110 &&
       one([for origin in aws_cloudfront_distribution.web.origin : origin.custom_origin_config[0].origin_read_timeout if origin.origin_id == "api"]) == 60 &&
-      jsondecode(file("${path.module}/openapi/openapi.json.tftpl")).paths["/api/v1/chat/messages/stream"].post["x-amazon-apigateway-integration"].timeoutInMillis == 65000
+      jsondecode(file("${path.module}/openapi/openapi.json.tftpl")).paths["/api/v1/chat/messages/stream"].post["x-amazon-apigateway-integration"].timeoutInMillis == 120000
     )
-    error_message = "CloudFront and API Gateway must allow the Runtime adapter's bounded wait."
+    error_message = "Lambda and API Gateway must outlast the Runtime adapter's 100-second wait."
   }
 
   # Lambda encryption and signing.
@@ -771,14 +888,14 @@ run "playground_isolation" {
 
   # Provide only dedicated test identities with encrypted generated credentials.
   assert {
-    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3"]) && alltrue([
+    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3", "reader-4", "evaluator-4"]) && alltrue([
       for profile, user in aws_cognito_user.e2e : user.message_action == "SUPPRESS" &&
       user.username == "e2e-${profile}@example.invalid" &&
       aws_cognito_user_in_group.e2e[profile].group_name == split("-", profile)[0] &&
       aws_ssm_parameter.e2e[profile].type == "SecureString" &&
       random_password.e2e[profile].length == 32
     ])
-    error_message = "Playground needs three separate synthetic reader/evaluator pairs with generated, encrypted credentials."
+    error_message = "Playground needs four separate synthetic reader/evaluator pairs with generated, encrypted credentials."
   }
 
   # Preserve the existing account-level logging owner.

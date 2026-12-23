@@ -139,7 +139,7 @@
           "type": "aws_proxy",
           "httpMethod": "POST",
           "uri": "arn:${partition}:apigateway:${region}:lambda:path/2021-11-15/functions/${api_arn}/response-streaming-invocations",
-          "timeoutInMillis": 65000,
+          "timeoutInMillis": 120000,
           "responseTransferMode": "STREAM"
         },
         "requestBody": {

@@ -17,14 +17,14 @@
 # Keep the initial behavior identical to the existing protected Runtime.
 locals {
   chat_capabilities = {
-    schema_version  = 3
+    schema_version  = 5
     model_profile   = aws_bedrock_inference_profile.chat.arn
     memory          = "full"
-    tools           = ["read_document", "list_demo_catalog"]
+    tools           = ["read_document", "list_demo_catalog", "browse_page", "execute_python"]
     prompts         = local.prompt_selection
     safety_provider = "bedrock"
     max_tokens      = 2048
-    timeout_seconds = 40
+    timeout_seconds = 90
     resources = {
       region               = var.region
       guardrail_id         = aws_bedrock_guardrail.chat.guardrail_id
@@ -156,7 +156,7 @@ resource "aws_appconfig_deployment_strategy" "chat" {
 
 # Apply configuration only through the same reviewed runner plan as the Runtime.
 resource "aws_appconfig_deployment" "chat" {
-  description              = "Schema-3 capabilities with successful rollout readiness gate"
+  description              = "Schema-5 capabilities with successful rollout readiness gate"
   application_id           = aws_appconfig_application.chat.id
   environment_id           = aws_appconfig_environment.chat.environment_id
   configuration_profile_id = aws_appconfig_configuration_profile.chat.configuration_profile_id

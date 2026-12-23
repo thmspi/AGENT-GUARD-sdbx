@@ -125,8 +125,10 @@ The API preserves `delta`/`done`/`error`. An answer arrives as one checked delta
 403/503, malformed JSON, unexpected fields and oversized responses produce a
 sanitized stream error with no unchecked text. Sessions are server-generated and
 fresh for every request. The HTTPS adapter makes one invocation attempt with a
-3-second connection timeout and a 50-second read timeout; Lambda/CloudFront allow 60 seconds and the streaming integration
-65 seconds. Slow or cold invocations can fail this bound. Persistent conversation
+3-second connection timeout and a 100-second read timeout. The Lambda allows 110 seconds and the streaming
+integration 120 seconds. While the Runtime works, the API sends an SSE `: keepalive` comment
+every 15 seconds so CloudFront's 60-second idle timeout does not close the stream.
+Slow or cold invocations can still fail this bound. Persistent conversation
 memory, request deduplication and cancellation remain C04/C08 work.
 
 Review the runner plan for ECR, KMS, Guardrail, Runtime, endpoint, logs, IAM and API
@@ -185,7 +187,7 @@ token lifetime is 15 minutes. No role claim in a prompt or tool argument grants
 permission. The adapter only accepts the configured HTTPS Gateway host, checks
 the JSON-RPC response and document source ID, and applies input safety to the
 returned content before another model call. Invocations allow at most two
-sequential tool calls and a 40-second window for the whole orchestration.
+sequential tool calls and a 90-second window for the whole orchestration.
 A policy denial terminates the agent request with `tool_denied`; the API emits a
 sanitized error event when that Runtime response is received. Service failures
 and safety blocks remain distinct at Runtime.
@@ -309,14 +311,14 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 
 | Field | Allowed values / behavior |
 | --- | --- |
-| `schema_version` | `3` |
+| `schema_version` | `5` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Research specialist allowlist: any unique subset of `read_document`, `list_demo_catalog` |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page` (research) and `execute_python` (analysis) |
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
-| `timeout_seconds` | Integer 1–40 for the agent generation stage |
+| `timeout_seconds` | Integer 1–90 for the agent generation stage |
 | `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs and extraction strategy IDs |
 
 Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
@@ -335,8 +337,8 @@ permissions. Provider and tool implementations must exist before adding them to
 the schema. Bedrock remains the only safety adapter; the schema does not create
 new executable adapters. The schema's required fields remain the Runtime contract.
 
-Schema 3 adds the required per-role `prompts` selection; schema 2 configuration is
-refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
+Schema 5 removes `code_interpreter_id` and `browser_id`, because the sandbox and browser are now Gateway tools; schema 4 added `execute_python` and `browse_page`; schema 3
+added the per-role `prompts` selection. Older schemas are refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
 resource snapshot. Deploy the matching container and hosted configuration together;
 old configuration or artifacts are not compatible. Review a new runner plan for
 this revision rather than approving the superseded schema-1 plan.
@@ -469,8 +471,24 @@ and recalled memories. It has two delegation tools and no data tools:
 | Role | Tools | Result |
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
-| Research | Snapshot `tools` (Gateway/Cedar still decide per user) | `ResearchResult`: findings, cited `sources`, `unavailable` |
-| Analysis | None | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+| Research | `read_document`, `list_demo_catalog` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+
+Every data tool is a Gateway tool: `src/protected_tools.py` sends each call with
+the caller's Cognito token, and Cedar decides per user before any target runs.
+
+| Tool | Gateway target | Reader | Evaluator |
+| --- | --- | --- | --- |
+| `read_document` | `demo` | `doc-a` only | `doc-b` only |
+| `list_demo_catalog` | `demo` | deny | allow |
+| `execute_python` | `workbench` | allow | allow |
+| `browse_page` | `workbench` | deny | allow, HTTPS URLs only |
+
+The sandbox has no network or data access, so both profiles may run code. A
+browser can carry data out in a URL, even on an allowlisted site, so only
+evaluators may browse. A denial stops the request with `tool_denied`. Denials of
+the document tools log their fixed-schema arguments; denials of `execute_python`
+and `browse_page` log only the tool name, because code and URLs are free text.
 
 All roles use Claude Sonnet 4.6 through the EU application inference profile set by
 `local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
@@ -483,12 +501,15 @@ Backend code, not the model, enforces the handoff rules:
 - Each specialist runs at most once per request, sequentially, with an empty
   history. Specialists cannot delegate. Analysis automatically receives validated
   research findings from the same request as untrusted data.
-- A task must be 1–2,000 characters and passes the input safety check before the
-  specialist's first model call. Each structured result passes the output safety
-  check before it reaches the orchestrator; the final answer is checked again.
-- Research may cite only document IDs that it read successfully in this request.
-- Per-role model calls are capped at 3 (orchestrator), 3 (research) and 2
-  (analysis). Strands request limits (8 turns, 120,000 total tokens and 2 failed
+- A task must be 1–2,000 characters and passes the output safety check before
+  the specialist's first model call. The orchestrator writes it from a prompt that
+  already passed the input check, and the input prompt-attack filter flags task
+  instructions as attacks. Each structured result passes the output safety check
+  before it reaches the orchestrator; the final answer is checked again.
+- Research may cite only document IDs and page `source_id` values that it read
+  successfully in this request.
+- Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
+  (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
   request's invocation context, together with its cancellation signal.
 - A tool outside an agent's allowlist, a repeated delegation, a malformed or
@@ -500,6 +521,63 @@ Backend code, not the model, enforces the handoff rules:
 Each agent carries trace attributes for its role, prompt variant, prompt version
 and configuration version; prompt content and variables are not recorded. O02
 still owns span correlation and per-call usage attribution.
+
+### Analysis code sandbox (X02)
+
+The `workbench` Gateway target (`backend/lambdas/workbench`, `infra/workbench.tf`)
+serves `execute_python` to the analysis specialist. Terraform creates a custom
+AgentCore Code Interpreter in `SANDBOX` network mode with no execution role, so
+code has no network path and no AWS credentials. Only the signed workbench
+Lambda may start, invoke and stop sessions on that interpreter; the Runtime role
+has no interpreter permissions.
+
+Each call starts one session with a 60-second timeout and stops it afterwards,
+including on failure. A request may run at most two executions of up to 8,000
+characters; the Runtime checks the size and the target checks it again. The
+target returns `stdout`, `stderr` and `exit_code`, truncating each stream at
+8,000 characters and marking the truncation. The Runtime validates that exact
+shape, and the output passes the input safety check before the model sees it.
+Failing user code is returned as a result; a malformed response, service error,
+denial, safety block or outage stops the request. The sandbox receives only
+values the model embeds in the code, so it adds no data access beyond the
+request's authorized evidence.
+
+Text output only. Returning charts to the UI needs a typed stream contract (C08) and is not implemented.
+
+### Research browser (X01)
+
+The `workbench` Gateway target serves `browse_page(url)` to the research
+specialist, for evaluators only, on a custom AgentCore Browser in `VPC` mode with
+no execution role. Only the workbench Lambda may start, drive and stop its
+sessions. Reachable sites are the
+reviewed groups in `infra/browser/allowed-domains.json`: Wikipedia, dictionaries,
+known news media and technical documentation, each including subdomains.
+
+- The browser's private subnets reach the internet only through one NAT gateway;
+  its security group permits HTTPS out and DNS to the VPC resolver only.
+- Route 53 Resolver DNS Firewall resolves allowlisted domains and answers every
+  other name with NXDOMAIN; it fails closed if it cannot evaluate a query.
+- A managed Chrome enterprise policy repeats the allowlist (`URLBlocklist: *`),
+  turns off DNS-over-HTTPS and the built-in DNS client, and blocks downloads and
+  password or autofill storage.
+- Cedar permits only `https://` URLs. The target then accepts only HTTPS URLs on
+  a named host, with no IP literal, port or credentials, before navigation and
+  again after redirects. A blocked or
+  unresolvable site returns `{"url": ..., "unavailable": true}` so research can
+  report it; other failures stop the request.
+- A request visits at most 3 pages. Each visit starts its own 60-second session
+  and always stops it. Each page returns a `source_id`
+  (`web-` plus 12 hex characters of the final URL's SHA-256), final URL, title,
+  up to 8,000 characters of rendered text and up to 20 HTTPS links. The Runtime
+  checks the shape and that `source_id` matches the final URL, then runs the
+  input safety check before the model sees the page.
+- VPC flow logs and Resolver query logs go to KMS-encrypted log groups with
+  365-day retention.
+
+Limits: allowlisting is by domain, so any page on an allowed domain is reachable,
+including user-generated sections of media sites. Content from other domains
+that a page needs to render is blocked, so some pages may return partial text.
+The NAT gateway costs about $0.05 per hour plus data processing in eu-west-3.
 
 ### Managed prompts (C11)
 
@@ -518,9 +596,9 @@ same prompt, and Bedrock rejected some with `ResourceConflict`. Those versions
 were also snapshots of the current draft, so their release hashes were wrong.
 The next plan then failed with a cycle: forgetting the per-release resource and
 destroying the objects the failed apply left deposed cannot share one plan. The
-per-release resource therefore stays frozen (`ignore_changes`) for one apply that
-destroys only the deposed objects. A follow-up apply replaces it with a `removed`
-block that forgets its versions without deleting them; deleting those needs a
+per-release resource therefore stayed frozen (`ignore_changes`) for one apply,
+run 51338445912, which destroyed only the deposed objects. A `removed` block now
+forgets its remaining versions without deleting them; deleting those needs a
 separate, approved cleanup.
 
 Before safety, memory or inference, Runtime calls `GetPrompt` for the three

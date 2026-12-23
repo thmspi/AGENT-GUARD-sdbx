@@ -21,7 +21,7 @@ from botocore.exceptions import ReadTimeoutError
 import capabilities
 
 BASELINE = {
-    "schema_version": 3,
+    "schema_version": 5,
     "model_profile": "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile",
     "memory": "full",
     "tools": ["read_document", "list_demo_catalog"],
@@ -91,7 +91,7 @@ def reader(monkeypatch):
         *[
             {**BASELINE, key: value}
             for key, values in {
-                "schema_version": [True, 2, "3"],
+                "schema_version": [True, 4, "5"],
                 "model_profile": ["foreign", None],
                 "memory": [None, "other"],
                 "tools": [
@@ -102,7 +102,7 @@ def reader(monkeypatch):
                 ],
                 "safety_provider": ["off", "llama_guard"],
                 "max_tokens": [True, 0, 2049, 1.5],
-                "timeout_seconds": [False, 0, 41, "40"],
+                "timeout_seconds": [False, 0, 91, "40"],
             }.items()
             for value in values
         ],
@@ -127,6 +127,14 @@ def reader(monkeypatch):
             ]
         ],
         {**BASELINE, "prompts": {"orchestrator": BASELINE["prompts"]["orchestrator"]}},
+        # The sandbox and browser are reached only through the Gateway now.
+        {
+            **BASELINE,
+            "resources": {
+                **BASELINE["resources"],
+                "code_interpreter_id": "analysis_sandbox-abcdefghij",
+            },
+        },
         {**BASELINE, "prompts": {**BASELINE["prompts"], "judge": {}}},
     ],
 )
@@ -249,7 +257,7 @@ def test_bad_response(reader, kind):
 
 # Accept every memory mode and preserve exact values at both execution-budget boundaries.
 @pytest.mark.parametrize("mode", ["off", "short", "full"])
-@pytest.mark.parametrize("tokens,seconds", [(1, 1), (2048, 40)])
+@pytest.mark.parametrize("tokens,seconds", [(1, 1), (2048, 90)])
 def test_valid_settings(mode, tokens, seconds):
     value = {
         **BASELINE,

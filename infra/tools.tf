@@ -6,7 +6,7 @@
  *
  * Responsibilities:
  *   - Define Cognito profiles, encrypted Gateway and Cedar authorization policies.
- *   - Restrict Gateway execution to its policy engine and signed mock Lambda.
+ *   - Restrict Gateway execution to its policy engine and signed tool Lambdas.
  */
 
 ###############################
@@ -72,12 +72,12 @@ resource "aws_iam_role" "tools_gateway" {
   assume_role_policy = data.aws_iam_policy_document.tools_gateway_trust.json
 }
 
-# Authorize against this engine and invoke only the signed synthetic target.
+# Authorize against this engine and invoke only the signed tool targets.
 data "aws_iam_policy_document" "tools_gateway" {
   provider = aws.policy
   statement {
     actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.mock.arn]
+    resources = [aws_lambda_function.mock.arn, aws_lambda_function.workbench.arn]
   }
   statement {
     actions   = ["bedrock-agentcore:GetPolicyEngine"]

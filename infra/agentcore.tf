@@ -138,7 +138,7 @@ resource "aws_iam_role" "chat_runtime" {
   assume_role_policy = data.aws_iam_policy_document.chat_runtime_trust.json
 }
 
-# Permit image pulls, safety checks, owned recall, published prompt reads and sanitized application logs.
+# Permit image pulls, safety checks, owned recall, published prompt reads, sandboxed analysis, isolated browsing and sanitized application logs.
 data "aws_iam_policy_document" "chat_runtime" {
   provider = aws.policy
   statement {
@@ -237,7 +237,7 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     APPCONFIG_ENVIRONMENT_ID = aws_appconfig_environment.chat.environment_id
     APPCONFIG_PROFILE_ID     = aws_appconfig_configuration_profile.chat.configuration_profile_id
   }
-  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
+  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue, aws_bedrockagentcore_policy.execute_python, aws_bedrockagentcore_policy.browse_page]
 }
 
 # Encrypt Runtime logs before enabling API invocation.
