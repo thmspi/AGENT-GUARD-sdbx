@@ -954,3 +954,16 @@ Cloud/integration tests: Pending; research-only, analysis-only and combined UI f
 denial during research, injection in a task, gradual rollout with an in-flight
 invocation and rollback to the previous prompt release.
 
+[Run 51303769572](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51303769572)
+(PR #17 apply) failed four live tool cases. The orchestrator answered
+"Use list_demo_catalog" requests itself because its prompt did not say which
+specialist holds which tool, so both denial cases completed without a denial and
+the allowed catalogue case reported no such tool. In the reader doc-a case,
+research called a denied tool, most likely list_demo_catalog, which ended the
+request with tool_denied. The orchestrator prompt now names each tool and its
+specialist, copies tool names and document IDs into the task, and describes the
+two corpus documents by topic without their figures. The research prompt calls
+exactly the named tool, maps solar to doc-a and wind to doc-b, and uses the
+catalogue only when asked which documents exist. A Terraform test requires the
+orchestrator prompt to name every enabled tool. A new live run must confirm the fix.
+

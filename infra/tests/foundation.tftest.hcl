@@ -232,10 +232,17 @@ run "dev_security_boundaries" {
       toset(keys(local.chat_capabilities.prompts)) == toset(["orchestrator", "research", "analysis"]) &&
       alltrue([for role, item in local.chat_capabilities.prompts : item.arn == aws_bedrockagent_prompt.chat[role].arn && item.version == "1" && item.variant == "default"]) &&
       alltrue([for role, prompt in aws_bedrockagent_prompt.chat : one(prompt.variant).model_id == aws_bedrock_inference_profile.chat.arn && one(prompt.variant).template_type == "TEXT"]) &&
-      length(awscc_bedrock_prompt_version.chat) == 3 &&
-      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${sha256(local.prompt_templates[local.prompt_versions[key].role])}"])
+      length(awscc_bedrock_prompt_version.chat) == length(flatten(values(local.prompt_releases))) &&
+      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${local.prompt_versions[key].hash}"]) &&
+      alltrue([for role, hashes in local.prompt_releases : hashes[length(hashes) - 1] == sha256(local.prompt_templates[role])])
     )
-    error_message = "Each role must serve a published version of its reviewed template."
+    error_message = "Each role must serve a published version of its reviewed template and retain earlier releases."
+  }
+
+  # Name every enabled tool to the orchestrator so tool requests are delegated instead of refused.
+  assert {
+    condition     = alltrue([for tool in local.chat_capabilities.tools : strcontains(local.prompt_templates.orchestrator, tool)])
+    error_message = "The orchestrator prompt must name every enabled tool and its specialist."
   }
 
   # Count prompt resolution failures toward automatic configuration rollback.
