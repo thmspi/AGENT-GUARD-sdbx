@@ -1,0 +1,53 @@
+{
+  "encyclopedia": [
+    "wikipedia.org"
+  ],
+  "dictionaries": [
+    "wiktionary.org",
+    "merriam-webster.com",
+    "dictionary.cambridge.org",
+    "oxfordlearnersdictionaries.com",
+    "collinsdictionary.com",
+    "dictionary.com",
+    "wordreference.com",
+    "larousse.fr",
+    "lerobert.com",
+    "cnrtl.fr"
+  ],
+  "media": [
+    "bbc.com",
+    "bbc.co.uk",
+    "reuters.com",
+    "apnews.com",
+    "theguardian.com",
+    "npr.org",
+    "euronews.com",
+    "lemonde.fr",
+    "francetvinfo.fr",
+    "lefigaro.fr",
+    "liberation.fr",
+    "france24.com",
+    "rfi.fr",
+    "dw.com",
+    "nytimes.com",
+    "washingtonpost.com",
+    "ft.com",
+    "economist.com"
+  ],
+  "documentation": [
+    "docs.aws.amazon.com",
+    "docs.python.org",
+    "developer.mozilla.org",
+    "learn.microsoft.com",
+    "cloud.google.com",
+    "kubernetes.io",
+    "developer.hashicorp.com",
+    "docs.github.com",
+    "strandsagents.com",
+    "docs.docker.com",
+    "nodejs.org",
+    "react.dev",
+    "postgresql.org",
+    "pydantic.dev"
+  ]
+}

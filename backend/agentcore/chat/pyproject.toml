@@ -9,6 +9,7 @@ dependencies = [
     "starlette>=1.10,<2",
     "strands-agents>=1.70,<2",
     "uvicorn>=0.38,<1",
+    "websockets>=17,<18",
 ]
 
 [dependency-groups]

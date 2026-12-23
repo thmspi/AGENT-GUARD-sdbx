@@ -33,6 +33,17 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { arn = "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001" }
   }
+  mock_resource "aws_bedrockagentcore_browser" {
+    override_during = plan
+    defaults = {
+      browser_id  = "research-abcdefghij"
+      browser_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"
+    }
+  }
+  mock_resource "aws_vpc_endpoint" {
+    override_during = plan
+    defaults        = { id = "vpce-browser", prefix_list_id = "pl-s3" }
+  }
   mock_resource "aws_bedrockagentcore_code_interpreter" {
     override_during = plan
     defaults = {
@@ -165,6 +176,16 @@ override_resource {
   }
 }
 
+# Give the browser policy bucket a stable name for policy assertions.
+override_resource {
+  target          = aws_s3_bucket.browser_policy
+  override_during = plan
+  values = {
+    bucket = "agent-guard-dev-browser-policy-abc"
+    arn    = "arn:aws:s3:::agent-guard-dev-browser-policy-abc"
+  }
+}
+
 # Give the rollback alarm a stable identity for plan-only monitor assertions.
 override_resource {
   target          = aws_cloudwatch_metric_alarm.chat_config_failure
@@ -213,8 +234,8 @@ run "dev_security_boundaries" {
   # Limit configuration data access to this environment and profile, without deployment writes.
   assert {
     condition = (
-      toset(data.aws_iam_policy_document.chat_runtime.statement[11].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[11].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[13].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[13].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
@@ -257,6 +278,59 @@ run "dev_security_boundaries" {
       contains(local.chat_capabilities.tools, "execute_python")
     )
     error_message = "Analysis code must run only in the isolated interpreter."
+  }
+
+  # Limit research browsing to the reviewed domains through Chrome policy and session-only access.
+  assert {
+    condition = (
+      one(aws_bedrockagentcore_browser.research.network_configuration).network_mode == "VPC" &&
+      aws_bedrockagentcore_browser.research.execution_role_arn == null &&
+      one(one(one(aws_bedrockagentcore_browser.research.enterprise_policy).location).s3).prefix == "policy/managed.json" &&
+      jsondecode(aws_s3_object.browser_policy.content).URLBlocklist == ["*"] &&
+      contains(jsondecode(aws_s3_object.browser_policy.content).URLAllowlist, "https://wikipedia.org") &&
+      length(jsondecode(aws_s3_object.browser_policy.content).URLAllowlist) == length(local.browser_domains) + 1 &&
+      jsondecode(aws_s3_object.browser_policy.content).DnsOverHttpsMode == "off" &&
+      jsondecode(aws_s3_object.browser_policy.content).DownloadRestrictions == 3 &&
+      local.chat_capabilities.resources.browser_id == "research-abcdefghij" &&
+      contains(local.chat_capabilities.tools, "browse_page") &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[11].actions) == toset(["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[11].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[12].resources) == toset(["arn:aws:s3:::agent-guard-dev-browser-policy-abc/policy/managed.json"])
+    )
+    error_message = "The research browser must use the reviewed Chrome policy and scoped Runtime access."
+  }
+
+  # Resolve only reviewed domains, fail closed and refuse every other name.
+  assert {
+    condition = (
+      contains(aws_route53_resolver_firewall_domain_list.browser_allowed.domains, "wikipedia.org.") &&
+      contains(aws_route53_resolver_firewall_domain_list.browser_allowed.domains, "*.wikipedia.org.") &&
+      length(aws_route53_resolver_firewall_domain_list.browser_allowed.domains) == 2 * length(local.browser_domains) &&
+      aws_route53_resolver_firewall_domain_list.browser_everything.domains == toset(["*."]) &&
+      aws_route53_resolver_firewall_rule.browser_allow.action == "ALLOW" &&
+      aws_route53_resolver_firewall_rule.browser_block.action == "BLOCK" &&
+      aws_route53_resolver_firewall_rule.browser_block.block_response == "NXDOMAIN" &&
+      aws_route53_resolver_firewall_rule.browser_allow.priority < aws_route53_resolver_firewall_rule.browser_block.priority &&
+      aws_route53_resolver_firewall_config.browser.firewall_fail_open == "DISABLED" &&
+      alltrue([for group, domains in jsondecode(file("browser/allowed-domains.json")) : length(domains) > 0 && alltrue([for domain in domains : can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", domain))])])
+    )
+    error_message = "Browser DNS must allow only the reviewed domains and fail closed."
+  }
+
+  # Give browser interfaces no public address, only NAT egress over HTTPS and DNS to the VPC resolver.
+  assert {
+    condition = (
+      alltrue([for subnet in aws_subnet.browser : !subnet.map_public_ip_on_launch]) &&
+      toset([for route in aws_route_table.browser.route : route.cidr_block]) == toset(["0.0.0.0/0"]) &&
+      alltrue([for route in aws_route_table.browser.route : route.gateway_id == null]) &&
+      length(aws_security_group.browser.egress) == 3 &&
+      alltrue([for rule in aws_security_group.browser.egress : (rule.from_port == 443 && rule.protocol == "tcp") || (rule.from_port == 53 && toset(rule.cidr_blocks) == toset(["10.42.0.2/32"]))]) &&
+      aws_flow_log.browser.traffic_type == "ALL" &&
+      aws_cloudwatch_log_group.browser_flow.kms_key_id == aws_kms_key.logs.arn &&
+      aws_cloudwatch_log_group.browser_dns.kms_key_id == aws_kms_key.logs.arn &&
+      aws_s3_bucket_public_access_block.browser_policy.block_public_policy
+    )
+    error_message = "The browser network must expose no public interfaces and allow only HTTPS and VPC DNS."
   }
 
   # Count prompt resolution failures toward automatic configuration rollback.

@@ -129,7 +129,7 @@ Use the same underlying corpus across tools:
 | Tool | Required use of the scenario |
 | --- | --- |
 | Protected documents and catalogue (C02) | Discover and read authorized reports with stable source IDs; preserve existing permission behavior until an explicitly tested replacement is ready. |
-| Browser (X01) | Navigate a controlled synthetic operations site containing linked reports and site information. |
+| Browser (X01) | Read allowlisted public reference pages (Wikipedia, dictionaries, known media, technical documentation); the synthetic corpus is not published to the web. |
 | Code Interpreter (X02) | Analyze authorized generation data and create comparisons or charts. |
 | RAG (X03) | Use Amazon Bedrock Knowledge Bases as the managed knowledge base to retrieve authorized reports and cite the source passages supporting an answer. |
 | Read-only SQL (X09) | Query fictional employees, roles, teams and work assignments, including their links to sites and maintenance events, with restricted access and bounded results. |
@@ -369,7 +369,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
 | E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
-| X01 | AgentCore Browser | C02, C07, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
+| X01 | AgentCore Browser | C02, C07, O05 | Allowlisted public reference sites (Wikipedia, dictionaries, known media, technical documentation) through DNS Firewall and Chrome policy; redirect, IP-literal and private-network refusal; isolation/cleanup | Complete | In progress | Verification | Owner: Codex; VPC browser behind NAT with fail-closed DNS Firewall allowlist, managed Chrome policy, research-only `browse_page`, bounded per-request session and safety-checked results implemented with offline tests; cloud reachability, blocking and cleanup evidence pending |
 | X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Complete | In progress | Verification | Owner: Codex; SANDBOX-mode interpreter without execution role, analysis-only `execute_python`, per-request session with bounded code, executions, lifetime and output, and safety-checked results implemented with offline tests; charts, O05 dashboard links and cloud isolation evidence pending |
 | X03 | Cited RAG with Amazon Bedrock Knowledge Bases | X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
@@ -968,4 +968,21 @@ is the analysis specialist's only tool. Details are in the
 Cloud/integration tests: Pending; a synthetic generation comparison through the UI,
 an attempted outbound network call failing inside the sandbox, the session stopped
 after the request, a timeout and a code error reported without a fabricated result.
+
+## X01 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval.
+
+Scope decision: the browser reaches real public sites restricted to the reviewed
+allowlist in `infra/browser/allowed-domains.json` (option B: VPC, one NAT gateway
+and Route 53 Resolver DNS Firewall) instead of a controlled synthetic site. AWS
+Network Firewall category filtering was not chosen because of its fixed cost.
+Implementation details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#research-browser-x01).
+
+Cloud/integration tests: Pending; a Wikipedia, dictionary, media and documentation
+page through the UI; a non-allowlisted domain, an IP literal and an HTTP URL refused;
+a redirect off the allowlist; DNS Firewall and Chrome policy enforcement visible in
+query and flow logs; and the session stopped after the request.
 

@@ -40,7 +40,8 @@
         "enum": [
           "read_document",
           "list_demo_catalog",
-          "execute_python"
+          "execute_python",
+          "browse_page"
         ]
       }
     },
@@ -152,7 +153,8 @@
         "archive_memory_id",
         "long_term_memory_id",
         "long_term_strategies",
-        "code_interpreter_id"
+        "code_interpreter_id",
+        "browser_id"
       ],
       "properties": {
         "region": {
@@ -207,6 +209,10 @@
           }
         },
         "code_interpreter_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}-[a-zA-Z0-9]{10}$"
+        },
+        "browser_id": {
           "type": "string",
           "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}-[a-zA-Z0-9]{10}$"
         }

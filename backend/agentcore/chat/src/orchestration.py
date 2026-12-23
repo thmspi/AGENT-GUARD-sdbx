@@ -6,7 +6,7 @@ Purpose:
 
 Responsibilities:
     - Give each agent its own history, managed prompt and tool allowlist.
-    - Close the request's code sandbox session when orchestration ends.
+    - Close the request's code sandbox and browser sessions when orchestration ends.
     - Validate, safety-check and attribute every handoff in backend code.
     - Bound delegations, model calls, tokens and tool calls across the request.
     - Stop the whole request on any specialist failure instead of degrading silently.
@@ -25,9 +25,10 @@ from strands.types.tools import ToolContext
 from code_sandbox import CodeSandbox
 from protected_tools import ProtectedTools, ToolSafetyError
 from safety import Decision, check
+from web_browser import WebBrowser
 
 # Each request may run every specialist at most once, then synthesize.
-MODEL_CALLS = {"orchestrator": 3, "research": 3, "analysis": 4}
+MODEL_CALLS = {"orchestrator": 3, "research": 5, "analysis": 4}
 REQUEST_LIMITS = {
     "turns": sum(MODEL_CALLS.values()),
     "total_tokens": 120000,
@@ -106,12 +107,18 @@ class Invocation:
         self.model = model
         self.protected = ProtectedTools(credential)
         self.sandbox = CodeSandbox()
+        self.browser = WebBrowser()
         self.failure = None
         self.delegated = []
         self.research = None
 
     def recorded(self):
-        return self.failure or self.protected.failure or self.sandbox.failure
+        return (
+            self.failure
+            or self.protected.failure
+            or self.browser.failure
+            or self.sandbox.failure
+        )
 
     def agent(self, role, system_prompt, messages, tools, hooks):
         prompt = self.prompts[role]
@@ -137,7 +144,8 @@ class Invocation:
 
     def specialist(self, role):
         if role == "research":
-            tools, hooks = self.protected.tools(), [self.protected]
+            tools = self.protected.tools() + self.browser.tools()
+            hooks = [self.protected]
         else:
             tools, hooks = self.sandbox.tools(), []
         tools = [item for item in tools if item.tool_name in self.capabilities.tools]
@@ -187,7 +195,7 @@ class Invocation:
                 raise HandoffError
             if role == "research" and not (
                 all(SOURCE_ID.fullmatch(source) for source in value.sources)
-                and set(value.sources) <= self.protected.sources
+                and set(value.sources) <= self.protected.sources | self.browser.sources
             ):
                 # Citations must name documents this request actually read.
                 raise HandoffError
@@ -233,6 +241,7 @@ class Invocation:
             result = await orchestrator.invoke_async(prompt, limits=REQUEST_LIMITS)
         finally:
             await run_in_threadpool(self.sandbox.close)
+            await run_in_threadpool(self.browser.close)
         if self.failure is not None:
             raise self.failure
         # Strands raises on max_tokens, so a truncated answer never reaches this check.

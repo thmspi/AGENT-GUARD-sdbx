@@ -312,12 +312,12 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 | `schema_version` | `4` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Any unique subset of `read_document`, `list_demo_catalog` (research) and `execute_python` (analysis) |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page` (research) and `execute_python` (analysis) |
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
 | `timeout_seconds` | Integer 1–40 for the agent generation stage |
-| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs, extraction strategy IDs and the custom code interpreter ID (`aws.codeinterpreter.v1` is refused) |
+| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs, extraction strategy IDs, and the custom code interpreter and browser IDs (the public `aws.codeinterpreter.v1` and `aws.browser.v1` are refused) |
 
 Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
 `APPCONFIG_PROFILE_ID`, bootstrap `AWS_REGION`) and the Strands telemetry setting
@@ -335,7 +335,7 @@ permissions. Provider and tool implementations must exist before adding them to
 the schema. Bedrock remains the only safety adapter; the schema does not create
 new executable adapters. The schema's required fields remain the Runtime contract.
 
-Schema 4 adds `execute_python` and the required `code_interpreter_id`; schema 3
+Schema 4 adds `execute_python`, `browse_page` and the required `code_interpreter_id` and `browser_id`; schema 3
 added the per-role `prompts` selection. Older schemas are refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
 resource snapshot. Deploy the matching container and hosted configuration together;
 old configuration or artifacts are not compatible. Review a new runner plan for
@@ -464,7 +464,7 @@ and recalled memories. It has two delegation tools and no data tools:
 | Role | Tools | Result |
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
-| Research | Snapshot `tools` (Gateway/Cedar still decide per user) | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Research | Snapshot Gateway tools (Gateway/Cedar still decide per user) and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
 | Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
 
 Backend code, not the model, enforces the handoff rules:
@@ -475,9 +475,10 @@ Backend code, not the model, enforces the handoff rules:
 - A task must be 1–2,000 characters and passes the input safety check before the
   specialist's first model call. Each structured result passes the output safety
   check before it reaches the orchestrator; the final answer is checked again.
-- Research may cite only document IDs that it read successfully in this request.
-- Per-role model calls are capped at 3 (orchestrator), 3 (research) and 4
-  (analysis). Strands request limits (10 turns, 120,000 total tokens and 2 failed
+- Research may cite only document IDs and page `source_id` values that it read
+  successfully in this request.
+- Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
+  (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
   request's invocation context, together with its cancellation signal.
 - A tool outside an agent's allowlist, a repeated delegation, a malformed or
@@ -507,6 +508,37 @@ outage stops the request. The sandbox receives only values the model embeds in
 the code, so it adds no data access beyond the request's authorized evidence.
 
 Text output only. Returning charts to the UI needs a typed stream contract (C08) and is not implemented.
+
+### Research browser (X01)
+
+`src/web_browser.py` gives the research specialist `browse_page(url)` on a custom
+AgentCore Browser in `VPC` mode with no execution role. Reachable sites are the
+reviewed groups in `infra/browser/allowed-domains.json`: Wikipedia, dictionaries,
+known news media and technical documentation, each including subdomains.
+
+- The browser's private subnets reach the internet only through one NAT gateway;
+  its security group permits HTTPS out and DNS to the VPC resolver only.
+- Route 53 Resolver DNS Firewall resolves allowlisted domains and answers every
+  other name with NXDOMAIN; it fails closed if it cannot evaluate a query.
+- A managed Chrome enterprise policy repeats the allowlist (`URLBlocklist: *`),
+  turns off DNS-over-HTTPS and the built-in DNS client, and blocks downloads and
+  password or autofill storage.
+- Runtime accepts only HTTPS URLs on a named host, with no IP literal, port or
+  credentials, before navigation and again after redirects. A blocked or
+  unresolvable site returns `{"url": ..., "unavailable": true}` so research can
+  report it; other failures stop the request.
+- Each request starts at most one 120-second session lazily, visits at most 3
+  pages and always stops the session. Each page returns a `source_id`
+  (`web-` plus 12 hex characters of the final URL's SHA-256), final URL, title,
+  up to 8,000 characters of rendered text and up to 20 HTTPS links. The result
+  passes the input safety check before the model sees it.
+- VPC flow logs and Resolver query logs go to KMS-encrypted log groups with
+  365-day retention.
+
+Limits: allowlisting is by domain, so any page on an allowed domain is reachable,
+including user-generated sections of media sites. Content from other domains
+that a page needs to render is blocked, so some pages may return partial text.
+The NAT gateway costs about $0.05 per hour plus data processing in eu-west-3.
 
 ### Managed prompts (C11)
 

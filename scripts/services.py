@@ -218,7 +218,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate__mutmut_64": (
+    "orchestration.xǁInvocationǁdelegate__mutmut_65": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -229,6 +229,31 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "The client is only read after a session exists, which assigns a real client first.",
     ),
     "code_sandbox.xǁCodeSandboxǁrun__mutmut_104": (
+        "-        text = json.dumps(output, ensure_ascii=False)",
+        "+        text = json.dumps(output, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "web_browser.x_public_url__mutmut_22": (
+        '-        and HOST.fullmatch(parts.hostname or "") is not None',
+        '+        and HOST.fullmatch(parts.hostname or "XXXX") is not None',
+        "Neither placeholder is a dotted host name, so both reject a URL without a host.",
+    ),
+    "web_browser.xǁWebBrowserǁ__init____mutmut_1": (
+        "-    self.client = None",
+        '+    self.client = ""',
+        "The client is only read after a session exists, which assigns a real client first.",
+    ),
+    "web_browser.xǁWebBrowserǁ__init____mutmut_4": (
+        "-    self.page = None",
+        '+    self.page = ""',
+        "The page session is only read after open() assigns it.",
+    ),
+    "web_browser.xǁWebBrowserǁvisit__mutmut_40": (
+        "-            if time.monotonic() > deadline:",
+        "+            if time.monotonic() >= deadline:",
+        "A continuous monotonic clock makes equality with the deadline a measure-zero event.",
+    ),
+    "web_browser.xǁWebBrowserǁvisit__mutmut_104": (
         "-        text = json.dumps(output, ensure_ascii=False)",
         "+        text = json.dumps(output, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",

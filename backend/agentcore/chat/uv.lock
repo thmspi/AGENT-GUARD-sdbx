@@ -13,6 +13,7 @@ dependencies = [
     { name = "starlette" },
     { name = "strands-agents" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -33,6 +34,7 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.10,<2" },
     { name = "strands-agents", specifier = ">=1.70,<2" },
     { name = "uvicorn", specifier = ">=0.38,<1" },
+    { name = "websockets", specifier = ">=17,<18" },
 ]
 
 [package.metadata.requires-dev]

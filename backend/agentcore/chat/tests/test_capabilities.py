@@ -43,6 +43,7 @@ BASELINE = {
         "tools_url": "https://demo-gateway.gateway.bedrock-agentcore.eu-west-3.amazonaws.com/mcp",
         "memory_id": "memory-id",
         "code_interpreter_id": "analysis_sandbox-abcdefghij",
+        "browser_id": "research_browser-abcdefghij",
         "archive_memory_id": "archive",
         "long_term_memory_id": "long-term",
         "long_term_strategies": {
@@ -134,6 +135,10 @@ def reader(monkeypatch):
                 "resources": {**BASELINE["resources"], "code_interpreter_id": value},
             }
             for value in ["aws.codeinterpreter.v1", "sandbox", "1sandbox-abcdefghij"]
+        ],
+        *[
+            {**BASELINE, "resources": {**BASELINE["resources"], "browser_id": value}}
+            for value in ["aws.browser.v1", "browser"]
         ],
         {**BASELINE, "prompts": {**BASELINE["prompts"], "judge": {}}},
     ],

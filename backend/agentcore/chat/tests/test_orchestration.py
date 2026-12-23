@@ -21,6 +21,7 @@ from strands.models import BedrockModel
 import code_sandbox
 import orchestration
 import protected_tools
+import web_browser
 from capabilities import active_configuration
 from protected_tools import ToolDeniedError, ToolSafetyError
 from safety import Decision
@@ -694,3 +695,51 @@ def test_sandbox_closed_on_failure(resolved_prompts, monkeypatch):
     with pytest.raises(RuntimeError):
         asyncio.run(invocation.run("Hi", []))
     invocation.sandbox.close.assert_called_once_with()
+
+
+# Let research browse allowed public pages, cite only visited pages and close the session.
+@pytest.mark.parametrize(
+    "cited,ok", [(["web-0123456789ab"], True), (["web-ffffffffffff"], False)]
+)
+def test_research_browsing(harness, monkeypatch, resolved_prompts, cited, ok):
+    run, _, gateway = harness
+    monkeypatch.setitem(
+        ROLE_OF,
+        "Synthetic research prompt with tools browse_page, list_demo_catalog, read_document",
+        "research",
+    )
+    visit = Mock(return_value='{"source_id": "web-0123456789ab", "text": "Solar fell"}')
+
+    def record(self, url):
+        self.sources.add("web-0123456789ab")
+        return visit(url)
+
+    monkeypatch.setattr(web_browser.WebBrowser, "visit", record)
+    close = Mock()
+    monkeypatch.setattr(web_browser.WebBrowser, "close", lambda self: close())
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "browse_page"),
+    )
+    reply, invocation, model = run(
+        {
+            "orchestrator": [
+                call("delegate_research", task="Check the site"),
+                text("Done"),
+            ],
+            "research": [
+                call("browse_page", url="https://en.wikipedia.org/wiki/Solar_power"),
+                call("ResearchResult", findings="Solar fell", sources=cited),
+            ],
+        },
+        capabilities=snapshot,
+    )
+    visit.assert_called_once_with("https://en.wikipedia.org/wiki/Solar_power")
+    assert "browse_page" in model.seen[1][1]
+    assert "browse_page" not in invocation.specialist("analysis").tool_names
+    close.assert_called_once_with()
+    gateway.assert_not_called()
+    if ok:
+        assert reply == "Done"
+    else:
+        assert isinstance(invocation.failure, orchestration.HandoffError)

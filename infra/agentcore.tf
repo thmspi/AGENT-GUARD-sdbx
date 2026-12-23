@@ -138,7 +138,7 @@ resource "aws_iam_role" "chat_runtime" {
   assume_role_policy = data.aws_iam_policy_document.chat_runtime_trust.json
 }
 
-# Permit image pulls, safety checks, owned recall, published prompt reads, sandboxed analysis and sanitized application logs.
+# Permit image pulls, safety checks, owned recall, published prompt reads, sandboxed analysis, isolated browsing and sanitized application logs.
 data "aws_iam_policy_document" "chat_runtime" {
   provider = aws.policy
   statement {
@@ -186,6 +186,16 @@ data "aws_iam_policy_document" "chat_runtime" {
   statement {
     actions   = ["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]
     resources = [aws_bedrockagentcore_code_interpreter.analysis.code_interpreter_arn]
+  }
+  # Drive sessions only on the allowlisted research browser.
+  statement {
+    actions   = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]
+    resources = [aws_bedrockagentcore_browser.research.browser_arn]
+  }
+  # Sessions may load the managed browser policy with the caller's credentials.
+  statement {
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.browser_policy.arn}/${aws_s3_object.browser_policy.key}"]
   }
   statement {
     actions   = ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]
