@@ -966,7 +966,8 @@ request with tool_denied. The orchestrator prompt now names every tool and its
 specialist and copies tool names, document IDs, URLs and code into the task. The
 research prompt calls exactly the named tool and uses the catalogue only when asked.
 A Terraform test requires the orchestrator prompt to name every enabled tool.
-These fixes are in PR #18 and need a new live run.
+PR #17 carries the document-tool part of the fix; PR #18 extends it to the
+browser and sandbox. A new live run must confirm both.
 
 Users rarely know tool names, so the prompts also route by intent. The orchestrator
 prompt describes the two corpus documents by topic, without their figures, and
@@ -1012,4 +1013,3 @@ query and flow logs; and the session stopped after the request. The live tool sh
 automates one allowed and one blocked case in a single request: today's Wikipedia
 featured article must appear and current Hacker News titles must not. The
 orchestrator prompt now routes public web pages to research.
-
