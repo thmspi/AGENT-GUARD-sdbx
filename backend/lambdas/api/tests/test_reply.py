@@ -275,6 +275,7 @@ def test_conversation_payload(runtime):
     "code",
     [
         "tool_denied",
+        "configuration_unavailable",
         "input_blocked",
         "output_blocked",
         "safety_unavailable",

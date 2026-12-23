@@ -177,6 +177,10 @@ data "aws_iam_policy_document" "chat_runtime" {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
     resources = [local.chat_logs_arn, "${local.chat_logs_arn}:*"]
   }
+  statement {
+    actions   = ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]
+    resources = ["${aws_appconfig_application.chat.arn}/environment/${aws_appconfig_environment.chat.environment_id}/configuration/${aws_appconfig_configuration_profile.chat.configuration_profile_id}"]
+  }
 }
 
 # Attach Runtime permissions separately from its scoped model inference policy.
@@ -224,14 +228,9 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     server_protocol = "HTTP"
   }
   environment_variables = {
-    BEDROCK_INFERENCE_PROFILE_ARN  = aws_bedrock_inference_profile.chat.arn
-    BEDROCK_GUARDRAIL_ID           = aws_bedrock_guardrail.chat.guardrail_id
-    BEDROCK_GUARDRAIL_VERSION      = aws_bedrock_guardrail_version.chat.version
-    AGENTCORE_TOOLS_URL            = aws_bedrockagentcore_gateway.tools.gateway_url
-    AGENTCORE_MEMORY_ID            = aws_bedrockagentcore_memory.chat.id
-    AGENTCORE_LONG_TERM_MEMORY_ID  = aws_bedrockagentcore_memory.long_term.id
-    AGENTCORE_LONG_TERM_STRATEGIES = jsonencode({ for kind, strategy in aws_bedrockagentcore_memory_strategy.long_term : kind => strategy.memory_strategy_id })
-    AGENTCORE_ARCHIVE_MEMORY_ID    = aws_bedrockagentcore_memory.archive.id
+    APPCONFIG_APPLICATION_ID = aws_appconfig_application.chat.id
+    APPCONFIG_ENVIRONMENT_ID = aws_appconfig_environment.chat.environment_id
+    APPCONFIG_PROFILE_ID     = aws_appconfig_configuration_profile.chat.configuration_profile_id
   }
   depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
 }
@@ -249,5 +248,5 @@ resource "aws_bedrockagentcore_agent_runtime_endpoint" "chat" {
   name                  = "live"
   agent_runtime_id      = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_id
   agent_runtime_version = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
-  depends_on            = [aws_cloudwatch_log_group.chat_runtime]
+  depends_on            = [aws_cloudwatch_log_group.chat_runtime, terraform_data.chat_config_ready]
 }

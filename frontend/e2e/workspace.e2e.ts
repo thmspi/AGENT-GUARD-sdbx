@@ -118,6 +118,10 @@ test("C01/C04: authenticated streaming sends owned conversation and restores ord
 for (const [label, event] of [
   ["C02: tool denial", error("Tool access denied.")],
   ["C03: safety block", error("Response interrupted. Please try again.")],
+  [
+    "C07: configuration unavailable",
+    'event: error\ndata: {"message":"Response interrupted. Please try again.","code":"configuration_unavailable"}\n\n',
+  ],
   ["stream ends without done", delta("Partial response")],
 ] as const) {
   test(`${label} displays interruption and persists failed state`, async ({

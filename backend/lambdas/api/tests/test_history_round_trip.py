@@ -55,13 +55,28 @@ def test_authenticated_history(memory_service):
     assert call("alice", {"action": "forget", "actor": "bob"})[0] == 400
     assert call("alice", {"action": "forget"}) == (
         200,
-        {"ok": True, "cleanupPending": True},
+        {
+            "ok": True,
+            "cleanupPending": True,
+            "jobId": "00000000-0000-4000-8000-000000000001",
+        },
     )
     assert call("alice") == (200, [{**conversation, "turns": [final]}])
     assert call("bob") == (200, [])
     assert call("alice", {"action": "delete", "id": CONVERSATION_ID}) == (
         200,
-        {"ok": True, "cleanupPending": True},
+        {
+            "ok": True,
+            "cleanupPending": True,
+            "jobId": "00000000-0000-4000-8000-000000000001",
+        },
     )
     assert call("alice") == (200, [])
-    assert call("alice", {"action": "cleanup"}) == (200, {"ok": True})
+    assert call("alice", {"action": "cleanup"}) == (
+        200,
+        {
+            "ok": True,
+            "cleanupPending": True,
+            "jobId": "00000000-0000-4000-8000-000000000001",
+        },
+    )

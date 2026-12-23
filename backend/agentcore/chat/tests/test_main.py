@@ -29,7 +29,6 @@ def assert_private_headers(response):
 @pytest.fixture
 def runtime(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "configured-profile")
     model = Mock()
     agent = Mock(
         invoke_async=AsyncMock(
@@ -97,7 +96,10 @@ def test_success_and_request_isolation(runtime, reason):
     assert kwargs["retry_strategy"] is None
     assert isinstance(kwargs["tool_executor"], main.SequentialToolExecutor)
     config = model.call_args.kwargs
-    assert config["model_id"] == "configured-profile"
+    assert (
+        config["model_id"]
+        == "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile"
+    )
     assert config["region_name"] == "eu-west-3"
     assert config["max_tokens"] == 2048
     assert config["boto_client_config"].connect_timeout == 3
@@ -196,26 +198,22 @@ def test_model_exception(runtime, caplog):
     assert "Private model error" not in caplog.text
 
 
-# Verify missing deployment configuration cannot select an SDK default model.
-def test_missing_model_configuration(runtime, monkeypatch):
-    client, factory, _, model, _ = runtime
-    monkeypatch.delenv("BEDROCK_INFERENCE_PROFILE_ARN")
-    result = client.post("/invocations", json={"prompt": "Synthetic input"})
-    assert result.status_code == 200
-    model.assert_not_called()
-    factory.assert_not_called()
+# Use the model selected by AppConfig without consulting a legacy environment override.
+def test_appconfig_model_selection(runtime, monkeypatch, configured_capabilities):
+    from dataclasses import replace
 
-
-# Verify empty model configuration never falls back to the SDK's default profile.
-def test_empty_model_configuration(runtime, monkeypatch):
-    client, factory, _, model, _ = runtime
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", " ")
-    assert (
-        client.post("/invocations", json={"prompt": "Synthetic input"}).status_code
-        == 200
+    client, _, _, model, _ = runtime
+    profile = (
+        "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/alternate"
     )
-    factory.assert_not_called()
-    model.assert_not_called()
+    configured_capabilities.return_value = replace(
+        configured_capabilities.return_value, model_profile=profile
+    )
+    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "legacy-ignored")
+    assert client.post("/invocations", json={"prompt": "Synthetic input"}).json() == {
+        "reply": "Synthetic reply"
+    }
+    assert model.call_args.kwargs["model_id"] == profile
 
 
 # Verify interrupted, empty, malformed, and oversized replies are withheld.
@@ -266,7 +264,6 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "eu.amazon.nova-micro-v1:0")
     monkeypatch.setattr(main, "check", lambda *_: Decision.ALLOWED)
     histories = []
 
@@ -610,3 +607,147 @@ def test_invalid_conversation_id(runtime, value):
     assert response.status_code == 400
     factory.assert_not_called()
     check.assert_not_called()
+
+
+# Stop before inference and suppress provider details when configuration fails.
+def test_configuration_unavailable(runtime, configured_capabilities, caplog):
+    client, factory, _, model, check = runtime
+    configured_capabilities.side_effect = RuntimeError("private provider detail")
+    result = client.post("/invocations", json={"prompt": "Synthetic request"})
+    assert result.json() == {"error": "configuration_unavailable"}
+    assert "private provider detail" not in result.text + caplog.text
+    assert [record.getMessage() for record in caplog.records] == [
+        "Capability configuration unavailable"
+    ]
+    factory.assert_not_called()
+    model.assert_not_called()
+    check.assert_not_called()
+
+
+# Freeze tools, limits and memory mode while preserving mandatory safety and scope checks.
+@pytest.mark.parametrize("mode", ["off", "short", "full"])
+def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode):
+    from capabilities import Capabilities
+
+    client, factory, agent, model, check = runtime
+    configured_capabilities.return_value = Capabilities(
+        "v2", "chat", mode, (), 123, 17, configured_capabilities.return_value.resources
+    )
+    memory = Mock()
+    memory.restore.return_value = []
+    memory.recall.return_value = []
+    constructor = Mock(return_value=memory)
+    monkeypatch.setattr(main, "ConversationMemory", constructor)
+    timeout = Mock(wraps=asyncio.timeout)
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=timeout))
+
+    async def generate(prompt):
+        configured_capabilities.return_value = Capabilities(
+            "v3",
+            "chat",
+            "full",
+            ("read_document",),
+            2048,
+            40,
+            configured_capabilities.return_value.resources,
+        )
+        return SimpleNamespace(
+            stop_reason="end_turn", message={"content": [{"text": "Approved"}]}
+        )
+
+    agent.invoke_async.side_effect = generate
+    result = client.post(
+        "/invocations",
+        json={
+            "prompt": "Synthetic request",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert result.json() == {"reply": "Approved"}
+    configured_capabilities.assert_called_once_with()
+    constructor.assert_called_once()
+    assert factory.call_args.kwargs["tools"] == []
+    assert model.call_args.kwargs["max_tokens"] == 123
+    timeout.assert_called_once_with(17)
+    assert [call.args for call in check.call_args_list] == [
+        ("Synthetic request", "INPUT"),
+        ("Approved", "OUTPUT"),
+    ]
+    if mode == "off":
+        memory.restore.assert_not_called()
+        memory.recall.assert_not_called()
+        memory.save.assert_not_called()
+        assert memory.check_scope.call_count == 2
+    elif mode == "short":
+        memory.restore.assert_called_once_with()
+        memory.recall.assert_not_called()
+        memory.save.assert_called_once_with(
+            "Synthetic request", "Approved", long_term=False
+        )
+    else:
+        memory.restore.assert_called_once_with()
+        memory.recall.assert_called_once_with("Synthetic request")
+        memory.save.assert_called_once_with("Synthetic request", "Approved")
+
+
+# Disabled recall must still prevent inference against an unowned conversation.
+def test_memory_off_preserves_ownership(runtime, monkeypatch, configured_capabilities):
+    from dataclasses import replace
+
+    client, factory, _, _, _ = runtime
+    configured_capabilities.return_value = replace(
+        configured_capabilities.return_value, memory="off"
+    )
+    monkeypatch.setattr(
+        main, "ConversationMemory", Mock(side_effect=main.ConversationUnavailable)
+    )
+    result = client.post(
+        "/invocations",
+        json={
+            "prompt": "Synthetic request",
+            "conversation_id": "22222222-2222-4222-8222-222222222222",
+        },
+    )
+    assert result.json() == {"error": "conversation_unavailable"}
+    factory.assert_not_called()
+
+
+# Preserve exact sanitized failure messages consumed by the configuration rollback alarm.
+@pytest.mark.parametrize(
+    "code", ["safety_unavailable", "input_blocked", "output_blocked"]
+)
+def test_rollback_safety_signal(code, caplog):
+    main.application_error(code)
+    assert [record.getMessage() for record in caplog.records] == (
+        ["Safety check failed"] if code == "safety_unavailable" else []
+    )
+
+
+# Bind resource consumers to the selected snapshot and restore context after the response.
+def test_request_resource_snapshot(runtime, configured_capabilities):
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from capabilities import active_configuration, resource
+
+    client, _, _, model, check = runtime
+    original = active_configuration.get()
+    configured_capabilities.return_value = replace(
+        original,
+        resources=MappingProxyType(
+            {**original.resources, "region": "eu-west-1", "guardrail_version": "9"}
+        ),
+    )
+    observed = []
+
+    def safety_check(*args):
+        observed.append(resource("guardrail_version"))
+        return Decision.ALLOWED
+
+    check.side_effect = safety_check
+    assert client.post("/invocations", json={"prompt": "Synthetic input"}).json() == {
+        "reply": "Synthetic reply"
+    }
+    assert observed == ["9", "9"]
+    assert model.call_args.kwargs["region_name"] == "eu-west-1"
+    assert active_configuration.get() is original

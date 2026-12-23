@@ -27,9 +27,9 @@ HOST = "demo-test.gateway.bedrock-agentcore.eu-west-3.amazonaws.com"
 
 
 @pytest.fixture
-def transport(monkeypatch):
-    monkeypatch.setenv("AGENTCORE_TOOLS_URL", f"https://{HOST}/mcp")
-    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+def transport(runtime_resources, monkeypatch):
+    runtime_resources["tools_url"] = f"https://{HOST}/mcp"
+    runtime_resources["region"] = "eu-west-3"
     factory = Mock()
     conn = factory.return_value
     response = conn.getresponse.return_value
@@ -133,9 +133,9 @@ def test_gateway_call(transport, name, args, value):
         "https://" + HOST + "/mcp#x",
     ],
 )
-def test_invalid_endpoint(transport, monkeypatch, url):
+def test_invalid_endpoint(transport, runtime_resources, monkeypatch, url):
     factory, *_ = transport
-    monkeypatch.setenv("AGENTCORE_TOOLS_URL", url)
+    runtime_resources["tools_url"] = url
     with pytest.raises(ValueError, match="^Invalid Gateway configuration$"):
         tools.gateway_call(TOKEN, "list_demo_catalog", {})
     factory.assert_not_called()
@@ -219,7 +219,9 @@ def test_large_response(transport):
         (None, Decision.SERVICE_ERROR, ValueError),
     ],
 )
-def test_failure_is_sticky(monkeypatch, failure, decision, expected, caplog):
+def test_failure_is_sticky(
+    runtime_resources, monkeypatch, failure, decision, expected, caplog
+):
     call = Mock(return_value="Synthetic", side_effect=failure)
     monkeypatch.setattr(tools, "gateway_call", call)
     safety = Mock(return_value=decision)
@@ -244,7 +246,7 @@ def test_failure_is_sticky(monkeypatch, failure, decision, expected, caplog):
 
 
 # Verify the two-tool and three-model-call limits fail closed.
-def test_call_limits(monkeypatch):
+def test_call_limits(runtime_resources, monkeypatch):
     call = Mock(return_value="Synthetic")
     monkeypatch.setattr(tools, "gateway_call", call)
     monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
@@ -293,11 +295,10 @@ def test_invalid_model_tool(name, arguments, caplog):
         ("list_demo_catalog", {}, False, Decision.BLOCKED),
     ],
 )
-def test_real_tool_loop(monkeypatch, name, args, denied, decision):
+def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, decision):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
-    monkeypatch.setenv("AWS_REGION", "eu-west-3")
-    monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_ARN", "test-profile")
+    runtime_resources["region"] = "eu-west-3"
     monkeypatch.setattr(main, "check", Mock(return_value=Decision.ALLOWED))
     monkeypatch.setattr(tools, "check", Mock(return_value=decision))
     deadline = Mock(wraps=asyncio.timeout)
@@ -441,3 +442,11 @@ def test_wrong_media_type(transport, media):
     response.getheader.return_value = media
     with pytest.raises(ValueError, match="^Gateway response failed$"):
         tools.gateway_call(TOKEN, "list_demo_catalog", {})
+
+
+# Constrain model-generated document identifiers to the same corpus enforced at execution.
+def test_document_schema_enum():
+    read, _ = tools.ProtectedTools(TOKEN).tools()
+    assert read.tool_spec["inputSchema"]["json"]["properties"]["document_id"][
+        "enum"
+    ] == ["doc-a", "doc-b"]

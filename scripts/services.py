@@ -143,7 +143,7 @@ REVIEWED_API_DIAGNOSTICS = (
     ),
     (
         "history.x_write_history",
-        47,
+        51,
         '        raise ValueError("Invalid history action")',
     ),
 )
@@ -170,8 +170,13 @@ def reviewed_api_diagnostics():
 
 
 EQUIVALENT_API_MUTATIONS = {
+    "history.x_revoke_conversation__mutmut_17": (
+        '-        put_conversation(user_id, item, "delete", {}, key="delete")',
+        '+        put_conversation(user_id, item, "delete", None, key="delete")',
+        "Tombstone payloads are never read; revocation and cleanup scope use validated metadata only.",
+    ),
     **reviewed_api_diagnostics(),
-    "http_helpers.x_history_request__mutmut_100": (
+    "http_helpers.x_history_request__mutmut_117": (
         '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",
@@ -203,7 +208,7 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
-    "main.x_invoke__mutmut_163": (
+    "main.x_execute__mutmut_109": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -213,7 +218,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+    retained = None",
         "Both falsey initial values deny a scope without a retained turn.",
     ),
-    "memory.xǁConversationMemoryǁrecall__mutmut_91": (
+    "memory.xǁConversationMemoryǁrecall__mutmut_92": (
         "-    text = json.dumps(records, ensure_ascii=False)",
         "+    text = json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -223,27 +228,27 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+        base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
         "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_7": (
+    "memory.xǁConversationMemoryǁsave__mutmut_8": (
         '-            "chat",',
         "+            None,",
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_12": (
+    "memory.xǁConversationMemoryǁsave__mutmut_13": (
         '-            "chat",',
         '+            "XXchatXX",',
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_13": (
+    "memory.xǁConversationMemoryǁsave__mutmut_14": (
         '-            "chat",',
         '+            "CHAT",',
         "The AgentCore manager ignores agent_id; the authenticated actor and session determine storage scope.",
     ),
-    "memory.xǁConversationMemoryǁsave__mutmut_15": (
+    "memory.xǁConversationMemoryǁsave__mutmut_16": (
         "-                message_id=index,",
         "+                message_id=None,",
         "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",
     ),
-    "protected_tools.x_gateway_call__mutmut_239": (
+    "protected_tools.x_gateway_call__mutmut_241": (
         "-    return json.dumps(value, ensure_ascii=False)",
         "+    return json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",

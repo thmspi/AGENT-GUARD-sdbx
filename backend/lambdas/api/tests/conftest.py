@@ -27,6 +27,10 @@ def memory_service(monkeypatch):
     monkeypatch.setenv("AGENTCORE_MEMORY_ID", "short")
     monkeypatch.setenv("AGENTCORE_LONG_TERM_MEMORY_ID", "long")
     monkeypatch.setattr(history, "now_ms", lambda: NOW)
+    monkeypatch.setattr(
+        "cleanup_jobs.enqueue",
+        Mock(return_value="00000000-0000-4000-8000-000000000001"),
+    )
     events, records, tokens, record_tokens = {}, {}, {}, {}
     reads = []
     client = Mock()

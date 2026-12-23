@@ -51,7 +51,8 @@ def test_history_route_save_load_rename_delete():
     with (
         patch("history.save_turn") as save,
         patch("history.rename_conversation") as rename,
-        patch("history.delete_conversation") as delete,
+        patch("history.revoke_conversation") as delete,
+        patch("cleanup_jobs.enqueue", return_value=ID),
         patch("history.list_conversations") as conversations,
     ):
         assert (

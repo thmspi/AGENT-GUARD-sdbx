@@ -163,30 +163,30 @@ def test_agentcore_build_and_scan(tmp_path, monkeypatch, temporary_name):
 @pytest.mark.parametrize(
     ("mutant", "status", "new_value", "service_path", "ignored"),
     [
-        ("http_helpers.x_history_request__mutmut_100", "survived", "None", "api", True),
+        ("http_helpers.x_history_request__mutmut_117", "survived", "None", "api", True),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "survived",
             "True",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "no tests",
             "None",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_101",
+            "http_helpers.x_history_request__mutmut_118",
             "survived",
             "None",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "survived",
             "None",
             "mock",
@@ -241,7 +241,7 @@ def test_runtime_mutation_review(tmp_path, monkeypatch, new_value, kind, name, i
     service = services.Service(
         services.ROOT / "backend" / kind / name, kind, "python", kind == "agentcore"
     )
-    mutant = "protected_tools.x_gateway_call__mutmut_239"
+    mutant = "protected_tools.x_gateway_call__mutmut_241"
     diff = f"-    return json.dumps(value, ensure_ascii=False)\n+    return json.dumps(value, ensure_ascii={new_value})\n"
 
     def run(*command, **kwargs):

@@ -20,6 +20,7 @@ TURN_FIELDS = ("id", "prompt", "reply", "state", "stage", "createdAt")
 STATE_ORDER = ("pending", "checking", "generating", "failed", "stopped", "complete")
 RETENTION_MS = 365 * 24 * 60 * 60 * 1000
 PROFILE = "profile"
+CLEANUP = "cleanup"
 
 
 def valid_id(value):
@@ -195,7 +196,7 @@ def all_conversations(user, *, payloads=True):
     return [
         item
         for session in archive.sessions(user)
-        if session != PROFILE
+        if session != PROFILE and not session.startswith(f"{CLEANUP}-")
         if (item := get_conversation(user, session, payloads=payloads)) is not None
     ]
 
@@ -369,12 +370,19 @@ def purge_archive(user, conversation_id):
             )
 
 
-def delete_conversation(user_id, conversation_id):
+def revoke_conversation(user_id, conversation_id):
     item = get_conversation(user_id, conversation_id, payloads=False)
     if item is None:
         return
     if not item.get("deleted"):
         put_conversation(user_id, item, "delete", {}, key="delete")
+    return item
+
+
+def delete_conversation(user_id, conversation_id):
+    item = revoke_conversation(user_id, conversation_id)
+    if item is None:
+        return
     # Revocation precedes all physical cleanup. The marker survives failed retries.
     clean_conversation(user_id, item, profile_generations(user_id))
     purge_archive(user_id, conversation_id)
@@ -401,9 +409,13 @@ def cleanup(user_id):
             archive.delete_records(long, f"/{kind}/{user_actor}/", descendants=True)
 
 
-def forget(user_id):
+def reset_profile(user_id):
     known = profile_generations(user_id)
     new_profile(user_id, issued=max(now_ms(), max(known.values(), default=0) + 1))
+
+
+def forget(user_id):
+    reset_profile(user_id)
     cleanup(user_id)
 
 
@@ -420,11 +432,13 @@ def write_history(user_id, request):
         save_turn(user_id, request["conversation"], request["turn"])
     elif action == "rename":
         rename_conversation(user_id, request["id"], request["title"])
-    elif action == "delete":
-        delete_conversation(user_id, request["id"])
-    elif action == "forget":
-        forget(user_id)
-    elif action == "cleanup":
-        cleanup(user_id)
+    elif action in {"delete", "forget", "cleanup"}:
+        from cleanup_jobs import enqueue
+
+        if action == "delete":
+            revoke_conversation(user_id, request["id"])
+        elif action == "forget":
+            reset_profile(user_id)
+        return enqueue(user_id)
     else:
         raise ValueError("Invalid history action")

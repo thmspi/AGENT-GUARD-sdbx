@@ -9,6 +9,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "bedrock-agentcore" },
     { name = "boto3" },
+    { name = "jsonschema" },
     { name = "starlette" },
     { name = "strands-agents" },
     { name = "uvicorn" },
@@ -28,6 +29,7 @@ dev = [
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.30,<2" },
     { name = "boto3", specifier = ">=1.40,<2" },
+    { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "starlette", specifier = ">=1.10,<2" },
     { name = "strands-agents", specifier = ">=1.70,<2" },
     { name = "uvicorn", specifier = ">=0.38,<1" },

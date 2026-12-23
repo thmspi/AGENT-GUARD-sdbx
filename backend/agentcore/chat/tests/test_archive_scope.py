@@ -23,8 +23,8 @@ NEW = "44444444-4444-4444-8444-444444444444"
 
 
 @pytest.fixture
-def service(monkeypatch):
-    monkeypatch.setenv("AGENTCORE_ARCHIVE_MEMORY_ID", "archive")
+def service(runtime_resources, monkeypatch):
+    runtime_resources["archive_memory_id"] = "archive"
     monkeypatch.setattr("archive_scope.time.time_ns", lambda: 10**18)
     actor = hashlib.sha256(USER.encode()).hexdigest()
     turn = {
@@ -140,7 +140,7 @@ def test_foreign_actor(service):
 
 
 # Accept the exact expiry boundary and matching durable generation while refusing foreign records.
-def test_matching_ledger_and_boundary(service, monkeypatch):
+def test_matching_ledger_and_boundary(service, runtime_resources, monkeypatch):
     from archive_scope import RETENTION_MS
 
     client, events, ledger = service

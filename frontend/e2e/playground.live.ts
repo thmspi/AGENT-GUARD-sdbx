@@ -87,7 +87,7 @@ async function reply(
   });
   const frames = await streamFrames(page);
   const errorCode = frames?.match(
-    /"code":\s*"(tool_denied|input_blocked|output_blocked|safety_unavailable|conversation_unavailable|memory_unavailable|generation_unavailable)"/,
+    /"code":\s*"(configuration_unavailable|tool_denied|input_blocked|output_blocked|safety_unavailable|conversation_unavailable|memory_unavailable|generation_unavailable)"/,
   )?.[1];
   expect(
     Boolean(frames?.includes(`event: ${outcome}`)),
@@ -153,9 +153,16 @@ const test = base.extend<{
         throw new Error(`Unable to sign in as the dedicated ${role} account.`);
       }
       pages.push({ page, savedIds });
+      // A failed previous run may have left extraction work; revoke its namespace before this case.
+      const reset = await authenticatedRequest(page, "/api/v1/chat/history", {
+        action: "forget",
+      });
+      expect(reset.status).toBe(200);
+      expect(typeof reset.body?.jobId).toBe("string");
       return page;
     });
     // Only delete conversations created by this invocation, even after a failed assertion.
+    info.setTimeout(info.timeout + pages.length * 950_000);
     const failures: string[] = [];
     for (const [index, { page, savedIds }] of pages.entries()) {
       try {
@@ -191,16 +198,37 @@ const test = base.extend<{
         );
       }
       try {
-        // Forget already performs physical cleanup. C06 separately exercises cleanup retries.
+        // Revocation is immediate; require the queued physical cleanup to finish as well.
         const response = await authenticatedRequest(
           page,
           "/api/v1/chat/history",
           { action: "forget" },
         );
-        if (response.status !== 200)
+        if (response.status !== 200) {
           failures.push(`forget HTTP ${response.status}`);
+        } else {
+          expect(typeof response.body?.jobId).toBe("string");
+          await expect
+            .poll(
+              async () => {
+                const result = await authenticatedRequest(
+                  page,
+                  "/api/v1/chat/history",
+                  {
+                    action: "cleanup_status",
+                    jobId: response.body.jobId,
+                  },
+                );
+                return result.status === 200
+                  ? result.body?.state
+                  : `HTTP ${result.status}`;
+              },
+              { timeout: 900_000, intervals: [5_000] },
+            )
+            .toBe("complete");
+        }
       } catch {
-        failures.push("forget request failed");
+        failures.push("forget or cleanup completion failed");
       }
       await page.close();
     }

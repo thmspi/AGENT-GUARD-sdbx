@@ -37,6 +37,7 @@ from strands.types.exceptions import (
 )
 
 from archive_scope import ConversationUnavailable, valid_id
+from capabilities import active_configuration, configuration, resource
 from memory import ConversationMemory
 from protected_tools import (
     ProtectedTools,
@@ -59,6 +60,8 @@ SYSTEM_PROMPT = (
 
 
 def application_error(code):
+    if code == "safety_unavailable":
+        LOGGER.warning("Safety check failed")
     # AgentCore maps container HTTP failures to generic 424 responses.
     return JSONResponse({"error": code}, headers=HEADERS)
 
@@ -98,6 +101,20 @@ async def invoke(request):
     except ValueError:
         return JSONResponse({"error": "authentication_required"}, 401, headers=HEADERS)
 
+    try:
+        capabilities = await run_in_threadpool(configuration.snapshot)
+    except Exception:  # noqa: BLE001 - configuration failures must prevent inference
+        LOGGER.warning("Capability configuration unavailable")
+        return application_error("configuration_unavailable")
+
+    token = active_configuration.set(capabilities)
+    try:
+        return await execute(prompt, credential, conversation_id, capabilities)
+    finally:
+        active_configuration.reset(token)
+
+
+async def execute(prompt, credential, conversation_id, capabilities):
     protected = ProtectedTools(credential)
     decision = await run_in_threadpool(check, prompt, "INPUT")
     if decision != Decision.ALLOWED:
@@ -114,9 +131,14 @@ async def invoke(request):
                 ConversationMemory, credential, conversation_id
             )
             stage = "restore"
-            messages = await run_in_threadpool(memory.restore)
+            if capabilities.memory != "off":
+                messages = await run_in_threadpool(memory.restore)
             stage = "recall"
-            records = await run_in_threadpool(memory.recall, prompt)
+            records = (
+                await run_in_threadpool(memory.recall, prompt)
+                if capabilities.memory == "full"
+                else []
+            )
             stage = "recheck"
             await run_in_threadpool(memory.check_scope)
             if records or messages:
@@ -161,13 +183,10 @@ async def invoke(request):
             return application_error("memory_unavailable")
 
     try:
-        profile = os.environ["BEDROCK_INFERENCE_PROFILE_ARN"]
-        if not profile.strip():
-            raise ValueError
         model = BedrockModel(
-            model_id=profile,
-            region_name=os.environ["AWS_REGION"],
-            max_tokens=2048,
+            model_id=capabilities.model_profile,
+            region_name=resource("region"),
+            max_tokens=capabilities.max_tokens,
             boto_client_config=Config(
                 connect_timeout=3,
                 read_timeout=20,
@@ -178,14 +197,18 @@ async def invoke(request):
             system_prompt=SYSTEM_PROMPT,
             messages=messages,
             model=model,
-            tools=protected.tools(),
+            tools=[
+                tool
+                for tool in protected.tools()
+                if tool.tool_name in capabilities.tools
+            ],
             hooks=[protected],
             tool_executor=SequentialToolExecutor(),
             context_manager=False,
             callback_handler=None,
             retry_strategy=None,
         )
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(capabilities.timeout_seconds):
             result = await agent.invoke_async(prompt)
         if protected.failure is not None:
             raise protected.failure
@@ -224,7 +247,12 @@ async def invoke(request):
         )
     if memory is not None:
         try:
-            await run_in_threadpool(memory.save, prompt, reply)
+            if capabilities.memory == "full":
+                await run_in_threadpool(memory.save, prompt, reply)
+            elif capabilities.memory == "short":
+                await run_in_threadpool(memory.save, prompt, reply, long_term=False)
+            else:
+                await run_in_threadpool(memory.check_scope)
         except ConversationUnavailable:
             return application_error("conversation_unavailable")
         except Exception as error:  # noqa: BLE001 - sanitize memory provider failures at the HTTP boundary

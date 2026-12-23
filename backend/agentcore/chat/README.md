@@ -293,3 +293,162 @@ After an approved apply, verify with bounded synthetic data:
 
 References: [AWS built-in summary namespace requirements](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/summary-strategy.html),
 [pinned Terraform strategy resource](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagentcore_memory_strategy).
+
+## AppConfig capabilities (C07)
+
+Every authenticated invocation obtains one immutable, validated AppConfig snapshot
+before safety, recall or inference. The deployment supplies
+`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID` and
+`APPCONFIG_PROFILE_ID`. Missing configuration, denied access, malformed data or a
+failed refresh returns sanitized `configuration_unavailable` and prevents
+inference. Health checks remain independent of configuration delivery.
+
+The hosted freeform JSON uses `src/capabilities.schema.json` (Draft 4). Runtime loads that same file with the installed JSON Schema validator before
+accepting a payload; there is no duplicate Python list of schema limits. Version labels identify snapshots;
+unknown fields and unsupported settings fail closed. Current supported settings:
+
+| Field | Allowed values / behavior |
+| --- | --- |
+| `schema_version` | `2` |
+| `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
+| `memory` | `off`, `short`, `full` |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog` |
+| `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
+| `max_tokens` | Integer 1–2048 |
+| `timeout_seconds` | Integer 1–40 for the agent generation stage |
+| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs and extraction strategy IDs |
+
+Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
+`APPCONFIG_PROFILE_ID`, bootstrap `AWS_REGION`) and the Strands telemetry setting
+remain environment based. Model, memory, safety and Gateway adapters consume
+resources from the active immutable invocation snapshot, including calls made in
+worker threads. The request context is restored on completion or failure, so
+concurrent invocations cannot exchange resource configuration. Legacy resource
+environment variables are no longer read.
+
+Changing schema limits now changes Runtime validation too; editing the schema
+still requires deploying the matching Runtime artifact because the schema is
+bundled in the image. Model ARN changes in hosted configuration need no Python
+alias update, but invoking a new model also requires its reviewed Terraform IAM
+permissions. Provider and tool implementations must exist before adding them to
+the schema. Bedrock remains the only safety adapter; the schema does not create
+new executable adapters. The schema's required fields remain the Runtime contract.
+
+Schema 2 replaces the schema-1 `chat` model alias with an ARN and adds the required
+resource snapshot. Deploy the matching container and hosted configuration together;
+old configuration or artifacts are not compatible. Review a new runner plan for
+this revision rather than approving the superseded schema-1 plan.
+
+`off` disables recalled passages and approved-exchange persistence, while still
+validating archive ownership and checking for concurrent revocation. `short`
+restores and saves approved short-term turns without long-term retrieval or
+extraction writes. `full` retains the existing short-term and long-term behavior.
+These settings do not delete stored memories or affect the UI archive, reset or
+cleanup endpoints. Enabled tools still require Gateway/Cedar user authorization.
+The generation deadline does not cover configuration, safety or memory calls;
+C08 still owns the common invocation deadline and cancellation contract.
+
+The reader uses the AppConfig Data API directly because this Runtime container
+has no AppConfig Agent sidecar. A lock serializes polling within each process;
+tokens are consumed once, SDK retries are disabled, and the next poll respects
+`NextPollIntervalInSeconds` (at least 60 seconds). Empty responses retain the
+current validated snapshot. Failed refreshes invalidate the cache; subsequent
+requests fail until a successful validated refresh, with a minimum 60-second
+failure backoff. An uncertain consumed token starts a new session on recovery.
+No stale fallback is used. Cache and rollout assignment are per Runtime process,
+not per user. An in-flight invocation keeps its original snapshot across updates.
+See the [AWS polling contract](https://docs.aws.amazon.com/appconfig/2019-10-09/APIReference/API_appconfigdata_GetLatestConfiguration.html).
+
+The approved runner polls the exact AppConfig deployment until `COMPLETE`,
+including the final bake, before advancing the live Runtime endpoint. Rollback,
+unknown state, service failure or a 30-minute deadline stops the apply before
+endpoint promotion. Creating an AppConfig deployment alone is not readiness.
+
+Terraform manages the encrypted hosted version and JSON validator, read-only
+Runtime permissions, a five-minute linear rollout (20 percent per minute), and
+a ten-minute final bake. A CloudWatch alarm monitors sanitized configuration,
+generation, safety-service and memory failures from both Runtime log groups.
+An observed failure during deployment/bake triggers AppConfig rollback. Idle
+traffic supplies no success evidence; the alarm treats missing data as nonbreaching.
+After bake completes, recovery requires a separately approved Terraform change
+that republishes the known-good settings. All configuration deployment and alarm
+exercises require the existing runner plan and explicit operation approval.
+
+The existing GitHub planning/deployment roles may need additional AppConfig and
+CloudWatch permissions. Review those operational IAM changes separately and
+obtain explicit approval for each change; application permissions remain in
+Terraform. No remote role policies are modified by this implementation.
+
+Cloud verification, after approval:
+
+1. Review the encrypted configuration, scoped IAM, rollout strategy and alarm in
+   the runner plan. Initial settings must match current behavior.
+2. Exercise authenticated calls while gradually changing tools, memory mode and
+   limits. Record private deployment state/version evidence and verify one
+   invocation keeps its original settings. Run cross-user denial in every mode.
+3. Prove an invalid hosted version is rejected before deployment, and denied
+   AppConfig access stops inference without exposing provider details.
+4. Exercise a bounded synthetic failure during rollout/bake, verify the alarm
+   reaches ALARM and deployment reaches ROLLED_BACK, and verify subsequent
+   snapshots restore the prior tool/memory/limit behavior. Restore alarm health.
+5. Reconcile AppConfig polls/configuration deliveries, custom metric/alarm, KMS
+   and log costs under F02 before sustained traffic. No paid calls are part of
+   local tests.
+
+C07 remains open for deployed gradual-rollout/rollback evidence and the schema
+extensions required alongside C10 orchestration, C11 managed prompts, E02/E03
+experiment sampling and X05 safety-provider switching. Unsupported future
+capabilities are rejected until their execution paths are implemented and tested.
+
+
+### AppConfig rollout incident (2026-12-22)
+
+The first schema-2 deployment returned from Terraform resource creation while
+AppConfig was still delivering configuration gradually. The live endpoint became
+ready at 18:33:58 UTC, before rollout completed; first-version clients could
+receive no configuration. The failure alarm rolled the configuration back at
+18:35:28 UTC. The live acceptance run recorded eight failures and two passes.
+The correction gates endpoint promotion on actual AppConfig `COMPLETE`, not
+resource creation, and preserves a typed `configuration_unavailable` API error.
+
+This change does not restore an already broken endpoint remotely. Recovery needs
+a separately reviewed runner plan. If the current configuration failure alarm is
+still active, restore the prior working Runtime/configuration through an approved
+runner rollback and verify alarm health before deploying the correction. Do not
+bypass the alarm or approve the superseded plan. Live E2E acceptance must pass
+after the corrective approved apply before claiming recovery.
+
+
+### Shard-1 cleanup and model-tool regressions
+
+The next approved run (51140451896) passed shards 2 and 3, but shard 1 exposed
+synchronous cleanup HTTP 504 responses and model tool-denied errors. Physical
+cleanup now runs in a private Lambda worker after immediate revocation. The API
+returns a job ID; the authenticated `cleanup_status` history action reads only
+that user's job. Worker mode is selected through deployment configuration,
+accepts UUID subject/job pairs only and sanitizes failures while still raising
+for Lambda retries. Jobs never enter model recall or extraction, and are omitted
+from visible conversation history.
+
+The worker reuses the signed API artifact, has one reserved execution slot and a
+900-second timeout, permits two retries within a one-hour event age, and retains
+exhausted jobs for 14 days in a customer-key-encrypted private SQS queue. User
+subjects and job payloads are not logged or traced. Replay or cleanup of this
+queue requires separate operation approval. Failed jobs stay pending; another
+cleanup action retries physical removal without restoring revoked recall.
+
+Run 51150592906 showed the single-slot worker backlogged: every delete, forget and
+reset enqueued a full user-wide cleanup, so shards 1 and 3 waited past the 15-minute
+limit (over 160 throttles, async event age near 27 minutes). One worker run now
+completes every job pending for that user when it started; jobs queued during the run
+stay pending. A deployment and a live run are still required to confirm the fix.
+
+Live acceptance resets each synthetic account's memory namespace before the
+scenario and waits up to 15 minutes per account for confirmed physical cleanup
+at teardown. Queued work alone does not pass cleanup acceptance. This extends
+acceptance runtime and adds worker invocations, status reads and failure-queue
+storage; include those bounds in deployment approval. The model-facing document
+schema now enumerates doc-a/doc-b, while runtime validation and Gateway/Cedar
+authorization remain enforced. The accounts' reader/evaluator group assignments
+were verified read-only. Another approved deployment and live run are required
+to establish that the timeout and model failures are resolved.

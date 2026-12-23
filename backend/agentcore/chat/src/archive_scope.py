@@ -11,9 +11,10 @@ Responsibilities:
 
 import hashlib
 import json
-import os
 import time
 from uuid import UUID
+
+from capabilities import resource
 
 RETENTION_MS = 365 * 24 * 60 * 60 * 1000
 
@@ -31,7 +32,7 @@ def valid_id(value):
 
 def metadata(client, actor, session):
     scope = {
-        "memoryId": os.environ["AGENTCORE_ARCHIVE_MEMORY_ID"],
+        "memoryId": resource("archive_memory_id"),
         "actorId": actor,
         "sessionId": session,
     }
@@ -77,7 +78,7 @@ def resolve(client, subject, conversation):
     active = max(profiles)
     namespace = f"/archive/{actor}/generations/"
     pages = client.get_paginator("list_memory_records").paginate(
-        memoryId=os.environ["AGENTCORE_ARCHIVE_MEMORY_ID"],
+        memoryId=resource("archive_memory_id"),
         namespace=namespace,
         maxResults=100,
     )

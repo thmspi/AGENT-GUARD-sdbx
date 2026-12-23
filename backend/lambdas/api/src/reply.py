@@ -82,6 +82,7 @@ def reply(message, token, conversation_id=None):
                 if code == "tool_denied":
                     raise ToolDeniedError("Tool access denied")
                 if code in (
+                    "configuration_unavailable",
                     "input_blocked",
                     "output_blocked",
                     "safety_unavailable",
