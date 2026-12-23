@@ -365,7 +365,7 @@ def test_research_tool_denied(harness):
 
 
 # Treat a specialist that never returns structured output as a failed handoff.
-def test_missing_structured_output(harness, monkeypatch):
+def test_missing_structured_output(harness, monkeypatch, caplog):
     monkeypatch.setitem(orchestration.REQUEST_LIMITS, "structured_output_attempts", 1)
     run, _, _ = harness
     reply, _, _ = run(
@@ -374,8 +374,8 @@ def test_missing_structured_output(harness, monkeypatch):
             "analysis": [text("Plain"), text("Plain"), text("Plain")],
         }
     )
-    assert isinstance(reply, Exception)
-    assert not isinstance(reply, str)
+    assert isinstance(reply, orchestration.HandoffError)
+    assert "Handoff rejected: analysis returned no structured result" in caplog.messages
 
 
 # Stop when the orchestrator requests a tool outside its delegation allowlist.

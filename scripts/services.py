@@ -238,7 +238,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate__mutmut_64": (
+    "orchestration.xǁInvocationǁdelegate__mutmut_69": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
