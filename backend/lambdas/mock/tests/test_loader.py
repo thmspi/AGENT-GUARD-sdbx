@@ -108,7 +108,9 @@ def test_reader_role(aws):
     assert aws["secretsmanager"].put_secret_value.call_args.kwargs["SecretId"] == READER
     assert password["username"] == "investigation_reader"
     assert f"PASSWORD '{password['password']}'" in sql[1]
-    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in sql[1]
+    assert "WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD" in sql[1]
+    # Aurora's administrator is not a superuser, and PostgreSQL 16+ refuses it any SUPERUSER clause.
+    assert not any("SUPERUSER" in statement for statement in sql)
     assert (
         "ALTER ROLE investigation_reader SET default_transaction_read_only = on" in sql
     )

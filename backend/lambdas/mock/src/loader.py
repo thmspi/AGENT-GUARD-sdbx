@@ -114,7 +114,8 @@ def provision_reader():
         f"THEN CREATE ROLE {READER} LOGIN; END IF; END $$"
     )
     for statement in (
-        f"ALTER ROLE {READER} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{password}'",
+        # The non-superuser administrator cannot name SUPERUSER, and cannot create a superuser either.
+        f"ALTER ROLE {READER} WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD '{password}'",
         f"ALTER ROLE {READER} SET default_transaction_read_only = on",
         f"ALTER ROLE {READER} SET statement_timeout = '5s'",
         f"REVOKE ALL ON DATABASE {database} FROM PUBLIC",
