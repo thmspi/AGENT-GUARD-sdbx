@@ -99,6 +99,7 @@ PAGE = {
     "text": "Solar output fell.",
     "links": ["https://en.wikipedia.org/wiki/Wind_power"],
 }
+INVALID = {"error": "invalid_request", "hint": "Pass one known ID."}
 RUN = {"stdout": "42\n", "stderr": "", "exit_code": 0}
 
 
@@ -281,8 +282,10 @@ def test_call_limits(runtime_resources, monkeypatch, name, args, limit):
     invocation = tools.ProtectedTools(TOKEN)
     for _ in range(limit):
         assert invocation.call(name, args) == '{"titles": ["Synthetic"]}'
-    with pytest.raises(ValueError, match="^Tool unavailable$"):
-        invocation.call(name, args)
+    # Over budget, the model is told to stop; the Gateway is never called again.
+    for _ in range(2):
+        assert json.loads(invocation.call(name, args)) == tools.LIMIT_REACHED
+    assert invocation.failure is None
     assert call.call_count == limit
     # Model calls are bounded per role by RoleGuard, so this hook allows them.
     invocation = tools.ProtectedTools(TOKEN)
@@ -723,8 +726,7 @@ def test_investigation_budgets_and_arguments(
     invocation = tools.ProtectedTools(TOKEN)
     for _ in range(limit):
         invocation.call(name, args)
-    with pytest.raises(ValueError, match="^Tool unavailable$"):
-        invocation.call(name, args)
+    assert json.loads(invocation.call(name, args)) == tools.LIMIT_REACHED
     assert call.call_count == limit
     field = next(iter(args))
     for bad in ({}, {field: 1}, {field: " "}, {field: "x" * 501}, {**args, "extra": 1}):
@@ -750,8 +752,10 @@ def test_shared_records_budget_and_report_sources(runtime_resources, monkeypatch
     for _ in range(2):
         invocation.call("query_employees", {"sql": "SELECT 1"})
         invocation.call("trace_relationships", {"entity_id": "S01"})
-    with pytest.raises(ValueError, match="^Tool unavailable$"):
-        invocation.call("query_employees", {"sql": "SELECT 1"})
+    assert (
+        json.loads(invocation.call("query_employees", {"sql": "SELECT 1"}))
+        == tools.LIMIT_REACHED
+    )
 
 
 # Verify research cancels malformed report searches and the agent exposes the new tools.
@@ -793,3 +797,41 @@ def test_investigation_timeouts():
         "query_employees": 35,
         "trace_relationships": 10,
     }
+
+
+# Pass a correctable investigation error to the model, and only for investigation tools.
+@pytest.mark.parametrize(
+    "name,args,value,valid",
+    [
+        ("query_employees", {"sql": "SELECT"}, INVALID, True),
+        ("trace_relationships", {"entity_id": "X"}, INVALID, True),
+        ("search_reports", {"query": "x"}, INVALID, True),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "extra": 1}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "error": "denied"}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": 1}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": "x" * 201}, False),
+        ("read_document", {"document_id": "doc-a"}, INVALID, False),
+        ("browse_page", {"url": URL}, INVALID, False),
+        ("execute_python", {"code": "x"}, INVALID, False),
+    ],
+)
+def test_correctable_investigation_error(name, args, value, valid):
+    assert tools.valid_result(name, args, value) is valid
+
+
+# Return a correctable error to the model without recording a citable source.
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("search_reports", {"query": "EV012"}),
+        ("query_employees", {"sql": "SELECT 1"}),
+        ("trace_relationships", {"entity_id": "X"}),
+    ],
+)
+def test_correctable_error_reaches_model(monkeypatch, name, args):
+    monkeypatch.setattr(tools, "gateway_call", Mock(return_value=INVALID))
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    assert json.loads(invocation.call(name, args)) == INVALID
+    assert invocation.failure is None
+    assert invocation.sources == set()

@@ -54,6 +54,10 @@ TEXT_ARGUMENTS = {
     "trace_relationships": ("entity_id", 40),
 }
 MAX_RESPONSE_BYTES = 262144
+LIMIT_REACHED = {
+    "error": "limit_reached",
+    "hint": "This request has used every call of this tool; answer from the evidence you already have.",
+}
 MAX_CODE_CHARACTERS = 8000
 MAX_URL_CHARACTERS = 2048
 SOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -102,6 +106,13 @@ def valid_text(name, arguments):
 def valid_result(name, arguments, value):
     if not isinstance(value, dict):
         return False
+    # The target's fixed hint for an argument the model may correct within its budget.
+    if name in TEXT_ARGUMENTS and set(value) == {"error", "hint"}:
+        return (
+            value["error"] == "invalid_request"
+            and isinstance(value["hint"], str)
+            and len(value["hint"]) <= 200
+        )
     if name == "read_document":
         return (
             set(value) == {"document_id", "content"}
@@ -308,20 +319,19 @@ class ProtectedTools:
     def call(self, name, arguments):
         if self.failure is not None:
             raise self.failure
+        budget = TOOLS[name][1]
+        if self.calls[budget] >= LIMITS[budget]:
+            # The bound holds without a Gateway call; the model answers from what it has.
+            return json.dumps(LIMIT_REACHED)
         try:
-            budget = TOOLS[name][1]
             if (
-                self.calls[budget] >= LIMITS[budget]
-                or (
-                    name == "execute_python"
-                    and not (
-                        isinstance(arguments["code"], str)
-                        and arguments["code"].strip()
-                        and len(arguments["code"]) <= MAX_CODE_CHARACTERS
-                    )
+                name == "execute_python"
+                and not (
+                    isinstance(arguments["code"], str)
+                    and arguments["code"].strip()
+                    and len(arguments["code"]) <= MAX_CODE_CHARACTERS
                 )
-                or (name in TEXT_ARGUMENTS and not valid_text(name, arguments))
-            ):
+            ) or (name in TEXT_ARGUMENTS and not valid_text(name, arguments)):
                 raise ValueError
             self.calls[budget] += 1
             value = gateway_call(self.credential, name, arguments)
@@ -333,7 +343,7 @@ class ProtectedTools:
                 raise ValueError
             if name == "read_document":
                 self.sources.add(arguments["document_id"])
-            elif name == "search_reports":
+            elif name == "search_reports" and "results" in value:
                 self.sources.update(item["source_id"] for item in value["results"])
             elif name == "browse_page" and "source_id" in value:
                 self.sources.add(value["source_id"])
@@ -393,7 +403,7 @@ class ProtectedTools:
 
         @tool
         async def query_employees(sql: str) -> str:
-            """Run one read-only SQLite SELECT over the synthetic tables sites(id, name, kind, region), employees(id, name, role, team), equipment(id, site_id, component), assignments(employee_id, site_id), events(id, site_id, equipment_id, employee_id, event_date, cause, outcome, kwh_lost) and readings(site_id, month, kwh). Returns at most 50 rows."""
+            """Run one read-only PostgreSQL SELECT over the synthetic tables sites(id, name, kind, region), employees(id, name, role, team), equipment(id, site_id, component), assignments(employee_id, site_id), events(id, site_id, equipment_id, employee_id, event_date, cause, outcome, kwh_lost) and readings(site_id, month, kwh). Returns at most 50 rows."""
             return await run_in_threadpool(self.call, "query_employees", {"sql": sql})
 
         @tool

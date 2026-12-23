@@ -6,6 +6,7 @@ Purpose:
 Responsibilities:
     - Dispatch only trusted Gateway tool names from Lambda client context.
     - Validate exact argument shapes before accessing any data.
+    - Return fixed hints for investigation arguments the model can correct.
     - Retrieve cited reports from the Bedrock Knowledge Base.
     - Run bounded read-only SQL on Aurora through the Data API as the reader role.
     - Trace relationships in the shared corpus graph.
@@ -17,7 +18,7 @@ import time
 from functools import cache
 
 import boto3
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import ClientError
 
 import corpus
 
@@ -37,6 +38,14 @@ RESUME_ATTEMPTS = 5
 RESUME_DELAY = 5
 ENTITY_ID = re.compile(r"[A-Za-z0-9-]{1,40}")
 REPORT_KEY = re.compile(r"s3://[^/]+/reports/(rep-[a-z0-9-]{1,40})\.txt")
+# Fixed guidance returned to the model for an argument it can correct.
+HINTS = {
+    "search_reports": "Search with a short plain-text question.",
+    "query_employees": "Send one read-only PostgreSQL SELECT over the documented tables, without semicolons.",
+    "trace_relationships": "Pass one known ID such as S01, E011, P01, EV001 or rep-ev001.",
+}
+# Data API errors caused by the statement itself; others are service failures.
+SQL_ERRORS = {"BadRequestException", "DatabaseErrorException"}
 
 
 @cache
@@ -105,7 +114,9 @@ def query_employees(sql):
             f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}",  # nosec B608
             os.environ["DATABASE_SECRET_ARN"],
         )
-    except (ClientError, BotoCoreError) as error:
+    except ClientError as error:
+        if error.response["Error"]["Code"] not in SQL_ERRORS:
+            raise
         raise ValueError from error
     rows = [[value(field) for field in row] for row in response.get("records", [])]
     result = {
@@ -118,7 +129,7 @@ def query_employees(sql):
 
 
 def trace_relationships(entity_id):
-    if entity_id not in corpus.EDGES:
+    if not ENTITY_ID.fullmatch(entity_id) or entity_id not in corpus.EDGES:
         raise ValueError
     kind, name = corpus.label(entity_id)
     return {
@@ -157,14 +168,13 @@ def lambda_handler(event, context):
     if name in investigation and len(event) == 1:
         field, limit, handler = investigation[name]
         argument = event.get(field)
-        if (
-            isinstance(argument, str)
-            and argument.strip()
-            and len(argument) <= limit
-            and (field != "entity_id" or ENTITY_ID.fullmatch(argument))
-        ):
+        if isinstance(argument, str) and argument.strip() and len(argument) <= limit:
             try:
                 return handler(argument)
             except ValueError:
-                pass
+                # The model chose this argument and may correct it within its call budget.
+                return {
+                    "error": "invalid_request",
+                    "hint": HINTS[name.rpartition("___")[2]],
+                }
     raise ValueError("Invalid tool request")

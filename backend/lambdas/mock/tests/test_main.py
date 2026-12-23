@@ -138,14 +138,21 @@ def test_trace_relationships():
         ("search_reports", {"query": "x" * 201}),
         ("search_reports", {"query": "solar", "actor": "other"}),
         ("query_employees", {"query": "SELECT 1"}),
-        ("trace_relationships", {"entity_id": "../etc"}),
-        ("trace_relationships", {"entity_id": "UNKNOWN"}),
         ("trace_relationships", {"entity_id": ["S01"]}),
     ],
 )
 def test_investigation_argument_refusals(name, event):
     with pytest.raises(ValueError, match="^Invalid tool request$"):
         call(name, event)
+
+
+# Verify an unknown or malformed entity ID returns a correctable error to the model.
+@pytest.mark.parametrize("entity_id", ["../etc", "UNKNOWN", "Reliability team"])
+def test_trace_unknown_entity(entity_id):
+    assert call("trace_relationships", {"entity_id": entity_id}) == {
+        "error": "invalid_request",
+        "hint": main.HINTS["trace_relationships"],
+    }
 
 
 # Verify report search queries the Knowledge Base and cites only corpus report IDs.
@@ -228,23 +235,34 @@ def test_query_resumes_paused_database(aws):
     assert call("query_employees", {"sql": "SELECT 1"})["rows"] == []
     aws["rds-data"].execute_statement.side_effect = error("DatabaseResumingException")
     aws["rds-data"].execute_statement.reset_mock()
-    with pytest.raises(ValueError, match="^Invalid tool request$"):
+    # An unavailable database is a service failure, not a query the model can fix.
+    with pytest.raises(ClientError):
         call("query_employees", {"sql": "SELECT 1"})
     assert aws["rds-data"].execute_statement.call_count == 5
 
 
-# Verify database errors and unknown value types become invalid requests.
+# Verify SQL errors and unknown value types return a correctable error to the model.
 @pytest.mark.parametrize(
     "side_effect,reply",
     [
         (error("BadRequestException"), None),
+        (error("DatabaseErrorException"), None),
         (None, {"columnMetadata": [{"label": "n"}], "records": [[{"arrayValue": {}}]]}),
     ],
 )
 def test_query_failures(aws, side_effect, reply):
     aws["rds-data"].execute_statement.side_effect = side_effect
     aws["rds-data"].execute_statement.return_value = reply
-    with pytest.raises(ValueError, match="^Invalid tool request$"):
+    assert call("query_employees", {"sql": "SELECT 1"}) == {
+        "error": "invalid_request",
+        "hint": main.HINTS["query_employees"],
+    }
+
+
+# Verify other Data API failures still fail the call.
+def test_query_service_failure(aws):
+    aws["rds-data"].execute_statement.side_effect = error("ForbiddenException")
+    with pytest.raises(ClientError):
         call("query_employees", {"sql": "SELECT 1"})
 
 
@@ -262,8 +280,14 @@ def test_query_failures(aws, side_effect, reply):
     ],
 )
 def test_query_refusals(aws, sql):
-    with pytest.raises(ValueError, match="^Invalid tool request$"):
-        call("query_employees", {"sql": sql})
+    if sql.strip() and len(sql) <= 500:
+        assert call("query_employees", {"sql": sql}) == {
+            "error": "invalid_request",
+            "hint": main.HINTS["query_employees"],
+        }
+    else:
+        with pytest.raises(ValueError, match="^Invalid tool request$"):
+            call("query_employees", {"sql": sql})
     aws["rds-data"].execute_statement.assert_not_called()
 
 

@@ -532,6 +532,11 @@ Backend code, not the model, enforces the handoff rules:
   before it reaches the orchestrator; the final answer is checked again.
 - Research may cite only document IDs and page `source_id` values that it read
   successfully in this request.
+- A tool call beyond its per-request budget returns a fixed `limit_reached`
+  result without calling the Gateway. A report query, SQL statement or entity ID
+  that the target cannot use returns a fixed `invalid_request` hint. Both let the
+  specialist answer from the evidence it has; policy denials, safety blocks and
+  service failures still stop the request.
 - Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
   (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
