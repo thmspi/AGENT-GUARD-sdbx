@@ -182,9 +182,8 @@ export const test = base.extend<{
     const pages: { page: Page; savedIds: Set<string> }[] = [];
     await runFixture(async (role) => {
       const signedIn = await signIn(browser, role);
+      // The memory-reset step clears recall once per run; a reset per case would only queue more cleanup.
       pages.push(signedIn);
-      // Start each case without recall from earlier cases; the reset job confirms physical cleanup.
-      await forget(signedIn.page);
       return signedIn.page;
     });
     // Only delete conversations created by this invocation, even after a failed assertion.

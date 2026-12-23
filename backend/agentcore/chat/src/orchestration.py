@@ -12,6 +12,7 @@ Responsibilities:
 """
 
 import json
+import logging
 import re
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,8 +41,17 @@ ROLE_TOOLS = {
 SOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
+LOGGER = logging.getLogger(__name__)
+
+
 class HandoffError(Exception):
     """A delegation or specialist result failed validation."""
+
+
+def rejected(reason):
+    # Fixed reasons only; tasks, results and citations stay out of logs.
+    LOGGER.warning("Handoff rejected: %s", reason)
+    return HandoffError()
 
 
 class HandoffBlocked(Exception):
@@ -95,7 +105,9 @@ class RoleGuard:
 
     def before_tool(self, event):
         if event.tool_use["name"] not in self.tool_names:
-            self.invocation.failure = HandoffError()
+            self.invocation.failure = rejected(
+                f"{self.role} called a tool outside its allowlist"
+            )
             event.cancel_tool = "Tool unavailable"
 
 
@@ -165,7 +177,7 @@ class Invocation:
                 or not task.strip()
                 or len(task) > MAX_TASK_CHARACTERS
             ):
-                raise HandoffError
+                raise rejected(f"repeated or invalid {role} delegation")
             self.delegated.append(role)
             decision = await run_in_threadpool(check, task, "INPUT")
             if decision == Decision.BLOCKED:
@@ -188,13 +200,13 @@ class Invocation:
                 raise self.recorded()
             value = result.structured_output
             if not isinstance(value, RESULTS[role]):
-                raise HandoffError
+                raise rejected(f"{role} returned no structured result")
             if role == "research" and not (
                 all(SOURCE_ID.fullmatch(source) for source in value.sources)
                 and set(value.sources) <= self.protected.sources
             ):
                 # Citations must name documents this request actually read.
-                raise HandoffError
+                raise rejected("research cited a source it did not read")
             text = json.dumps(value.model_dump(), ensure_ascii=False)
             decision = await run_in_threadpool(check, text, "OUTPUT")
             if decision == Decision.BLOCKED:

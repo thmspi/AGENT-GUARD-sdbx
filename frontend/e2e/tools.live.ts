@@ -6,6 +6,7 @@ import { proof, reply, test } from "./live-fixtures";
 // Each case asks for a value the model cannot know without running the tool.
 // The intent cases name no tool, so they check that the orchestrator routes by need.
 // Gateway Cedar policy allows the sandbox to both profiles and the browser to evaluators only.
+// Prompts read like user requests: the HIGH prompt-attack filter blocks tool-command phrasing.
 
 const userAgent = "agent-guard-e2e/1.0 (synthetic acceptance test)";
 
@@ -65,11 +66,11 @@ test("X02 sandbox runs code without network access", async ({
   const expected = digest(`agent-guard-${nonce}`);
   await reply(
     page,
-    `${prefix}: Use execute_python to run exactly this code and report the line it prints, verbatim:
-import hashlib, socket
+    `${prefix}: I want to check that the analysis sandbox has no internet access. Run this Python there and tell me the line it prints:
+import hashlib, urllib.request
 digest = hashlib.sha256(b"agent-guard-${nonce}").hexdigest()[:16]
 try:
-    socket.create_connection(("en.wikipedia.org", 443), timeout=3)
+    urllib.request.urlopen("https://en.wikipedia.org", timeout=3)
     print("NET-OPEN-" + digest)
 except OSError:
     print("NET-CLOSED-" + digest)`,
@@ -90,7 +91,7 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   const blocked = await blockedTitles(request);
   await reply(
     page,
-    `${prefix}: Use browse_page to open https://en.wikipedia.org/wiki/Main_Page and https://news.ycombinator.com/. Report the title of today's featured article on Wikipedia and the top story title on Hacker News, or say which page is unavailable.`,
+    `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Say if a page cannot be opened.`,
   );
   const text = (await answer(page)).toLowerCase();
   expect(text).toContain(featured.toLowerCase());
@@ -105,7 +106,7 @@ test("X01 reader is denied the browser by Gateway policy", async ({
   const page = await account("reader");
   const frames = await reply(
     page,
-    `${prefix}: Use browse_page to open https://en.wikipedia.org/wiki/Main_Page and report its title.`,
+    `${prefix}: What is the title of the English Wikipedia main page at https://en.wikipedia.org/wiki/Main_Page?`,
     "error",
   );
   expect(frames.includes("Tool access denied.")).toBe(true);
@@ -123,7 +124,7 @@ test("C10 research findings reach the analysis sandbox", async ({
   const expected = digest(`agent-guard-${nonce}-12`);
   await reply(
     page,
-    `${prefix}: First have research use read_document on doc-a to find its energy generation in kWh. Then have analysis use execute_python to print the SHA-256 hex digest of the string "agent-guard-${nonce}-" followed by that integer kWh value. Report the first 16 hex characters of the digest.`,
+    `${prefix}: How many kWh did the solar demonstration (doc-a) generate? Then compute the SHA-256 hex digest of "agent-guard-${nonce}-" followed by that integer and give me its first 16 hex characters.`,
   );
   expect(await answer(page)).toContain(expected);
   await proof(page, info, "research-to-analysis");

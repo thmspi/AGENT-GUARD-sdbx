@@ -271,7 +271,7 @@ def test_combined_investigation(harness):
 
 # Reject citations of documents the request never read and stop before synthesis.
 @pytest.mark.parametrize("sources", [["doc-b"], ["doc a"]])
-def test_invented_source(harness, sources):
+def test_invented_source(harness, sources, caplog):
     run, _, _ = harness
     reply, invocation, model = run(
         {
@@ -285,10 +285,14 @@ def test_invented_source(harness, sources):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     assert model.roles().count("orchestrator") == 1
+    assert (
+        "Handoff rejected: research cited a source it did not read" in caplog.messages
+    )
+    assert "Made up" not in caplog.text
 
 
 # Refuse a repeated delegation to the same specialist.
-def test_repeated_delegation(harness):
+def test_repeated_delegation(harness, caplog):
     run, _, _ = harness
     reply, invocation, _ = run(
         {
@@ -303,6 +307,9 @@ def test_repeated_delegation(harness):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     assert invocation.delegated == ["analysis"]
+    assert (
+        "Handoff rejected: repeated or invalid analysis delegation" in caplog.messages
+    )
 
 
 # Refuse empty and oversized tasks before any specialist model call.
@@ -372,7 +379,7 @@ def test_missing_structured_output(harness, monkeypatch):
 
 
 # Stop when the orchestrator requests a tool outside its delegation allowlist.
-def test_orchestrator_unknown_tool(harness):
+def test_orchestrator_unknown_tool(harness, caplog):
     run, _, gateway = harness
     reply, invocation, _ = run(
         {"orchestrator": [call("read_document", document_id="doc-a"), text("Leak")]}
@@ -380,6 +387,10 @@ def test_orchestrator_unknown_tool(harness):
     assert isinstance(reply, Exception)
     assert isinstance(invocation.failure, orchestration.HandoffError)
     gateway.assert_not_called()
+    assert (
+        "Handoff rejected: orchestrator called a tool outside its allowlist"
+        in caplog.messages
+    )
 
 
 # Give research only the tools enabled in the configuration snapshot.
