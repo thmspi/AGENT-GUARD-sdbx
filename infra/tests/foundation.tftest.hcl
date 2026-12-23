@@ -267,6 +267,12 @@ run "dev_security_boundaries" {
     error_message = "Each role must serve a published version of its reviewed template and retain earlier releases."
   }
 
+  # Name every enabled tool to the orchestrator so tool requests are delegated instead of refused.
+  assert {
+    condition     = alltrue([for tool in local.chat_capabilities.tools : strcontains(local.prompt_templates.orchestrator, tool)])
+    error_message = "The orchestrator prompt must name every enabled tool and its specialist."
+  }
+
   # Run analysis code only on a network-isolated interpreter without AWS credentials.
   assert {
     condition = (

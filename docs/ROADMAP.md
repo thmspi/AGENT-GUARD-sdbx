@@ -956,6 +956,18 @@ invocation and rollback to the previous prompt release. The live tool shard
 (`frontend/e2e/tools.live.ts`, shard 4) automates the combined flow: research reads
 doc-a and analysis hashes its value in the sandbox.
 
+[Run 51303769572](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51303769572)
+(PR #17 apply) failed four live tool cases. The orchestrator answered
+"Use list_demo_catalog" requests itself because its prompt did not say which
+specialist holds which tool, so both denial cases completed without a denial and
+the allowed catalogue case reported no such tool. In the reader doc-a case,
+research called a denied tool, most likely list_demo_catalog, which ended the
+request with tool_denied. The orchestrator prompt now names every tool and its
+specialist and copies tool names, document IDs, URLs and code into the task. The
+research prompt calls exactly the named tool and uses the catalogue only when asked.
+A Terraform test requires the orchestrator prompt to name every enabled tool.
+These fixes are in PR #18 and need a new live run.
+
 ## X02 implementation record
 
 Status / blocker / next action: Verification; review the runner plan, then obtain
