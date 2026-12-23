@@ -280,7 +280,7 @@ resource "aws_cloudwatch_log_group" "cleanup" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
-# Reuse the signed API artifact in an isolated, serialized cleanup execution mode.
+# Reuse the signed API artifact in an isolated cleanup mode; four slots keep concurrent shards from queueing.
 resource "aws_lambda_function" "cleanup" {
   function_name                  = "${local.name}-cleanup"
   role                           = aws_iam_role.lambda["api"].arn
@@ -289,7 +289,7 @@ resource "aws_lambda_function" "cleanup" {
   timeout                        = 900
   memory_size                    = 256
   architectures                  = ["arm64"]
-  reserved_concurrent_executions = 1
+  reserved_concurrent_executions = 4
   s3_bucket                      = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].bucket
   s3_key                         = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].key
   source_code_hash               = filebase64sha256("${path.module}/../artifacts/api.zip")

@@ -434,12 +434,13 @@ accepts UUID subject/job pairs only and sanitizes failures while still raising
 for Lambda retries. Jobs never enter model recall or extraction, and are omitted
 from visible conversation history.
 
-The worker reuses the signed API artifact, has one reserved execution slot and a
+The worker reuses the signed API artifact, has four reserved execution slots and a
 900-second timeout, permits two retries within a one-hour event age, and retains
 exhausted jobs for 14 days in a customer-key-encrypted private SQS queue. User
 subjects and job payloads are not logged or traced. Replay or cleanup of this
 queue requires separate operation approval. Failed jobs stay pending; another
-cleanup action retries physical removal without restoring revoked recall.
+cleanup action retries physical removal without restoring revoked recall. Deletes
+ignore records that are already gone, so concurrent runs for one user only repeat work.
 
 Run 51150592906 showed the single-slot worker backlogged: every delete, forget and
 reset enqueued a full user-wide cleanup, so shards 1 and 3 waited past the 15-minute
