@@ -786,4 +786,13 @@ run "playground_isolation" {
     condition     = length(aws_api_gateway_account.logs) == 0
     error_message = "Playground must not change the shared API Gateway logging configuration."
   }
+
+  # Shorten playground rollout and bake while leaving time for the 60-second alarm to roll back.
+  assert {
+    condition = (
+      aws_appconfig_deployment_strategy.chat.deployment_duration_in_minutes == 2 &&
+      aws_appconfig_deployment_strategy.chat.final_bake_time_in_minutes == 3
+    )
+    error_message = "Playground AppConfig rollout must take two minutes with a three-minute bake."
+  }
 }

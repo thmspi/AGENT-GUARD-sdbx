@@ -896,7 +896,7 @@ Implementation: The Runtime loads and freezes a validated hosted configuration p
 
 The process-local reader serializes single-use AppConfig tokens, respects service poll intervals, keeps validated settings on empty responses and invalidates the cache after failed refreshes. It uses no stale fallback. Transport uncertainty starts a fresh session after backoff; settings already captured by an in-flight call remain immutable. Direct SDK polling is used because the Runtime image has no AppConfig Agent sidecar.
 
-Infrastructure: encrypted hosted profile/version and JSON Schema validator, environment-scoped read-only Runtime access, linear five-minute 20-percent rollout and ten-minute bake, a read-only monitoring role and alarm over sanitized Runtime failure logs. The endpoint waits for the initial configuration deployment. No AWS resources or remote IAM policies were changed locally.
+Infrastructure: encrypted hosted profile/version and JSON Schema validator, environment-scoped read-only Runtime access, linear five-minute 20-percent rollout and ten-minute bake (two-minute rollout and three-minute bake in playground), a read-only monitoring role and alarm over sanitized Runtime failure logs. The endpoint waits for the initial configuration deployment. No AWS resources or remote IAM policies were changed locally.
 
 Acceptance criteria:
 

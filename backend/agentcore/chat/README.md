@@ -368,7 +368,9 @@ endpoint promotion. Creating an AppConfig deployment alone is not readiness.
 
 Terraform manages the encrypted hosted version and JSON validator, read-only
 Runtime permissions, a five-minute linear rollout (20 percent per minute), and
-a ten-minute final bake. A CloudWatch alarm monitors sanitized configuration,
+a ten-minute final bake. Playground uses a two-minute rollout and a three-minute
+bake to keep applies short; the alarm's 60-second period still leaves time to
+roll back. A CloudWatch alarm monitors sanitized configuration,
 generation, safety-service and memory failures from both Runtime log groups.
 An observed failure during deployment/bake triggers AppConfig rollback. Idle
 traffic supplies no success evidence; the alarm treats missing data as nonbreaching.
