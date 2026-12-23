@@ -1,6 +1,7 @@
 import {
   expect,
   test as base,
+  type Browser,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -10,7 +11,7 @@ import type { Conversation } from "../src/history";
 import { login, observeStream, send, streamFrames } from "./fixtures";
 
 // Shared live-suite helpers: dedicated synthetic accounts, authenticated API calls and cleanup.
-type Role = "reader" | "evaluator";
+export type Role = "reader" | "evaluator";
 
 function credentials(role: Role): { email: string; password: string } {
   const value = process.env[`E2E_${role.toUpperCase()}_CREDENTIALS`];
@@ -109,6 +110,65 @@ export async function proof(page: Page, info: TestInfo, name: string) {
   });
 }
 
+export async function signIn(browser: Browser, role: Role) {
+  const page = await browser.newPage({
+    baseURL: process.env.E2E_BASE_URL,
+    viewport: { width: 1440, height: 900 },
+  });
+  const { email, password } = credentials(role);
+  const savedIds = new Set<string>();
+  page.on("request", (request) => {
+    if (
+      request.method() !== "POST" ||
+      !request.url().endsWith("/api/v1/chat/history")
+    )
+      return;
+    const body = request.postDataJSON();
+    if (body?.action === "save" && typeof body.conversation?.id === "string")
+      savedIds.add(body.conversation.id);
+  });
+  await observeStream(page);
+  try {
+    await login(page, email, password);
+    await expect(
+      page.getByRole("textbox", { name: "Your message" }),
+    ).toBeVisible({ timeout: 30_000 });
+  } catch {
+    await page.close();
+    throw new Error(`Unable to sign in as the dedicated ${role} account.`);
+  }
+  return { page, savedIds };
+}
+
+// Revoke recall immediately and return the queued physical cleanup job.
+export async function forget(page: Page): Promise<string> {
+  const response = await authenticatedRequest(page, "/api/v1/chat/history", {
+    action: "forget",
+  });
+  expect(response.status).toBe(200);
+  expect(typeof response.body?.jobId).toBe("string");
+  return response.body.jobId;
+}
+
+// The worker marks a job complete only after the user-wide sweep, covering earlier jobs too.
+export async function confirmCleanup(page: Page, jobId: string) {
+  await expect
+    .poll(
+      async () => {
+        const result = await authenticatedRequest(
+          page,
+          "/api/v1/chat/history",
+          { action: "cleanup_status", jobId },
+        );
+        return result.status === 200
+          ? result.body?.state
+          : `HTTP ${result.status}`;
+      },
+      { timeout: 900_000, intervals: [5_000] },
+    )
+    .toBe("complete");
+}
+
 export const test = base.extend<{
   account: (role: Role) => Promise<Page>;
   prefix: string;
@@ -121,46 +181,13 @@ export const test = base.extend<{
   account: async ({ browser, prefix }, runFixture, info) => {
     const pages: { page: Page; savedIds: Set<string> }[] = [];
     await runFixture(async (role) => {
-      const page = await browser.newPage({
-        baseURL: process.env.E2E_BASE_URL,
-        viewport: { width: 1440, height: 900 },
-      });
-      const { email, password } = credentials(role);
-      const savedIds = new Set<string>();
-      page.on("request", (request) => {
-        if (
-          request.method() !== "POST" ||
-          !request.url().endsWith("/api/v1/chat/history")
-        )
-          return;
-        const body = request.postDataJSON();
-        if (
-          body?.action === "save" &&
-          typeof body.conversation?.id === "string"
-        )
-          savedIds.add(body.conversation.id);
-      });
-      await observeStream(page);
-      try {
-        await login(page, email, password);
-        await expect(
-          page.getByRole("textbox", { name: "Your message" }),
-        ).toBeVisible({ timeout: 30_000 });
-      } catch {
-        await page.close();
-        throw new Error(`Unable to sign in as the dedicated ${role} account.`);
-      }
-      pages.push({ page, savedIds });
-      // A failed previous run may have left extraction work; revoke its namespace before this case.
-      const reset = await authenticatedRequest(page, "/api/v1/chat/history", {
-        action: "forget",
-      });
-      expect(reset.status).toBe(200);
-      expect(typeof reset.body?.jobId).toBe("string");
-      return page;
+      const signedIn = await signIn(browser, role);
+      pages.push(signedIn);
+      // Start each case without recall from earlier cases; the reset job confirms physical cleanup.
+      await forget(signedIn.page);
+      return signedIn.page;
     });
     // Only delete conversations created by this invocation, even after a failed assertion.
-    info.setTimeout(info.timeout + pages.length * 950_000);
     const failures: string[] = [];
     for (const [index, { page, savedIds }] of pages.entries()) {
       try {
@@ -194,39 +221,6 @@ export const test = base.extend<{
         failures.push(
           error instanceof Error ? error.message : "history cleanup failed",
         );
-      }
-      try {
-        // Revocation is immediate; require the queued physical cleanup to finish as well.
-        const response = await authenticatedRequest(
-          page,
-          "/api/v1/chat/history",
-          { action: "forget" },
-        );
-        if (response.status !== 200) {
-          failures.push(`forget HTTP ${response.status}`);
-        } else {
-          expect(typeof response.body?.jobId).toBe("string");
-          await expect
-            .poll(
-              async () => {
-                const result = await authenticatedRequest(
-                  page,
-                  "/api/v1/chat/history",
-                  {
-                    action: "cleanup_status",
-                    jobId: response.body.jobId,
-                  },
-                );
-                return result.status === 200
-                  ? result.body?.state
-                  : `HTTP ${result.status}`;
-              },
-              { timeout: 900_000, intervals: [5_000] },
-            )
-            .toBe("complete");
-        }
-      } catch {
-        failures.push("forget or cleanup completion failed");
       }
       await page.close();
     }

@@ -380,6 +380,16 @@ jobs:
           : "${EXPECTED_ETAG:?}"
           actual=$(aws s3api head-object --bucket "$BUCKET" --key "$TARGET/terraform.tfstate" --query ETag --output text)
           ci_run 'Verify applied state identity' 'The playground has changed since this apply; use the latest deployment.' test "$actual" = "$EXPECTED_ETAG"
+      - name: Reset synthetic account memory
+        id: reset
+        working-directory: source/frontend
+        env:
+          E2E_BASE_URL: ${{ needs.apply.outputs.website_url }}
+          E2E_SHARD: ${{ matrix.shard }}
+          E2E_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          source "$GITHUB_WORKSPACE/source/.github/ci/live-credentials.sh"
+          ci_run 'Synthetic memory reset' 'Inspect the cleanup worker; acceptance starts only after confirmed physical cleanup.' npm run test:e2e -- --project=memory-reset
       - name: Verify the deployed playground with Playwright
         id: e2e
         working-directory: source/frontend
@@ -388,17 +398,11 @@ jobs:
           E2E_SHARD: ${{ matrix.shard }}
           E2E_SUFFIX: ${{ matrix.suffix }}
         run: |
-          source "$GITHUB_WORKSPACE/source/.github/ci/report.sh"
-          export E2E_READER_CREDENTIALS E2E_EVALUATOR_CREDENTIALS
-          E2E_READER_CREDENTIALS=$(aws ssm get-parameter --name "/agent-guard-playground/e2e/reader$E2E_SUFFIX" --with-decryption --query Parameter.Value --output text)
-          E2E_EVALUATOR_CREDENTIALS=$(aws ssm get-parameter --name "/agent-guard-playground/e2e/evaluator$E2E_SUFFIX" --with-decryption --query Parameter.Value --output text)
-          printf '::add-mask::%s\n' "$(ci_escape "$(jq -er .password <<< "$E2E_READER_CREDENTIALS")")"
-          printf '::add-mask::%s\n' "$(ci_escape "$(jq -er .password <<< "$E2E_EVALUATOR_CREDENTIALS")")"
-          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          source "$GITHUB_WORKSPACE/source/.github/ci/live-credentials.sh"
           if [ "$E2E_SHARD" = 4 ]; then suite=(e2e/tools.live.ts); else suite=(--shard="$E2E_SHARD/3" e2e/playground.live.ts); fi
-          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; approved deployment includes live acceptance.' npm run test:e2e -- "${suite[@]}"
+          ci_run 'Deployed browser acceptance' 'Inspect the synthetic account results; approved deployment includes live acceptance.' npm run test:e2e -- --project=acceptance "${suite[@]}"
       - name: Upload deployed browser screenshot evidence
-        if: ${{ always() && steps.e2e.outcome != 'skipped' }}
+        if: ${{ always() && steps.reset.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: playground-browser-evidence-${{ matrix.shard }}

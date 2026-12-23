@@ -450,9 +450,11 @@ limit (over 160 throttles, async event age near 27 minutes). One worker run now
 completes every job pending for that user when it started; jobs queued during the run
 stay pending. A deployment and a live run are still required to confirm the fix.
 
-Live acceptance resets each synthetic account's memory namespace before the
-scenario and waits up to 15 minutes per account for confirmed physical cleanup
-at teardown. Queued work alone does not pass cleanup acceptance. This extends
+Live acceptance first runs a separate `memory-reset` step per shard that resets
+both synthetic accounts and waits up to 15 minutes for confirmed physical
+cleanup. Cases then reset recall when they start and delete their conversations
+at teardown without waiting; the next run's reset confirms that cleanup. Queued
+work alone does not pass cleanup acceptance. This extends
 acceptance runtime and adds worker invocations, status reads and failure-queue
 storage; include those bounds in deployment approval. The model-facing document
 schema now enumerates doc-a/doc-b, while runtime validation and Gateway/Cedar
@@ -471,6 +473,12 @@ and recalled memories. It has two delegation tools and no data tools:
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
 | Research | Snapshot Gateway tools (Gateway/Cedar still decide per user) and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
 | Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+
+All roles use Claude Sonnet 4.6 through the EU application inference profile set by
+`local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
+which followed routing instructions unreliably. Each prompt version records its
+model, so changing the model republishes every release; the old profile and
+versions are removed only after their replacements exist.
 
 Backend code, not the model, enforces the handoff rules:
 

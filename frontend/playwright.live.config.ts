@@ -16,6 +16,11 @@ export default defineConfig({
   timeout: 240_000,
   retries: 0,
   forbidOnly: true,
+  // CI runs memory-reset as its own step before acceptance; no dependency, so shards stay independent.
+  projects: [
+    { name: "memory-reset", testMatch: "memory-reset.live.ts" },
+    { name: "acceptance", testIgnore: "memory-reset.live.ts" },
+  ],
   use: {
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
