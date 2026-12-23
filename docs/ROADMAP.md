@@ -967,3 +967,12 @@ exactly the named tool, maps solar to doc-a and wind to doc-b, and uses the
 catalogue only when asked which documents exist. A Terraform test requires the
 orchestrator prompt to name every enabled tool. A new live run must confirm the fix.
 
+[Run 51315695389](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51315695389)
+passed shards 2 and 3, including both denial cases and the allowed catalogue case.
+Shard 1 failed C05: the recall question about the user's garden ended with
+tool_denied, so the orchestrator delegated a personal-memory question and research
+called a tool the reader may not use. The orchestrator prompt now answers questions
+about the user from the conversation and recalled memories without delegating, and
+research calls no tool when the task names no document. Gateway denials now log the
+tool name and its validated arguments, so the next failure identifies the call.
+

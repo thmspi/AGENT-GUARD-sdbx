@@ -243,7 +243,9 @@ def test_failure_is_sticky(
     else:
         safety.assert_not_called()
     if isinstance(failure, tools.ToolDeniedError):
-        assert "Gateway denied model tool request" in caplog.messages
+        assert (
+            "Gateway denied model tool request: list_demo_catalog {}" in caplog.messages
+        )
 
 
 # Verify the two-tool and three-model-call limits fail closed.

@@ -204,7 +204,10 @@ class ProtectedTools:
                 self.sources.add(arguments["document_id"])
             return passage
         except ToolDeniedError:
-            LOGGER.warning("Gateway denied model tool request")
+            # Arguments were validated against the fixed tool schema before the call.
+            LOGGER.warning(
+                "Gateway denied model tool request: %s %s", name, json.dumps(arguments)
+            )
             self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()
