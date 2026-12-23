@@ -20,7 +20,7 @@ locals {
     schema_version  = 5
     model_profile   = aws_bedrock_inference_profile.chat.arn
     memory          = "full"
-    tools           = ["read_document", "list_demo_catalog", "browse_page", "execute_python"]
+    tools           = ["read_document", "list_demo_catalog", "browse_page", "execute_python", "search_reports", "query_employees", "trace_relationships"]
     prompts         = local.prompt_selection
     safety_provider = "bedrock"
     max_tokens      = 2048

@@ -650,7 +650,7 @@ run "dev_security_boundaries" {
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == toset([aws_lambda_function.mock.arn, aws_lambda_function.workbench.arn]) &&
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
       alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "lambda:InvokeFunction")]) &&
-      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"]) &&
+      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog", "search_reports", "query_employees", "trace_relationships"]) &&
       aws_bedrockagentcore_gateway_target.workbench.name == "workbench" &&
       aws_lambda_function.workbench.environment[0].variables.TOOL_TARGET_NAME == "workbench" &&
       toset([for tool in aws_bedrockagentcore_gateway_target.workbench.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["execute_python", "browse_page"])
@@ -715,6 +715,19 @@ run "dev_security_boundaries" {
       })
     )
     error_message = "Cedar permissions must implement the specified reader/evaluator matrix."
+  }
+
+  # Investigation tools use one shared template with exactly one permit per allowed profile.
+  assert {
+    condition = (
+      toset(keys(aws_bedrockagentcore_policy.investigation)) == toset(["reader_search_reports", "evaluator_search_reports", "reader_trace_relationships", "evaluator_trace_relationships", "evaluator_query_employees"]) &&
+      alltrue([for key, permit in local.investigation_permissions :
+        one(one(aws_bedrockagentcore_policy.investigation[key].definition).cedar).statement == templatefile("${path.module}/policies/investigation_tool.cedar.tftpl", {
+          target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode([permit.profile])), tool_name = permit.tool
+        })
+      ])
+    )
+    error_message = "Investigation tools must be governed by the reader/evaluator Cedar permits."
   }
 
   # Runtime safety uses a published policy, and both endpoint log groups are encrypted.

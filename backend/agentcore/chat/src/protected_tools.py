@@ -6,7 +6,7 @@ Purpose:
 
 Responsibilities:
     - Bind fixed tool schemas to a fresh invocation outside model messages.
-    - Record the documents and pages read so specialist citations can be verified.
+    - Record the documents, report passages and pages read so specialist citations can be verified.
     - Enforce per-tool call bounds and validate Gateway responses.
     - Preserve policy denials and safety failures without exposing provider details.
 """
@@ -35,11 +35,27 @@ TOOLS = {
     "list_demo_catalog": ("demo", "documents", 5),
     "browse_page": ("workbench", "browse_page", 45),
     "execute_python": ("workbench", "execute_python", 45),
+    "search_reports": ("demo", "reports", 10),
+    "query_employees": ("demo", "records", 10),
+    "trace_relationships": ("demo", "records", 10),
 }
-LIMITS = {"documents": 2, "browse_page": 3, "execute_python": 2}
+LIMITS = {
+    "documents": 2,
+    "browse_page": 3,
+    "execute_python": 2,
+    "reports": 3,
+    "records": 4,
+}
+# Single text argument and its maximum length for each investigation tool.
+TEXT_ARGUMENTS = {
+    "search_reports": ("query", 200),
+    "query_employees": ("sql", 500),
+    "trace_relationships": ("entity_id", 40),
+}
 MAX_RESPONSE_BYTES = 262144
 MAX_CODE_CHARACTERS = 8000
 MAX_URL_CHARACTERS = 2048
+SOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class ToolDeniedError(Exception):
@@ -62,6 +78,26 @@ def authorization(headers):
     return value.decode()
 
 
+def valid_passage(item):
+    return (
+        isinstance(item, dict)
+        and set(item) == {"source_id", "title", "passage"}
+        and all(isinstance(field, str) for field in item.values())
+        and bool(SOURCE_ID.fullmatch(item["source_id"]))
+    )
+
+
+def valid_text(name, arguments):
+    field, limit = TEXT_ARGUMENTS[name]
+    return (
+        isinstance(arguments, dict)
+        and set(arguments) == {field}
+        and isinstance(arguments[field], str)
+        and 0 < len(arguments[field].strip())
+        and len(arguments[field]) <= limit
+    )
+
+
 def valid_result(name, arguments, value):
     if not isinstance(value, dict):
         return False
@@ -78,6 +114,37 @@ def valid_result(name, arguments, value):
             and isinstance(value["titles"], list)
             and all(
                 isinstance(title, str) and title.strip() for title in value["titles"]
+            )
+        )
+    if name == "search_reports":
+        return (
+            set(value) == {"query", "results"}
+            and value["query"] == arguments["query"]
+            and isinstance(value["results"], list)
+            and len(value["results"]) <= 3
+            and all(valid_passage(item) for item in value["results"])
+        )
+    if name == "query_employees":
+        return (
+            {"columns", "rows"} <= set(value) <= {"columns", "rows", "truncated"}
+            and value.get("truncated", True) is True
+            and isinstance(value["columns"], list)
+            and all(isinstance(column, str) for column in value["columns"])
+            and isinstance(value["rows"], list)
+            and all(isinstance(row, list) for row in value["rows"])
+        )
+    if name == "trace_relationships":
+        return (
+            set(value) == {"entity_id", "type", "label", "neighbors"}
+            and value["entity_id"] == arguments["entity_id"]
+            and isinstance(value["type"], str)
+            and isinstance(value["label"], str)
+            and isinstance(value["neighbors"], list)
+            and all(
+                isinstance(item, dict)
+                and set(item) == {"relation", "entity_id", "type", "label"}
+                and all(isinstance(field, str) for field in item.values())
+                for item in value["neighbors"]
             )
         )
     if name == "execute_python":
@@ -209,7 +276,12 @@ class ProtectedTools:
     def before_tool(self, event):
         name = event.tool_use["name"]
         arguments = event.tool_use["input"]
-        if name not in ("list_demo_catalog", "read_document", "browse_page"):
+        if name not in (
+            "list_demo_catalog",
+            "read_document",
+            "browse_page",
+            "search_reports",
+        ):
             # Other agents' tools and structured output are bounded by their RoleGuard.
             return
         if self.failure is not None:
@@ -222,6 +294,7 @@ class ProtectedTools:
                 and set(arguments) == {"document_id"}
                 and arguments["document_id"] in ("doc-a", "doc-b")
             )
+            or (name == "search_reports" and valid_text(name, arguments))
             or (
                 name == "browse_page"
                 and isinstance(arguments, dict)
@@ -239,13 +312,17 @@ class ProtectedTools:
             raise self.failure
         try:
             budget = TOOLS[name][1]
-            if self.calls[budget] >= LIMITS[budget] or (
-                name == "execute_python"
-                and not (
-                    isinstance(arguments["code"], str)
-                    and arguments["code"].strip()
-                    and len(arguments["code"]) <= MAX_CODE_CHARACTERS
+            if (
+                self.calls[budget] >= LIMITS[budget]
+                or (
+                    name == "execute_python"
+                    and not (
+                        isinstance(arguments["code"], str)
+                        and arguments["code"].strip()
+                        and len(arguments["code"]) <= MAX_CODE_CHARACTERS
+                    )
                 )
+                or (name in TEXT_ARGUMENTS and not valid_text(name, arguments))
             ):
                 raise ValueError
             self.calls[budget] += 1
@@ -258,12 +335,18 @@ class ProtectedTools:
                 raise ValueError
             if name == "read_document":
                 self.sources.add(arguments["document_id"])
+            elif name == "search_reports":
+                self.sources.update(item["source_id"] for item in value["results"])
             elif name == "browse_page" and "source_id" in value:
                 self.sources.add(value["source_id"])
             return passage
         except ToolDeniedError:
-            # Document arguments come from a fixed schema; code and URLs are free text.
-            detail = json.dumps(arguments) if TOOLS[name][0] == "demo" else ""
+            # Document arguments come from a fixed schema; code, URLs, queries and SQL are free text.
+            detail = (
+                json.dumps(arguments)
+                if name in ("read_document", "list_demo_catalog")
+                else ""
+            )
             LOGGER.warning("Gateway denied model tool request: %s %s", name, detail)
             self.failure = ToolDeniedError()
         except ToolSafetyError:
@@ -303,4 +386,31 @@ class ProtectedTools:
             """Run self-contained Python in a network-isolated sandbox and return stdout, stderr and the exit code. Embed every input value in the code."""
             return await run_in_threadpool(self.call, "execute_python", {"code": code})
 
-        return [read_document, list_demo_catalog, browse_page, execute_python]
+        @tool
+        async def search_reports(query: str) -> str:
+            """Search the synthetic maintenance and monthly generation reports by keywords and return up to three matching passages, each with its source_id."""
+            return await run_in_threadpool(
+                self.call, "search_reports", {"query": query}
+            )
+
+        @tool
+        async def query_employees(sql: str) -> str:
+            """Run one read-only SQLite SELECT over the synthetic tables sites(id, name, kind, region), employees(id, name, role, team), equipment(id, site_id, component), assignments(employee_id, site_id), events(id, site_id, equipment_id, employee_id, event_date, cause, outcome, kwh_lost) and readings(site_id, month, kwh). Returns at most 50 rows."""
+            return await run_in_threadpool(self.call, "query_employees", {"sql": sql})
+
+        @tool
+        async def trace_relationships(entity_id: str) -> str:
+            """Return the entities directly linked to a site (S01), equipment (E011), employee (P01), event (EV001) or report (rep-ev001) ID."""
+            return await run_in_threadpool(
+                self.call, "trace_relationships", {"entity_id": entity_id}
+            )
+
+        return [
+            read_document,
+            list_demo_catalog,
+            browse_page,
+            execute_python,
+            search_reports,
+            query_employees,
+            trace_relationships,
+        ]

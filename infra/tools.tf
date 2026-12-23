@@ -165,7 +165,7 @@ resource "aws_bedrockagentcore_gateway" "tools" {
   depends_on = [time_sleep.tools_gateway_iam_propagation]
 }
 
-# Expose only the two read-only synthetic tools through the signed function.
+# Expose only the read-only synthetic tools through the signed function.
 resource "aws_bedrockagentcore_gateway_target" "mock" {
   name               = local.tools_target_name
   gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
@@ -194,6 +194,42 @@ resource "aws_bedrockagentcore_gateway_target" "mock" {
             description = "List the titles of the synthetic demo catalogue when authorized."
             input_schema {
               type = "object"
+            }
+          }
+          inline_payload {
+            name        = "search_reports"
+            description = "Search the synthetic maintenance and monthly generation reports and return cited passages."
+            input_schema {
+              type = "object"
+              property {
+                name     = "query"
+                type     = "string"
+                required = true
+              }
+            }
+          }
+          inline_payload {
+            name        = "query_employees"
+            description = "Run one read-only SELECT over the synthetic sites, employees, equipment, assignments, events and readings tables."
+            input_schema {
+              type = "object"
+              property {
+                name     = "sql"
+                type     = "string"
+                required = true
+              }
+            }
+          }
+          inline_payload {
+            name        = "trace_relationships"
+            description = "Return the entities directly linked to a synthetic site, equipment, employee, event or report ID."
+            input_schema {
+              type = "object"
+              property {
+                name     = "entity_id"
+                type     = "string"
+                required = true
+              }
             }
           }
         }
@@ -234,6 +270,35 @@ resource "aws_bedrockagentcore_policy" "catalogue" {
         target_name = local.tools_target_name
         gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
         group_tag   = jsonencode(jsonencode(["evaluator"]))
+      })
+    }
+  }
+  depends_on = [aws_bedrockagentcore_gateway_target.mock]
+}
+
+# Investigation tools: both profiles search reports and trace relationships; only evaluators query employee records.
+locals {
+  investigation_permissions = merge([
+    for tool, profiles in {
+      search_reports      = ["reader", "evaluator"]
+      trace_relationships = ["reader", "evaluator"]
+      query_employees     = ["evaluator"]
+    } : { for profile in profiles : "${profile}_${tool}" => { tool = tool, profile = profile } }
+  ]...)
+}
+
+# Each profile/tool pair gets its own exact-group permit; everything else stays denied.
+resource "aws_bedrockagentcore_policy" "investigation" {
+  for_each         = local.investigation_permissions
+  name             = each.key
+  policy_engine_id = aws_bedrockagentcore_policy_engine.tools.policy_engine_id
+  definition {
+    cedar {
+      statement = templatefile("${path.module}/policies/investigation_tool.cedar.tftpl", {
+        target_name = local.tools_target_name
+        gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
+        group_tag   = jsonencode(jsonencode([each.value.profile]))
+        tool_name   = each.value.tool
       })
     }
   }

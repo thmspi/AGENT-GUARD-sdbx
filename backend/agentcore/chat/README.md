@@ -314,7 +314,7 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 | `schema_version` | `5` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page` (research) and `execute_python` (analysis) |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page`, `search_reports` (research), `execute_python`, `query_employees` and `trace_relationships` (analysis) |
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
@@ -471,8 +471,8 @@ and recalled memories. It has two delegation tools and no data tools:
 | Role | Tools | Result |
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
-| Research | `read_document`, `list_demo_catalog` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
-| Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+| Research | `read_document`, `list_demo_catalog`, `search_reports` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Analysis | `execute_python`, `query_employees` and `trace_relationships` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
 
 Every data tool is a Gateway tool: `src/protected_tools.py` sends each call with
 the caller's Cognito token, and Cedar decides per user before any target runs.
@@ -483,6 +483,17 @@ the caller's Cognito token, and Cedar decides per user before any target runs.
 | `list_demo_catalog` | `demo` | deny | allow |
 | `execute_python` | `workbench` | allow | allow |
 | `browse_page` | `workbench` | deny | allow, HTTPS URLs only |
+| `search_reports` | `demo` | allow | allow |
+| `trace_relationships` | `demo` | allow | allow |
+| `query_employees` | `demo` | deny | allow |
+
+`search_reports`, `query_employees` and `trace_relationships` read one
+deterministic synthetic corpus (108 reports, 161 structured records) generated in
+`backend/lambdas/mock/src/corpus.py`. They are stand-ins for the managed
+Knowledge Base, SQL database and graph of X03, X09 and X10, which remain open.
+`query_employees` accepts one read-only `SELECT` (SQLite authorizer, 50 rows,
+bounded steps). All three share the Cedar template
+`infra/policies/investigation_tool.cedar.tftpl`.
 
 The sandbox has no network or data access, so both profiles may run code. A
 browser can carry data out in a URL, even on an allowlisted site, so only
