@@ -218,9 +218,19 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate__mutmut_65": (
+    "orchestration.xǁInvocationǁdelegate__mutmut_64": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "code_sandbox.xǁCodeSandboxǁ__init____mutmut_1": (
+        "-    self.client = None",
+        '+    self.client = ""',
+        "The client is only read after a session exists, which assigns a real client first.",
+    ),
+    "code_sandbox.xǁCodeSandboxǁrun__mutmut_104": (
+        "-        text = json.dumps(output, ensure_ascii=False)",
+        "+        text = json.dumps(output, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
     "archive_scope.x_resolve__mutmut_8": (

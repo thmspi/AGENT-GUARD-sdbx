@@ -28,6 +28,7 @@ def runtime_resources():
         "guardrail_version": "1",
         "tools_url": "https://demo-gateway.gateway.bedrock-agentcore.eu-west-3.amazonaws.com/mcp",
         "memory_id": "memory-id",
+        "code_interpreter_id": "analysis_sandbox-abcdefghij",
         "archive_memory_id": "archive",
         "long_term_memory_id": "long-term",
         "long_term_strategies": {

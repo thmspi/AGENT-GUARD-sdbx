@@ -33,6 +33,13 @@ mock_provider "aws" {
     override_during = plan
     defaults        = { arn = "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001" }
   }
+  mock_resource "aws_bedrockagentcore_code_interpreter" {
+    override_during = plan
+    defaults = {
+      code_interpreter_id  = "analysis-abcdefghij"
+      code_interpreter_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"
+    }
+  }
   mock_resource "aws_appconfig_application" {
     override_during = plan
     defaults = {
@@ -206,8 +213,8 @@ run "dev_security_boundaries" {
   # Limit configuration data access to this environment and profile, without deployment writes.
   assert {
     condition = (
-      toset(data.aws_iam_policy_document.chat_runtime.statement[10].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[10].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[11].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[11].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
@@ -232,10 +239,24 @@ run "dev_security_boundaries" {
       toset(keys(local.chat_capabilities.prompts)) == toset(["orchestrator", "research", "analysis"]) &&
       alltrue([for role, item in local.chat_capabilities.prompts : item.arn == aws_bedrockagent_prompt.chat[role].arn && item.version == "1" && item.variant == "default"]) &&
       alltrue([for role, prompt in aws_bedrockagent_prompt.chat : one(prompt.variant).model_id == aws_bedrock_inference_profile.chat.arn && one(prompt.variant).template_type == "TEXT"]) &&
-      length(awscc_bedrock_prompt_version.chat) == 3 &&
-      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${sha256(local.prompt_templates[local.prompt_versions[key].role])}"])
+      length(awscc_bedrock_prompt_version.chat) == length(flatten(values(local.prompt_releases))) &&
+      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${local.prompt_versions[key].hash}"]) &&
+      alltrue([for role, hashes in local.prompt_releases : hashes[length(hashes) - 1] == sha256(local.prompt_templates[role])])
     )
-    error_message = "Each role must serve a published version of its reviewed template."
+    error_message = "Each role must serve a published version of its reviewed template and retain earlier releases."
+  }
+
+  # Run analysis code only on a network-isolated interpreter without AWS credentials.
+  assert {
+    condition = (
+      one(aws_bedrockagentcore_code_interpreter.analysis.network_configuration).network_mode == "SANDBOX" &&
+      aws_bedrockagentcore_code_interpreter.analysis.execution_role_arn == null &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].actions) == toset(["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"]) &&
+      local.chat_capabilities.resources.code_interpreter_id == "analysis-abcdefghij" &&
+      contains(local.chat_capabilities.tools, "execute_python")
+    )
+    error_message = "Analysis code must run only in the isolated interpreter."
   }
 
   # Count prompt resolution failures toward automatic configuration rollback.

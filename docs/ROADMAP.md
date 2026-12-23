@@ -370,7 +370,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
 | X01 | AgentCore Browser | C02, C07, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
-| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
+| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Complete | In progress | Verification | Owner: Codex; SANDBOX-mode interpreter without execution role, analysis-only `execute_python`, per-request session with bounded code, executions, lifetime and output, and safety-checked results implemented with offline tests; charts, O05 dashboard links and cloud isolation evidence pending |
 | X03 | Cited RAG with Amazon Bedrock Knowledge Bases | X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
@@ -953,4 +953,19 @@ plan succeeds without it; the policy repair needs separate explicit approval.
 Cloud/integration tests: Pending; research-only, analysis-only and combined UI flows,
 denial during research, injection in a task, gradual rollout with an in-flight
 invocation and rollback to the previous prompt release.
+
+## X02 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval. O05 remains a
+dependency for dashboard evidence, not for the sandbox itself.
+
+Implementation: `infra/code-interpreter.tf` creates the `SANDBOX` interpreter; the
+Runtime role may only start, invoke and stop its sessions. `backend/agentcore/chat/src/code_sandbox.py`
+is the analysis specialist's only tool. Details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#analysis-code-sandbox-x02).
+
+Cloud/integration tests: Pending; a synthetic generation comparison through the UI,
+an attempted outbound network call failing inside the sandbox, the session stopped
+after the request, a timeout and a code error reported without a fabricated result.
 

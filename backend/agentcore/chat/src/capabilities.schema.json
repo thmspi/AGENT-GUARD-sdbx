@@ -17,7 +17,7 @@
     "schema_version": {
       "type": "integer",
       "enum": [
-        3
+        4
       ]
     },
     "model_profile": {
@@ -39,7 +39,8 @@
         "type": "string",
         "enum": [
           "read_document",
-          "list_demo_catalog"
+          "list_demo_catalog",
+          "execute_python"
         ]
       }
     },
@@ -150,7 +151,8 @@
         "memory_id",
         "archive_memory_id",
         "long_term_memory_id",
-        "long_term_strategies"
+        "long_term_strategies",
+        "code_interpreter_id"
       ],
       "properties": {
         "region": {
@@ -203,6 +205,10 @@
               "minLength": 1
             }
           }
+        },
+        "code_interpreter_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}-[a-zA-Z0-9]{10}$"
         }
       }
     }

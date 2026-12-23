@@ -309,15 +309,15 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 
 | Field | Allowed values / behavior |
 | --- | --- |
-| `schema_version` | `3` |
+| `schema_version` | `4` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Research specialist allowlist: any unique subset of `read_document`, `list_demo_catalog` |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog` (research) and `execute_python` (analysis) |
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
 | `timeout_seconds` | Integer 1–40 for the agent generation stage |
-| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs and extraction strategy IDs |
+| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs, extraction strategy IDs and the custom code interpreter ID (`aws.codeinterpreter.v1` is refused) |
 
 Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
 `APPCONFIG_PROFILE_ID`, bootstrap `AWS_REGION`) and the Strands telemetry setting
@@ -335,8 +335,8 @@ permissions. Provider and tool implementations must exist before adding them to
 the schema. Bedrock remains the only safety adapter; the schema does not create
 new executable adapters. The schema's required fields remain the Runtime contract.
 
-Schema 3 adds the required per-role `prompts` selection; schema 2 configuration is
-refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
+Schema 4 adds `execute_python` and the required `code_interpreter_id`; schema 3
+added the per-role `prompts` selection. Older schemas are refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
 resource snapshot. Deploy the matching container and hosted configuration together;
 old configuration or artifacts are not compatible. Review a new runner plan for
 this revision rather than approving the superseded schema-1 plan.
@@ -465,7 +465,7 @@ and recalled memories. It has two delegation tools and no data tools:
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
 | Research | Snapshot `tools` (Gateway/Cedar still decide per user) | `ResearchResult`: findings, cited `sources`, `unavailable` |
-| Analysis | None | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+| Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
 
 Backend code, not the model, enforces the handoff rules:
 
@@ -476,8 +476,8 @@ Backend code, not the model, enforces the handoff rules:
   specialist's first model call. Each structured result passes the output safety
   check before it reaches the orchestrator; the final answer is checked again.
 - Research may cite only document IDs that it read successfully in this request.
-- Per-role model calls are capped at 3 (orchestrator), 3 (research) and 2
-  (analysis). Strands request limits (8 turns, 120,000 total tokens and 2 failed
+- Per-role model calls are capped at 3 (orchestrator), 3 (research) and 4
+  (analysis). Strands request limits (10 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
   request's invocation context, together with its cancellation signal.
 - A tool outside an agent's allowlist, a repeated delegation, a malformed or
@@ -489,6 +489,24 @@ Backend code, not the model, enforces the handoff rules:
 Each agent carries trace attributes for its role, prompt variant, prompt version
 and configuration version; prompt content and variables are not recorded. O02
 still owns span correlation and per-call usage attribution.
+
+### Analysis code sandbox (X02)
+
+`src/code_sandbox.py` gives the analysis specialist `execute_python`. Terraform
+creates a custom AgentCore Code Interpreter in `SANDBOX` network mode with no
+execution role, so code has no network path and no AWS credentials. Runtime may
+only start, invoke and stop sessions on that interpreter.
+
+Each request lazily starts at most one session with a 60-second timeout and closes it
+when orchestration ends, including on failure. A request may run at most two
+executions of up to 8,000 characters. The adapter returns `stdout`, `stderr` and
+`exit_code`, truncating each stream at 8,000 characters and marking the truncation.
+Output passes the input safety check before the model sees it. Failing user code
+is returned as a result; a malformed response, service error, safety block or
+outage stops the request. The sandbox receives only values the model embeds in
+the code, so it adds no data access beyond the request's authorized evidence.
+
+Text output only. Returning charts to the UI needs a typed stream contract (C08) and is not implemented.
 
 ### Managed prompts (C11)
 

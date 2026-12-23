@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from strands.models import BedrockModel
 
+import code_sandbox
 import orchestration
 import protected_tools
 from capabilities import active_configuration
@@ -28,6 +29,7 @@ ROLE_OF = {
     "Synthetic orchestrator prompt": "orchestrator",
     "Synthetic research prompt with tools list_demo_catalog, read_document": "research",
     "Synthetic analysis prompt with tools none": "analysis",
+    "Synthetic analysis prompt with tools execute_python": "analysis",
 }
 
 
@@ -399,15 +401,12 @@ def test_role_model_call_limit(harness, monkeypatch):
     reply, _, model = run(
         {
             "orchestrator": [call("delegate_analysis", task="Compare"), text("Leak")],
-            "analysis": [
-                call("AnalysisResult", analysis=""),
-                call("AnalysisResult", analysis=""),
-                call("AnalysisResult", analysis="ok"),
-            ],
+            "analysis": [call("AnalysisResult", analysis="")] * 4
+            + [call("AnalysisResult", analysis="ok")],
         }
     )
     assert isinstance(reply, Exception)
-    assert model.roles().count("analysis") == 2
+    assert model.roles().count("analysis") == orchestration.MODEL_CALLS["analysis"]
     assert model.roles().count("orchestrator") == 1
 
 
@@ -632,3 +631,66 @@ def test_agent_construction(resolved_prompts, monkeypatch):
         "invocation_context": context.invocation_context,
         "cancel_signal": context.cancel_signal,
     }
+
+
+# Let analysis run sandboxed code when enabled, then close the request's session.
+@pytest.mark.parametrize("fails", [False, True])
+def test_analysis_code_execution(harness, monkeypatch, fails):
+    run, _, gateway = harness
+    sandbox = Mock()
+    sandbox.start_code_interpreter_session.return_value = {"sessionId": "s1"}
+    sandbox.invoke_code_interpreter.return_value = {
+        "stream": [{"result": {"structuredContent": {"stdout": "30", "exitCode": 0}}}]
+    }
+    if fails:
+        sandbox.invoke_code_interpreter.side_effect = RuntimeError("Private")
+    monkeypatch.setattr(code_sandbox, "client", Mock(return_value=sandbox))
+    monkeypatch.setattr(code_sandbox, "check", Mock(return_value=Decision.ALLOWED))
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "execute_python"),
+    )
+    reply, invocation, model = run(
+        {
+            "orchestrator": [
+                call("delegate_analysis", task="Add 12 and 18"),
+                text("30"),
+            ],
+            "analysis": [
+                call("execute_python", code="print(12 + 18)"),
+                call("AnalysisResult", analysis="12 + 18 = 30"),
+            ],
+        },
+        capabilities=snapshot,
+    )
+    assert set(model.seen[1][1]) == {"execute_python", "AnalysisResult"}
+    research_tools = invocation.specialist("research").tool_names
+    assert "execute_python" not in research_tools
+    gateway.assert_not_called()
+    if fails:
+        assert isinstance(reply, Exception)
+        assert isinstance(invocation.failure, ValueError)
+        assert model.roles() == ["orchestrator", "analysis"]
+        sandbox.stop_code_interpreter_session.assert_called_once()
+    else:
+        assert reply == "30"
+        assert '"stdout": "30"' in str(model.seen[2][2])
+        sandbox.stop_code_interpreter_session.assert_called_once_with(
+            codeInterpreterIdentifier="analysis_sandbox-abcdefghij", sessionId="s1"
+        )
+
+
+# Close the sandbox even when orchestration raises.
+def test_sandbox_closed_on_failure(resolved_prompts, monkeypatch):
+    agent = Mock(invoke_async=AsyncMock(side_effect=RuntimeError))
+    monkeypatch.setattr(orchestration, "Agent", Mock(return_value=agent))
+    invocation = orchestration.Invocation(
+        "Bearer synthetic.jwt.token",
+        active_configuration.get(),
+        resolved_prompts.return_value,
+        Mock(),
+    )
+    invocation.sandbox = Mock(failure=None)
+    with pytest.raises(RuntimeError):
+        asyncio.run(invocation.run("Hi", []))
+    invocation.sandbox.close.assert_called_once_with()

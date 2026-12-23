@@ -6,6 +6,7 @@ Purpose:
 
 Responsibilities:
     - Give each agent its own history, managed prompt and tool allowlist.
+    - Close the request's code sandbox session when orchestration ends.
     - Validate, safety-check and attribute every handoff in backend code.
     - Bound delegations, model calls, tokens and tool calls across the request.
     - Stop the whole request on any specialist failure instead of degrading silently.
@@ -21,11 +22,12 @@ from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
 from strands.tools.executors import SequentialToolExecutor
 from strands.types.tools import ToolContext
 
+from code_sandbox import CodeSandbox
 from protected_tools import ProtectedTools, ToolSafetyError
 from safety import Decision, check
 
 # Each request may run every specialist at most once, then synthesize.
-MODEL_CALLS = {"orchestrator": 3, "research": 3, "analysis": 2}
+MODEL_CALLS = {"orchestrator": 3, "research": 3, "analysis": 4}
 REQUEST_LIMITS = {
     "turns": sum(MODEL_CALLS.values()),
     "total_tokens": 120000,
@@ -84,8 +86,8 @@ class RoleGuard:
 
     def before_model(self, event):
         self.model_calls += 1
-        if self.invocation.failure is not None:
-            raise self.invocation.failure
+        if self.invocation.recorded() is not None:
+            raise self.invocation.recorded()
         if self.model_calls > MODEL_CALLS[self.role]:
             raise ValueError
 
@@ -103,9 +105,13 @@ class Invocation:
         self.prompts = prompts
         self.model = model
         self.protected = ProtectedTools(credential)
+        self.sandbox = CodeSandbox()
         self.failure = None
         self.delegated = []
         self.research = None
+
+    def recorded(self):
+        return self.failure or self.protected.failure or self.sandbox.failure
 
     def agent(self, role, system_prompt, messages, tools, hooks):
         prompt = self.prompts[role]
@@ -131,14 +137,10 @@ class Invocation:
 
     def specialist(self, role):
         if role == "research":
-            tools = [
-                item
-                for item in self.protected.tools()
-                if item.tool_name in self.capabilities.tools
-            ]
-            hooks = [self.protected]
+            tools, hooks = self.protected.tools(), [self.protected]
         else:
-            tools, hooks = [], []
+            tools, hooks = self.sandbox.tools(), []
+        tools = [item for item in tools if item.tool_name in self.capabilities.tools]
         names = {item.tool_name for item in tools}
         template = self.prompts[role].render(
             {"tools": ", ".join(sorted(names)) or "none"}
@@ -178,10 +180,8 @@ class Invocation:
                 invocation_context=context.invocation_context,
                 cancel_signal=context.cancel_signal,
             )
-            if self.failure is not None:
-                raise self.failure
-            if self.protected.failure is not None:
-                raise self.protected.failure
+            if self.recorded() is not None:
+                raise self.recorded()
             value = result.structured_output
             if not isinstance(value, RESULTS[role]):
                 raise HandoffError
@@ -199,7 +199,7 @@ class Invocation:
                 raise ValueError
         except Exception as error:
             # Keep the first recorded cause; Strands wraps hook errors in its own type.
-            self.failure = self.failure or self.protected.failure or error
+            self.failure = self.recorded() or error
             raise
         if role == "research":
             self.research = text
@@ -216,7 +216,7 @@ class Invocation:
 
         @tool(context=True)
         async def delegate_analysis(task: str, tool_context: ToolContext) -> str:
-            """Ask the analysis specialist for a bounded comparison; research findings from this request are attached automatically."""
+            """Ask the analysis specialist for a bounded comparison or calculation; research findings from this request are attached automatically."""
             return await self.delegate("analysis", task, tool_context)
 
         return [delegate_research, delegate_analysis]
@@ -229,7 +229,10 @@ class Invocation:
             self.delegation_tools(),
             [RoleGuard(self, "orchestrator", set(DELEGATIONS))],
         )
-        result = await orchestrator.invoke_async(prompt, limits=REQUEST_LIMITS)
+        try:
+            result = await orchestrator.invoke_async(prompt, limits=REQUEST_LIMITS)
+        finally:
+            await run_in_threadpool(self.sandbox.close)
         if self.failure is not None:
             raise self.failure
         # Strands raises on max_tokens, so a truncated answer never reaches this check.
