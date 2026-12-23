@@ -437,6 +437,12 @@ subjects and job payloads are not logged or traced. Replay or cleanup of this
 queue requires separate operation approval. Failed jobs stay pending; another
 cleanup action retries physical removal without restoring revoked recall.
 
+Run 51150592906 showed the single-slot worker backlogged: every delete, forget and
+reset enqueued a full user-wide cleanup, so shards 1 and 3 waited past the 15-minute
+limit (over 160 throttles, async event age near 27 minutes). One worker run now
+completes every job pending for that user when it started; jobs queued during the run
+stay pending. A deployment and a live run are still required to confirm the fix.
+
 Live acceptance resets each synthetic account's memory namespace before the
 scenario and waits up to 15 minutes per account for confirmed physical cleanup
 at teardown. Queued work alone does not pass cleanup acceptance. This extends

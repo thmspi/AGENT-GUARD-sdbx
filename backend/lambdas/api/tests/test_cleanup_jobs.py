@@ -95,6 +95,28 @@ def test_worker_completion(queue, memory_service, monkeypatch):
     assert history.read_history("11111111-1111-4111-8111-111111111111") == []
 
 
+# One worker run completes every job pending before it started, so a backlog costs one cleanup.
+def test_worker_coalesces_pending_jobs(queue, memory_service, monkeypatch):
+    user = "11111111-1111-4111-8111-111111111111"
+    jobs = [f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2, 3, 4)]
+    ids = iter(jobs)
+    monkeypatch.setattr(cleanup_jobs, "uuid4", lambda: next(ids))
+    for _ in jobs[:3]:
+        cleanup_jobs.enqueue(user)
+    # A job queued while the cleanup runs was not covered by it and must stay pending.
+    cleanup = Mock(side_effect=lambda _user: cleanup_jobs.enqueue(user))
+    monkeypatch.setattr(history, "cleanup", cleanup)
+    cleanup_jobs.run({"user": user, "jobId": jobs[0]})
+    assert [cleanup_jobs.status(user, job) for job in jobs] == [
+        "complete",
+        "complete",
+        "complete",
+        "pending",
+    ]
+    cleanup_jobs.run({"user": user, "jobId": jobs[1]})
+    cleanup.assert_called_once_with(user)
+
+
 # Worker failure remains pending and propagates so Lambda can retry or dead-letter the job.
 def test_worker_failure(queue, memory_service, monkeypatch):
     cleanup_jobs.enqueue("11111111-1111-4111-8111-111111111111")

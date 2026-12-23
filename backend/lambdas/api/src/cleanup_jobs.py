@@ -6,6 +6,7 @@ Purpose:
 Responsibilities:
     - Enqueue only the authenticated subject supplied by the API boundary.
     - Validate private worker events and propagate failures for Lambda retries.
+    - Coalesce queued jobs so one user-wide cleanup completes the backlog.
 """
 
 import json
@@ -34,6 +35,16 @@ def status(user, job):
                 return "complete"
             found = "pending"
     return found
+
+
+def pending(user):
+    prefix = f"{history.CLEANUP}-"
+    jobs = (
+        session.removeprefix(prefix)
+        for session in archive.sessions(user)
+        if session.startswith(prefix)
+    )
+    return [job for job in jobs if status(user, job) == "pending"]
 
 
 def enqueue(user):
@@ -74,11 +85,14 @@ def run(event):
     if current is None:
         raise ValueError
     if current == "pending":
+        # Cleanup is user-wide, so it also satisfies every job queued before it started.
+        covered = pending(event["user"])
         history.cleanup(event["user"])
-        archive.put(
-            event["user"],
-            f"{history.CLEANUP}-{event['jobId']}",
-            {"kind": "cleanup", "jobId": event["jobId"], "state": "complete"},
-            {},
-        )
+        for job in covered:
+            archive.put(
+                event["user"],
+                f"{history.CLEANUP}-{job}",
+                {"kind": "cleanup", "jobId": job, "state": "complete"},
+                {},
+            )
     return {"ok": True}
