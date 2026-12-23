@@ -35,8 +35,8 @@ REQUEST_LIMITS = {
 MAX_TASK_CHARACTERS = 2000
 DELEGATIONS = {"delegate_research": "research", "delegate_analysis": "analysis"}
 ROLE_TOOLS = {
-    "research": {"read_document", "list_demo_catalog", "browse_page"},
-    "analysis": {"execute_python"},
+    "research": {"read_document", "list_demo_catalog", "browse_page", "search_reports"},
+    "analysis": {"execute_python", "query_employees", "trace_relationships"},
 }
 SOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -70,7 +70,7 @@ class ResearchResult(BaseModel):
     sources: list[str] = Field(
         default_factory=list,
         max_length=10,
-        description="Document IDs read with read_document and source_id values returned by browse_page; never tool names or URLs.",
+        description="Document IDs read with read_document and source_id values returned by browse_page or search_reports; never tool names or URLs.",
     )
     unavailable: list[str] = Items
 
@@ -159,7 +159,7 @@ class Invocation:
             if item.tool_name in ROLE_TOOLS[role]
             and item.tool_name in self.capabilities.tools
         ]
-        # Only research validates arguments before its calls; the hook also bounds its model calls.
+        # Only research validates arguments before its calls; the hook also stops it after a tool failure.
         hooks = [self.protected] if role == "research" else []
         names = {item.tool_name for item in tools}
         template = self.prompts[role].render(

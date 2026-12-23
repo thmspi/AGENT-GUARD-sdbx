@@ -314,7 +314,7 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 | `schema_version` | `5` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page` (research) and `execute_python` (analysis) |
+| `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page`, `search_reports` (research), `execute_python`, `query_employees` and `trace_relationships` (analysis) |
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
@@ -471,8 +471,8 @@ and recalled memories. It has two delegation tools and no data tools:
 | Role | Tools | Result |
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
-| Research | `read_document`, `list_demo_catalog` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
-| Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+| Research | `read_document`, `list_demo_catalog`, `search_reports` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Analysis | `execute_python`, `query_employees` and `trace_relationships` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
 
 Every data tool is a Gateway tool: `src/protected_tools.py` sends each call with
 the caller's Cognito token, and Cedar decides per user before any target runs.
@@ -483,6 +483,30 @@ the caller's Cognito token, and Cedar decides per user before any target runs.
 | `list_demo_catalog` | `demo` | deny | allow |
 | `execute_python` | `workbench` | allow | allow |
 | `browse_page` | `workbench` | deny | allow, HTTPS URLs only |
+| `search_reports` | `demo` | allow | allow |
+| `trace_relationships` | `demo` | allow | allow |
+| `query_employees` | `demo` | deny | allow |
+
+`search_reports`, `query_employees` and `trace_relationships` serve one
+deterministic synthetic corpus (108 reports, 161 structured records) generated in
+`backend/lambdas/mock/src/corpus.py`; `infra/investigation.tf` provisions its stores.
+
+- `search_reports` queries a Bedrock Knowledge Base (Titan Text Embeddings v2,
+  S3 Vectors index, one unchunked report per S3 object) and cites each report's
+  `source_id`. Returned IDs are the only report citations research may make.
+- `query_employees` runs one read-only `SELECT` through the Aurora Serverless v2
+  Data API as `investigation_reader`: SELECT on the six tables only, read-only
+  transactions, a 5-second statement timeout and at most 50 rows. The cluster
+  scales to zero after an idle hour; the target retries for about 25 seconds while
+  it resumes. The reader can still see PostgreSQL system catalogs.
+- `trace_relationships` walks the same corpus graph in the target.
+
+The loader function (`loader.lambda_handler`, same signed artifact, separate
+role) runs during each apply that changes the corpus or loader. It recreates the
+tables, rotates the reader password into its secret, uploads the reports and
+waits for ingestion; any failure fails the apply. Only the loader holds the
+database administrator secret. All three tools share the Cedar template
+`infra/policies/investigation_tool.cedar.tftpl`.
 
 The sandbox has no network or data access, so both profiles may run code. A
 browser can carry data out in a URL, even on an allowlisted site, so only
@@ -508,6 +532,11 @@ Backend code, not the model, enforces the handoff rules:
   before it reaches the orchestrator; the final answer is checked again.
 - Research may cite only document IDs and page `source_id` values that it read
   successfully in this request.
+- A tool call beyond its per-request budget returns a fixed `limit_reached`
+  result without calling the Gateway. A report query, SQL statement or entity ID
+  that the target cannot use returns a fixed `invalid_request` hint. Both let the
+  specialist answer from the evidence it has; policy denials, safety blocks and
+  service failures still stop the request.
 - Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
   (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the

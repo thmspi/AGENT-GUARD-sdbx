@@ -41,7 +41,10 @@
           "read_document",
           "list_demo_catalog",
           "execute_python",
-          "browse_page"
+          "browse_page",
+          "search_reports",
+          "query_employees",
+          "trace_relationships"
         ]
       }
     },

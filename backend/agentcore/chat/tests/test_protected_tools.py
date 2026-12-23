@@ -99,6 +99,7 @@ PAGE = {
     "text": "Solar output fell.",
     "links": ["https://en.wikipedia.org/wiki/Wind_power"],
 }
+INVALID = {"error": "invalid_request", "hint": "Pass one known ID."}
 RUN = {"stdout": "42\n", "stderr": "", "exit_code": 0}
 
 
@@ -281,13 +282,14 @@ def test_call_limits(runtime_resources, monkeypatch, name, args, limit):
     invocation = tools.ProtectedTools(TOKEN)
     for _ in range(limit):
         assert invocation.call(name, args) == '{"titles": ["Synthetic"]}'
-    with pytest.raises(ValueError, match="^Tool unavailable$"):
-        invocation.call(name, args)
+    # Over budget, the model is told to stop; the Gateway is never called again.
+    for _ in range(2):
+        assert json.loads(invocation.call(name, args)) == tools.LIMIT_REACHED
+    assert invocation.failure is None
     assert call.call_count == limit
+    # Model calls are bounded per role by RoleGuard, so this hook allows them.
     invocation = tools.ProtectedTools(TOKEN)
-    for _ in range(3):
-        invocation.before_model(None)
-    with pytest.raises(ValueError, match="^Model call limit exceeded$"):
+    for _ in range(10):
         invocation.before_model(None)
 
 
@@ -393,6 +395,18 @@ def test_denied_free_text_is_not_logged(monkeypatch, caplog, name, args):
         tools.ProtectedTools(TOKEN).call(name, args)
     assert caplog.messages == [f"Gateway denied model tool request: {name} "]
     assert str(next(iter(args.values()))) not in caplog.text
+
+
+# Log a denied document request with its fixed-schema arguments for diagnosis.
+def test_denied_document_is_logged(monkeypatch, caplog):
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError())
+    )
+    with pytest.raises(tools.ToolDeniedError):
+        tools.ProtectedTools(TOKEN).call("read_document", {"document_id": "doc-b"})
+    assert caplog.messages == [
+        'Gateway denied model tool request: read_document {"document_id": "doc-b"}'
+    ]
 
 
 # Accept only the exact sandbox and browser result shapes the workbench target returns.
@@ -626,3 +640,224 @@ def test_document_schema_enum():
     assert read.tool_spec["inputSchema"]["json"]["properties"]["document_id"][
         "enum"
     ] == ["doc-a", "doc-b"]
+
+
+SEARCH = {
+    "query": "inverter",
+    "results": [{"source_id": "rep-ev001", "title": "T", "passage": "P"}],
+}
+ROWS = {"columns": ["name"], "rows": [["Alma Reyes"]]}
+TRACE = {
+    "entity_id": "S01",
+    "type": "site",
+    "label": "Aurora",
+    "neighbors": [
+        {
+            "relation": "has equipment",
+            "entity_id": "E011",
+            "type": "equipment",
+            "label": "inverter",
+        }
+    ],
+}
+
+
+# Verify investigation tools use the demo target, their own timeouts and validate result shapes.
+@pytest.mark.parametrize(
+    "name,args,value,valid",
+    [
+        ("search_reports", {"query": "inverter"}, SEARCH, True),
+        ("search_reports", {"query": "inverter"}, {**SEARCH, "query": "other"}, False),
+        ("search_reports", {"query": "inverter"}, {**SEARCH, "extra": 1}, False),
+        (
+            "search_reports",
+            {"query": "inverter"},
+            {
+                **SEARCH,
+                "results": [{"source_id": "../x", "title": "T", "passage": "P"}],
+            },
+            False,
+        ),
+        (
+            "search_reports",
+            {"query": "inverter"},
+            {**SEARCH, "results": [SEARCH["results"][0]] * 4},
+            False,
+        ),
+        ("query_employees", {"sql": "SELECT 1"}, ROWS, True),
+        ("query_employees", {"sql": "SELECT 1"}, {**ROWS, "truncated": True}, True),
+        ("query_employees", {"sql": "SELECT 1"}, {**ROWS, "truncated": False}, False),
+        ("query_employees", {"sql": "SELECT 1"}, {**ROWS, "columns": [1]}, False),
+        ("query_employees", {"sql": "SELECT 1"}, {**ROWS, "rows": ["x"]}, False),
+        ("trace_relationships", {"entity_id": "S01"}, TRACE, True),
+        ("trace_relationships", {"entity_id": "S02"}, TRACE, False),
+        (
+            "trace_relationships",
+            {"entity_id": "S01"},
+            {**TRACE, "neighbors": [{"relation": "x"}]},
+            False,
+        ),
+        ("trace_relationships", {"entity_id": "S01"}, {**TRACE, "label": 1}, False),
+    ],
+)
+def test_investigation_results(transport, name, args, value, valid):
+    factory, conn, _response, reply = transport
+    reply(content(value))
+    if valid:
+        assert tools.gateway_call(TOKEN, name, args) == value
+        factory.assert_called_once_with(HOST, timeout=tools.TOOLS[name][2])
+        assert (
+            json.loads(conn.request.call_args.kwargs["body"])["params"]["name"]
+            == f"demo___{name}"
+        )
+    else:
+        with pytest.raises(ValueError, match="^Invalid tool result$"):
+            tools.gateway_call(TOKEN, name, args)
+
+
+# Verify investigation tools bound free-text arguments and call budgets before Gateway dispatch.
+@pytest.mark.parametrize(
+    "name,args,limit",
+    [
+        ("search_reports", {"query": "inverter"}, 3),
+        ("query_employees", {"sql": "SELECT 1"}, 4),
+        ("trace_relationships", {"entity_id": "S01"}, 4),
+    ],
+)
+def test_investigation_budgets_and_arguments(
+    runtime_resources, monkeypatch, name, args, limit
+):
+    value = {
+        "search_reports": SEARCH,
+        "query_employees": ROWS,
+        "trace_relationships": TRACE,
+    }[name]
+    call = Mock(return_value=value)
+    monkeypatch.setattr(tools, "gateway_call", call)
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    for _ in range(limit):
+        invocation.call(name, args)
+    assert json.loads(invocation.call(name, args)) == tools.LIMIT_REACHED
+    assert call.call_count == limit
+    field = next(iter(args))
+    for bad in ({}, {field: 1}, {field: " "}, {field: "x" * 501}, {**args, "extra": 1}):
+        with pytest.raises(ValueError, match="^Tool unavailable$"):
+            tools.ProtectedTools(TOKEN).call(name, bad)
+    assert call.call_count == limit
+
+
+# Verify the records budget is shared by SQL and graph, and reports cite only returned sources.
+def test_shared_records_budget_and_report_sources(runtime_resources, monkeypatch):
+    results = {
+        "search_reports": SEARCH,
+        "query_employees": ROWS,
+        "trace_relationships": TRACE,
+    }
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(side_effect=lambda _, name, a: results[name])
+    )
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    invocation.call("search_reports", {"query": "inverter"})
+    assert invocation.sources == {"rep-ev001"}
+    for _ in range(2):
+        invocation.call("query_employees", {"sql": "SELECT 1"})
+        invocation.call("trace_relationships", {"entity_id": "S01"})
+    assert (
+        json.loads(invocation.call("query_employees", {"sql": "SELECT 1"}))
+        == tools.LIMIT_REACHED
+    )
+
+
+# Verify research cancels malformed report searches and the agent exposes the new tools.
+def test_search_hook_and_tool_list():
+    invocation = tools.ProtectedTools(TOKEN)
+    event = Mock(
+        tool_use={"name": "search_reports", "input": {"query": "solar"}},
+        cancel_tool=False,
+    )
+    invocation.before_tool(event)
+    assert event.cancel_tool is False
+    event = Mock(
+        tool_use={"name": "search_reports", "input": {"query": ""}}, cancel_tool=False
+    )
+    invocation.before_tool(event)
+    assert event.cancel_tool == "Invalid tool request"
+    names = {item.tool_name for item in tools.ProtectedTools(TOKEN).tools()}
+    assert {"search_reports", "query_employees", "trace_relationships"} <= names
+
+
+# Verify denied free-text investigation requests are logged without their arguments.
+def test_denied_investigation_arguments_are_not_logged(
+    runtime_resources, monkeypatch, caplog
+):
+    monkeypatch.setattr(tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError))
+    invocation = tools.ProtectedTools(TOKEN)
+    with pytest.raises(tools.ToolDeniedError):
+        invocation.call("query_employees", {"sql": "SELECT secret"})
+    assert "Gateway denied model tool request: query_employees " in caplog.messages
+
+
+# Verify SQL allows time for Aurora to resume and the graph keeps a short timeout.
+def test_investigation_timeouts():
+    assert {
+        name: tools.TOOLS[name][2]
+        for name in ("search_reports", "query_employees", "trace_relationships")
+    } == {
+        "search_reports": 15,
+        "query_employees": 35,
+        "trace_relationships": 10,
+    }
+
+
+# Pass a correctable investigation error to the model, and only for investigation tools.
+@pytest.mark.parametrize(
+    "name,args,value,valid",
+    [
+        ("query_employees", {"sql": "SELECT"}, INVALID, True),
+        ("trace_relationships", {"entity_id": "X"}, INVALID, True),
+        ("search_reports", {"query": "x"}, INVALID, True),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "extra": 1}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "error": "denied"}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": 1}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": "x" * 200}, True),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": "x" * 201}, False),
+        ("read_document", {"document_id": "doc-a"}, INVALID, False),
+        ("browse_page", {"url": URL}, INVALID, False),
+        ("execute_python", {"code": "x"}, INVALID, False),
+    ],
+)
+def test_correctable_investigation_error(name, args, value, valid):
+    assert tools.valid_result(name, args, value) is valid
+
+
+# Return a correctable error to the model without recording a citable source.
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("search_reports", {"query": "EV012"}),
+        ("query_employees", {"sql": "SELECT 1"}),
+        ("trace_relationships", {"entity_id": "X"}),
+    ],
+)
+def test_correctable_error_reaches_model(monkeypatch, name, args):
+    monkeypatch.setattr(tools, "gateway_call", Mock(return_value=INVALID))
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    assert json.loads(invocation.call(name, args)) == INVALID
+    assert invocation.failure is None
+    assert invocation.sources == set()
+
+
+# Accept a search with the maximum three results and arguments at their length limits.
+def test_investigation_boundaries():
+    hit = SEARCH["results"][0]
+    three = {"query": "inverter", "results": [hit] * 3}
+    assert tools.valid_result("search_reports", {"query": "inverter"}, three)
+    assert not tools.valid_result(
+        "search_reports", {"query": "inverter"}, {**three, "results": [hit] * 4}
+    )
+    for name, (field, limit) in tools.TEXT_ARGUMENTS.items():
+        assert tools.valid_text(name, {field: "x" * limit})
+        assert not tools.valid_text(name, {field: "x" * (limit + 1)})

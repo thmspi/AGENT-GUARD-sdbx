@@ -9,6 +9,7 @@ Responsibilities:
 """
 
 import asyncio
+import itertools
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -556,7 +557,11 @@ def test_raw_recall_safety(runtime, monkeypatch):
     assert messages[0]["role"] == "user"
     assert json.loads(data) == records
     assert "Ambre Fougère" in data
-    assert messages[1:] == history
+    # A fixed reply closes the memory turn, so the prompt is never read as part of it.
+    assert messages[1] == {"role": "assistant", "content": [{"text": main.MEMORY_ACK}]}
+    assert messages[2:] == history
+    roles = [message["role"] for message in messages] + ["user"]
+    assert all(left != right for left, right in itertools.pairwise(roles))
     memory.save.assert_called_once_with("Recall", "Synthetic reply")
 
 

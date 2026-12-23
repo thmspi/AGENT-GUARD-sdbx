@@ -36,6 +36,7 @@ from protected_tools import ToolDeniedError, ToolSafetyError, authorization
 from safety import Decision, check
 
 LOGGER = logging.getLogger(__name__)
+MEMORY_ACK = "Noted. I will use those records only as background data."
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -160,6 +161,10 @@ async def execute(prompt, credential, conversation_id, capabilities, prompts):
                             }
                         ],
                     },
+                )
+                # Close the memory turn; otherwise the prompt joins it and reads as untrusted data.
+                messages.insert(
+                    1, {"role": "assistant", "content": [{"text": MEMORY_ACK}]}
                 )
         except ConversationUnavailable:
             return application_error("conversation_unavailable")

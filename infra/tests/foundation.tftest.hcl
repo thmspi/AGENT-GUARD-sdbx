@@ -104,6 +104,21 @@ mock_provider "aws" {
       policy_engine_id  = "demo_engine-abcdefghij"
     }
   }
+  mock_resource "aws_s3vectors_index" {
+    override_during = plan
+    defaults        = { index_arn = "arn:aws:s3vectors:eu-west-3:000000000000:bucket/reports/index/reports" }
+  }
+  mock_resource "aws_secretsmanager_secret" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:secretsmanager:eu-west-3:000000000000:secret:reader-abcdef" }
+  }
+  mock_resource "aws_rds_cluster" {
+    override_during = plan
+    defaults = {
+      arn                = "arn:aws:rds:eu-west-3:000000000000:cluster:investigation"
+      master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:eu-west-3:000000000000:secret:admin-abcdef", kms_key_id = "key", secret_status = "active" }]
+    }
+  }
   mock_resource "aws_lambda_function" {
     override_during = plan
     defaults        = { arn = "arn:aws:lambda:eu-west-3:000000000000:function:mock-function" }
@@ -494,6 +509,12 @@ run "dev_security_boundaries" {
     error_message = "The API Lambda must use the provided.al2023 custom runtime."
   }
 
+  # Bound API concurrency with room for four acceptance shards resetting two accounts at once.
+  assert {
+    condition     = aws_lambda_function.app["api"].reserved_concurrent_executions == 25
+    error_message = "The API Lambda must reserve 25 concurrent executions."
+  }
+
   ###############################
   # Chat storage and model access
   ###############################
@@ -650,7 +671,7 @@ run "dev_security_boundaries" {
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == toset([aws_lambda_function.mock.arn, aws_lambda_function.workbench.arn]) &&
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
       alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "lambda:InvokeFunction")]) &&
-      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"]) &&
+      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog", "search_reports", "query_employees", "trace_relationships"]) &&
       aws_bedrockagentcore_gateway_target.workbench.name == "workbench" &&
       aws_lambda_function.workbench.environment[0].variables.TOOL_TARGET_NAME == "workbench" &&
       toset([for tool in aws_bedrockagentcore_gateway_target.workbench.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["execute_python", "browse_page"])
@@ -715,6 +736,65 @@ run "dev_security_boundaries" {
       })
     )
     error_message = "Cedar permissions must implement the specified reader/evaluator matrix."
+  }
+
+  # Investigation tools use one shared template with exactly one permit per allowed profile.
+  assert {
+    condition = (
+      toset(keys(aws_bedrockagentcore_policy.investigation)) == toset(["reader_search_reports", "evaluator_search_reports", "reader_trace_relationships", "evaluator_trace_relationships", "evaluator_query_employees"]) &&
+      alltrue([for key, permit in local.investigation_permissions :
+        one(one(aws_bedrockagentcore_policy.investigation[key].definition).cedar).statement == templatefile("${path.module}/policies/investigation_tool.cedar.tftpl", {
+          target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode([permit.profile])), tool_name = permit.tool
+        })
+      ])
+    )
+    error_message = "Investigation tools must be governed by the reader/evaluator Cedar permits."
+  }
+
+  # The Knowledge Base embeds with Titan v2 into the S3 Vectors index and ingests whole reports.
+  assert {
+    condition = (
+      aws_bedrockagent_knowledge_base.reports.storage_configuration[0].type == "S3_VECTORS" &&
+      aws_bedrockagent_knowledge_base.reports.storage_configuration[0].s3_vectors_configuration[0].index_arn == aws_s3vectors_index.reports.index_arn &&
+      aws_bedrockagent_knowledge_base.reports.knowledge_base_configuration[0].vector_knowledge_base_configuration[0].embedding_model_arn == "arn:aws:bedrock:eu-west-3::foundation-model/amazon.titan-embed-text-v2:0" &&
+      aws_s3vectors_index.reports.dimension == 1024 &&
+      aws_s3vectors_index.reports.distance_metric == "cosine" &&
+      toset(aws_bedrockagent_data_source.reports.data_source_configuration[0].s3_configuration[0].inclusion_prefixes) == toset(["reports/"]) &&
+      aws_bedrockagent_data_source.reports.vector_ingestion_configuration[0].chunking_configuration[0].chunking_strategy == "NONE" &&
+      jsondecode(aws_iam_role.knowledge_base.assume_role_policy).Statement[0].Principal.Service == "bedrock.amazonaws.com"
+    )
+    error_message = "The managed Knowledge Base must index the report bucket into S3 Vectors with Titan v2."
+  }
+
+  # Aurora Serverless v2 is encrypted, private, Data API only and scales to zero.
+  assert {
+    condition = (
+      aws_rds_cluster.investigation.engine == "aurora-postgresql" &&
+      aws_rds_cluster.investigation.enable_http_endpoint &&
+      aws_rds_cluster.investigation.storage_encrypted &&
+      aws_rds_cluster.investigation.manage_master_user_password &&
+      aws_rds_cluster.investigation.serverlessv2_scaling_configuration[0].min_capacity == 0 &&
+      aws_rds_cluster.investigation.serverlessv2_scaling_configuration[0].max_capacity == 1 &&
+      aws_rds_cluster_instance.investigation.instance_class == "db.serverless" &&
+      !aws_rds_cluster_instance.investigation.publicly_accessible &&
+      aws_rds_cluster.investigation.deletion_protection == false
+    )
+    error_message = "The investigation database must be a private, encrypted Aurora Serverless v2 cluster reached through the Data API."
+  }
+
+  # The tool target reads only as the reader secret; only the loader holds the administrator secret.
+  assert {
+    condition = (
+      toset(flatten([for statement in data.aws_iam_policy_document.investigation_reader.statement : statement.actions])) == toset(["bedrock:Retrieve", "rds-data:ExecuteStatement", "secretsmanager:GetSecretValue", "kms:Decrypt"]) &&
+      data.aws_iam_policy_document.investigation_reader.statement[2].resources == toset([aws_secretsmanager_secret.investigation_reader.arn]) &&
+      data.aws_iam_policy_document.investigation_loader.statement[3].resources == toset([aws_rds_cluster.investigation.master_user_secret[0].secret_arn]) &&
+      aws_lambda_function.mock.environment[0].variables.DATABASE_SECRET_ARN == aws_secretsmanager_secret.investigation_reader.arn &&
+      !contains(keys(aws_lambda_function.mock.environment[0].variables), "ADMIN_SECRET_ARN") &&
+      aws_lambda_function.investigation_loader.handler == "loader.lambda_handler" &&
+      aws_lambda_function.investigation_loader.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
+      aws_lambda_function.investigation_loader.reserved_concurrent_executions == 1
+    )
+    error_message = "Database access must separate the read-only tool target from the administrative loader."
   }
 
   # Runtime safety uses a published policy, and both endpoint log groups are encrypted.
