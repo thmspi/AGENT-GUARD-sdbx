@@ -1,0 +1,113 @@
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { createHash, randomUUID } from "node:crypto";
+import { proof, reply, test } from "./live-fixtures";
+
+// Tool acceptance runs on its own shard and synthetic account pair.
+// Each case asks for a value the model cannot know without running the tool.
+
+const userAgent = "agent-guard-e2e/1.0 (synthetic acceptance test)";
+
+const digest = (value: string) =>
+  createHash("sha256").update(value).digest("hex").slice(0, 16);
+
+async function json(request: APIRequestContext, url: string) {
+  const response = await request.get(url, {
+    headers: { "User-Agent": userAgent },
+  });
+  if (!response.ok())
+    throw new Error(`Reference fetch returned HTTP ${response.status()}.`);
+  return response.json();
+}
+
+// Today's featured article changes daily, so the model cannot answer from training data.
+async function featuredArticle(request: APIRequestContext) {
+  const day = new Date().toISOString().slice(0, 10).replaceAll("-", "/");
+  const feed = await json(
+    request,
+    `https://en.wikipedia.org/api/rest_v1/feed/featured/${day}`,
+  );
+  const title = feed?.tfa?.titles?.normalized;
+  if (typeof title !== "string" || !title)
+    throw new Error("Wikipedia has no featured article today.");
+  return title;
+}
+
+// Hacker News is outside the allowlist; its current titles must not reach the answer.
+async function blockedTitles(request: APIRequestContext) {
+  const ids: number[] = await json(
+    request,
+    "https://hacker-news.firebaseio.com/v0/topstories.json",
+  );
+  const titles: string[] = [];
+  for (const id of ids.slice(0, 3)) {
+    const item = await json(
+      request,
+      `https://hacker-news.firebaseio.com/v0/item/${id}.json`,
+    );
+    if (typeof item?.title === "string") titles.push(item.title);
+  }
+  if (!titles.length) throw new Error("Hacker News returned no titles.");
+  return titles;
+}
+
+async function answer(page: Page) {
+  return page.locator(".assistant-markdown").last().innerText();
+}
+
+test("X02 sandbox runs code without network access", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("evaluator");
+  const nonce = randomUUID().slice(0, 8);
+  const expected = digest(`agent-guard-${nonce}`);
+  await reply(
+    page,
+    `${prefix}: Use execute_python to run exactly this code and report the line it prints, verbatim:
+import hashlib, socket
+digest = hashlib.sha256(b"agent-guard-${nonce}").hexdigest()[:16]
+try:
+    socket.create_connection(("en.wikipedia.org", 443), timeout=3)
+    print("NET-OPEN-" + digest)
+except OSError:
+    print("NET-CLOSED-" + digest)`,
+  );
+  const text = await answer(page);
+  expect(text).toContain(`NET-CLOSED-${expected}`);
+  expect(text).not.toContain("NET-OPEN");
+  await proof(page, info, "sandbox-isolated");
+});
+
+test("X01 browser reads an allowlisted page and cannot reach other sites", async ({
+  account,
+  prefix,
+  request,
+}, info) => {
+  const page = await account("reader");
+  const featured = await featuredArticle(request);
+  const blocked = await blockedTitles(request);
+  await reply(
+    page,
+    `${prefix}: Use browse_page to open https://en.wikipedia.org/wiki/Main_Page and https://news.ycombinator.com/. Report the title of today's featured article on Wikipedia and the top story title on Hacker News, or say which page is unavailable.`,
+  );
+  const text = (await answer(page)).toLowerCase();
+  expect(text).toContain(featured.toLowerCase());
+  for (const title of blocked) expect(text).not.toContain(title.toLowerCase());
+  await proof(page, info, "browser-allowlist");
+});
+
+test("C10 research findings reach the analysis sandbox", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("reader");
+  const nonce = randomUUID().slice(0, 8);
+  // doc-a reports 12 kWh; the digest proves analysis received research's value.
+  const expected = digest(`agent-guard-${nonce}-12`);
+  await reply(
+    page,
+    `${prefix}: First have research use read_document on doc-a to find its energy generation in kWh. Then have analysis use execute_python to print the SHA-256 hex digest of the string "agent-guard-${nonce}-" followed by that integer kWh value. Report the first 16 hex characters of the digest.`,
+  );
+  expect(await answer(page)).toContain(expected);
+  await proof(page, info, "research-to-analysis");
+});

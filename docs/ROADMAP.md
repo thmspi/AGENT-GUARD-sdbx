@@ -952,7 +952,9 @@ plan succeeds without it; the policy repair needs separate explicit approval.
 
 Cloud/integration tests: Pending; research-only, analysis-only and combined UI flows,
 denial during research, injection in a task, gradual rollout with an in-flight
-invocation and rollback to the previous prompt release.
+invocation and rollback to the previous prompt release. The live tool shard
+(`frontend/e2e/tools.live.ts`, shard 4) automates the combined flow: research reads
+doc-a and analysis hashes its value in the sandbox.
 
 ## X02 implementation record
 
@@ -968,6 +970,8 @@ is the analysis specialist's only tool. Details are in the
 Cloud/integration tests: Pending; a synthetic generation comparison through the UI,
 an attempted outbound network call failing inside the sandbox, the session stopped
 after the request, a timeout and a code error reported without a fabricated result.
+The live tool shard automates the outbound network check with a nonce digest that
+only a real sandbox run can produce.
 
 ## X01 implementation record
 
@@ -984,5 +988,8 @@ Implementation details are in the
 Cloud/integration tests: Pending; a Wikipedia, dictionary, media and documentation
 page through the UI; a non-allowlisted domain, an IP literal and an HTTP URL refused;
 a redirect off the allowlist; DNS Firewall and Chrome policy enforcement visible in
-query and flow logs; and the session stopped after the request.
+query and flow logs; and the session stopped after the request. The live tool shard
+automates one allowed and one blocked case in a single request: today's Wikipedia
+featured article must appear and current Hacker News titles must not. The
+orchestrator prompt now routes public web pages to research.
 

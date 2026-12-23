@@ -324,8 +324,9 @@ def test_browser_e2e_gates_and_evidence():
     assert "role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}" in acceptance
     assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
     assert "fail-fast: false" in acceptance
-    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 4))
-    assert '--shard="$E2E_SHARD/3"' in acceptance
+    assert all(f"- shard: {shard}" in acceptance for shard in range(1, 5))
+    assert '--shard="$E2E_SHARD/3" e2e/playground.live.ts' in acceptance
+    assert "suite=(e2e/tools.live.ts)" in acceptance
     assert "playground-browser-evidence-${{ matrix.shard }}" in acceptance
     assert acceptance.index(
         "Verify the playground still matches this apply"

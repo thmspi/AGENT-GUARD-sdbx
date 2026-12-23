@@ -859,14 +859,14 @@ run "playground_isolation" {
 
   # Provide only dedicated test identities with encrypted generated credentials.
   assert {
-    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3"]) && alltrue([
+    condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3", "reader-4", "evaluator-4"]) && alltrue([
       for profile, user in aws_cognito_user.e2e : user.message_action == "SUPPRESS" &&
       user.username == "e2e-${profile}@example.invalid" &&
       aws_cognito_user_in_group.e2e[profile].group_name == split("-", profile)[0] &&
       aws_ssm_parameter.e2e[profile].type == "SecureString" &&
       random_password.e2e[profile].length == 32
     ])
-    error_message = "Playground needs three separate synthetic reader/evaluator pairs with generated, encrypted credentials."
+    error_message = "Playground needs four separate synthetic reader/evaluator pairs with generated, encrypted credentials."
   }
 
   # Preserve the existing account-level logging owner.

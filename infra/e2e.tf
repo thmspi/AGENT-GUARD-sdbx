@@ -18,6 +18,8 @@ locals {
     "evaluator-2" = "evaluator"
     "reader-3"    = "reader"
     "evaluator-3" = "evaluator"
+    "reader-4"    = "reader"
+    "evaluator-4" = "evaluator"
   } : {}
 }
 
