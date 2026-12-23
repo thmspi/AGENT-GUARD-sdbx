@@ -968,6 +968,14 @@ research prompt calls exactly the named tool and uses the catalogue only when as
 A Terraform test requires the orchestrator prompt to name every enabled tool.
 These fixes are in PR #18 and need a new live run.
 
+Users rarely know tool names, so the prompts also route by intent. The orchestrator
+prompt describes the two corpus documents by topic, without their figures, and
+sends dated or reference facts to research and hashing, statistics and non-trivial
+calculations to analysis. The research prompt maps the solar demonstration to doc-a
+and the wind demonstration to doc-b, so a reader does not need the denied catalogue.
+Shard 4 adds three live cases with no tool names: the solar generation figure,
+today's Wikipedia featured article and a nonce SHA-256 prefix.
+
 ## X02 implementation record
 
 Status / blocker / next action: Verification; review the runner plan, then obtain

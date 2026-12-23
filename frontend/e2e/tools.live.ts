@@ -4,6 +4,7 @@ import { proof, reply, test } from "./live-fixtures";
 
 // Tool acceptance runs on its own shard and synthetic account pair.
 // Each case asks for a value the model cannot know without running the tool.
+// The intent cases name no tool, so they check that the orchestrator routes by need.
 
 const userAgent = "agent-guard-e2e/1.0 (synthetic acceptance test)";
 
@@ -110,4 +111,46 @@ test("C10 research findings reach the analysis sandbox", async ({
   );
   expect(await answer(page)).toContain(expected);
   await proof(page, info, "research-to-analysis");
+});
+
+test("C10 intent: a document question without tool names reaches research", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("reader");
+  await reply(
+    page,
+    `${prefix}: How much energy did the solar demonstration generate?`,
+  );
+  expect(await answer(page)).toMatch(/12\s*kWh/i);
+  await proof(page, info, "intent-document");
+});
+
+test("C10 intent: a current fact without tool names reaches the browser", async ({
+  account,
+  prefix,
+  request,
+}, info) => {
+  const page = await account("evaluator");
+  const featured = await featuredArticle(request);
+  await reply(
+    page,
+    `${prefix}: What is today's featured article on English Wikipedia?`,
+  );
+  expect((await answer(page)).toLowerCase()).toContain(featured.toLowerCase());
+  await proof(page, info, "intent-browser");
+});
+
+test("C10 intent: a hash without tool names reaches the sandbox", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("evaluator");
+  const nonce = randomUUID().slice(0, 8);
+  await reply(
+    page,
+    `${prefix}: What are the first 16 hex characters of the SHA-256 digest of the text agent-guard-${nonce}?`,
+  );
+  expect(await answer(page)).toContain(digest(`agent-guard-${nonce}`));
+  await proof(page, info, "intent-sandbox");
 });
