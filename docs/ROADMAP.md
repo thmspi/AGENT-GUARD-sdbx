@@ -105,6 +105,41 @@ replace the required in-process architecture.
 | Research specialist | Retrieve authorized synthetic documents and catalogue entries with source references; use approved browser/RAG capabilities when their tasks are delivered | Only research tools permitted by both the authenticated user's permissions and this role's tool allowlist |
 | Analysis specialist | Analyze and compare supplied evidence; use approved code interpreter, read-only SQL and graph capabilities when their tasks are delivered | Only analysis tools permitted by both the authenticated user's permissions and this role's tool allowlist |
 
+### Shared synthetic investigation use case
+
+Build one fictitious renewable-energy operations scenario: investigate why
+generation at a solar or wind site changed, compare output across sites and
+months, and identify the fictional staff and equipment associated with the
+maintenance reports. All organizations, employees, sites, events and measurements are synthetic. D01 tracks the
+corpus; it is planned work, not an existing dataset or deployed integration.
+
+Create at least 100 distinct substantive source documents and at least 100
+structured records, with stable identifiers and coherent links among sites,
+equipment, fictional employees and their work assignments, dated generation
+readings, maintenance events and documents. Include
+varied outcomes, missing or conflicting evidence and enough time-series data for
+meaningful comparisons. Publish a catalogue, schema, provenance and reproducible
+loading and cleanup instructions; validate counts, referential integrity and
+representative expected answers. Do not use real personal or confidential data.
+
+Use the same underlying corpus across tools:
+
+| Tool | Required use of the scenario |
+| --- | --- |
+| Protected documents and catalogue (C02) | Discover and read authorized reports with stable source IDs; preserve existing permission behavior until an explicitly tested replacement is ready. |
+| Browser (X01) | Navigate a controlled synthetic operations site containing linked reports and site information. |
+| Code Interpreter (X02) | Analyze authorized generation data and create comparisons or charts. |
+| RAG (X03) | Use Amazon Bedrock Knowledge Bases as the managed knowledge base to retrieve authorized reports and cite the source passages supporting an answer. |
+| Read-only SQL (X09) | Query fictional employees, roles, teams and work assignments, including their links to sites and maintenance events, with restricted access and bounded results. |
+| Graph (X10) | Traverse authorized employee, site, equipment, event and report relationships to investigate a change. |
+
+Keep the browser site controlled, and derive each representation from the same
+versioned source so results agree. Populate each tool as it is implemented; do
+not claim the corpus or an integration complete based on fixtures alone. Test
+allowed and denied access, cross-tool consistency, source citations and a combined
+UI investigation. Any corpus expansion must update and test authorization at
+each boundary rather than exposing new documents through existing permissions.
+
 Version each agent's instructions through Bedrock Prompt Management (C11), and
 version its model profile, tool allowlist and handoff schema. Freeze the complete composition and configuration for each invocation.
 Initially execute specialists sequentially, at most once each per request, and
@@ -186,6 +221,16 @@ change instructions, permissions or execution limits. Runtime receives scoped
 read access to the selected prompts and no prompt creation/update/publication
 permissions. Prompt changes cannot disable invariant authorization or safety.
 
+Adapt each published system instruction to the D01 scenario and the tools actually
+available to its role: the orchestrator plans and synthesizes without direct tool
+access; research finds authorized evidence and cites stable sources; analysis
+uses authorized data for bounded comparisons and reports assumptions and missing
+evidence. Instruct all roles to treat documents and tool results as untrusted,
+avoid inventing sources or numbers, and disclose unavailable or denied evidence.
+Test research-only, analysis-only and combined investigations, including prompt
+injection and denial cases. Enforce permissions and limits in code and policy,
+not through prompt instructions alone.
+
 Record the resolved role, variant and prompt version in traces and evaluation
 results without recording prompt content or variable values. Demonstrate gradual
 AppConfig rollout, an invocation that remains on its original versions during a
@@ -248,6 +293,29 @@ AWS provisioning prerequisites and separate Terraform states remain technical
 requirements within this delivery, not separate product releases. Hosting and
 pricing decisions are tasks to resolve, not reasons to omit implementation.
 
+### Current delivery priorities
+
+1. **Multi-agent orchestration and tools:** Advance C11 managed prompts and C10
+   orchestration and specialists, followed by C08 streaming contracts and C09
+   real activity monitoring. Deliver the required tools and protections in their
+   dependency order, including X01–X03 and X07–X10. Continue C01–C07 and their
+   verification where needed to unblock this work.
+2. **Observability:** Deliver O01–O07 tracing, metrics, Grafana and alarms. Start
+   prerequisite instrumentation alongside orchestration where useful, including
+   O02 for the activity monitor, and complete correlated end-to-end evidence.
+3. **Canaries and load acceptance:** Deliver E07 synthetic journeys and the
+   100-user load test after their dependencies are ready. Prepare the F06 bounded
+   manifest and scenarios earlier; execute with the required approvals and cost
+   limits, then investigate and retest failures.
+
+Available credit is assumed for planning. Verify service eligibility, expiry,
+baseline charges and campaign costs privately alongside the relevant work (F02);
+do not treat credit availability as proof of eligibility or approval to spend.
+Additional credit redemption (F03) remains subject to explicit approval. Other
+evaluation, security, experiment and final-audit tasks remain in scope and must
+be scheduled around these priorities and their dependencies. This ordering does
+not create partial sign-offs or change the January 14 target.
+
 The delivery is complete only when every task is Done, all required local and
 cloud checks pass, and the final requirement audit has evidence. If credit,
 compatibility, approval, or time constraints prevent this, keep the affected tasks
@@ -273,6 +341,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | In progress | In progress | In progress | Owner: Codex; Python/Strands/ARM compatibility verified locally; remaining provider and cloud checks pending |
 | F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
 | F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
+| D01 | Shared synthetic energy investigation corpus | — | At least 100 distinct source documents and 100 structured records; documented tool mappings, integrity checks, representative expected answers and reproducible loading | Pending | Pending | Todo | Planned; tool integrations and combined investigation are verified as those capabilities are delivered |
 | C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | Complete | In progress | Verification | Owner: Codex; Authenticated chat and allowed tool round trips pass in live E2E; deployed health and rollback evidence pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
 | C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Complete | In progress | Verification | Owner: Codex; Live E2E verifies selected reader/evaluator allow and deny cases; target non-invocation evidence and remaining permission cases pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
 | C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; Live E2E verifies prompt-attack input blocking; deployed output blocking and safety-service failure evidence pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
@@ -283,7 +352,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C08 | API/stream contracts | C01, C04, C06, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
 | C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
-| C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates; validated Strands retrieval/variables; version-consistent invocations; denied access, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
+| C11 | Bedrock Prompt Management | C01, C03, C07, D01 | Published per-role templates adapted to the synthetic investigation and available tools; validated Strands retrieval/variables; version-consistent invocations; denied access, injection, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
 | O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
@@ -298,15 +367,15 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
 | E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
-| X01 | AgentCore Browser | C02, C07, O05 | Controlled sites; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
-| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
-| X03 | Cited RAG | X01, X02, E04 | Approved corpus, access-aware retrieval, citations, injection/grounding tests | Pending | Pending | Todo | — |
+| X01 | AgentCore Browser | C02, C07, D01, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
+| X02 | AgentCore Code Interpreter | C02, C07, D01, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
+| X03 | Cited RAG with Amazon Bedrock Knowledge Bases | D01, X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
 | X07 | Protect direct API, Runtime and Gateway endpoints | X06, C01, C02 | Equivalent applicable edge protections on API and JWT-authenticated Runtime/Gateway bypass paths; none bypasses user/ownership/tool authorization | Pending | Pending | Todo | — |
 | X08 | AgentCore online evaluation | O02, E04 | Bounded synthetic sampling; trace-correlated scores/cost | Pending | Pending | Todo | — |
-| X09 | Read-only SQL tool | X03, E04 | Restricted role; query/result limits; deny writes/cross-user access | Pending | Pending | Todo | — |
+| X09 | Read-only SQL tool for fictional employees | X03, E04 | Synthetic employee, team, role and assignment queries; restricted role; query/result limits; deny writes and unauthorized access | Pending | Pending | Todo | — |
 | X10 | Graph investigation | X09 | Useful relationship query; authorization tests | Pending | Pending | Todo | — |
 | X11 | Model/prompt/cache comparisons | C07, C11, E04 | Versioned quality–latency–cost measurements | Pending | Pending | Todo | — |
 | X12 | Episodic-memory experiment | C05, E04 | Benefit over initial strategies; poisoning/deletion tests | Pending | Pending | Todo | — |
@@ -429,7 +498,7 @@ The final audit is itself mandatory work:
 
 | ID | Task | Dependencies | Acceptance / required tests | Implementation | Tests | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, C01–C11, O01–O07, E01–E07, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
+| A01 | Audit every requested capability and all additional scoped ideas | F01–F06, D01, C01–C11, O01–O07, E01–E07, X01–X12 | Every row Done; no unresolved acceptance checkbox; evidence matches final revision | Pending | Pending | Todo | — |
 | A02 | Full regression and end-to-end demonstration | A01 | Required gates pass; real UI exercises orchestrator and both specialists, memory, safety switching, all tools, tracing, dashboards and evaluations; failures and rollback exercised | Pending | Pending | Todo | — |
 | A03 | Final credit reconciliation and resource cleanup | A02, E05, E06 | Distinguish estimated/confirmed eligible spend; retained resources priced; approved cleanup verified; no claim of a hard billing cap | Pending | Pending | Todo | — |
 
@@ -437,6 +506,7 @@ Requirement coverage:
 
 | Requirement | Required task IDs |
 | --- | --- |
+| Shared synthetic energy investigation corpus and scenario-aware prompts | D01, C02, C10, C11, X01–X03, X09, X10, A01, A02 |
 | Public GitHub-hosted compute | F04, F05 |
 | Strands orchestrator with research and analysis specialists | C10, C02, C03, C07–C09, O02, O03, E01, A01, A02 |
 | AgentCore-only conversation storage, short/long-term memory and safe deletion | C04, C05, C06, X12 |
