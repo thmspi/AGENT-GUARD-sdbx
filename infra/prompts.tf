@@ -72,7 +72,11 @@ resource "aws_bedrockagent_prompt" "chat" {
 
 # Snapshot the draft as an immutable version; earlier releases stay available for rollback.
 resource "awscc_bedrock_prompt_version" "chat" {
-  for_each    = local.prompt_versions
-  prompt_arn  = aws_bedrockagent_prompt.chat[each.value.role].arn
-  description = "sha256:${each.value.hash}"
+  for_each   = local.prompt_versions
+  prompt_arn = aws_bedrockagent_prompt.chat[each.value.role].arn
+  # The description is create-only, so a model change republishes every release with the new model.
+  description = "sha256:${each.value.hash} model:${local.chat_model_profile}"
+  lifecycle {
+    create_before_destroy = true
+  }
 }

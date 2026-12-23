@@ -233,7 +233,7 @@ run "dev_security_boundaries" {
       alltrue([for role, item in local.chat_capabilities.prompts : item.arn == aws_bedrockagent_prompt.chat[role].arn && item.version == "1" && item.variant == "default"]) &&
       alltrue([for role, prompt in aws_bedrockagent_prompt.chat : one(prompt.variant).model_id == aws_bedrock_inference_profile.chat.arn && one(prompt.variant).template_type == "TEXT"]) &&
       length(awscc_bedrock_prompt_version.chat) == length(flatten(values(local.prompt_releases))) &&
-      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${local.prompt_versions[key].hash}"]) &&
+      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${local.prompt_versions[key].hash} model:eu.anthropic.claude-sonnet-4-6"]) &&
       alltrue([for role, hashes in local.prompt_releases : hashes[length(hashes) - 1] == sha256(local.prompt_templates[role])])
     )
     error_message = "Each role must serve a published version of its reviewed template and retain earlier releases."
@@ -461,16 +461,16 @@ run "dev_security_boundaries" {
         toset(statement.actions) == toset(["bedrock:InvokeModelWithResponseStream"]) && statement.effect == "Allow"
       ]) &&
       toset(data.aws_iam_policy_document.stream_bedrock.statement[0].resources) == toset([aws_bedrock_inference_profile.chat.arn]) &&
-      toset(data.aws_iam_policy_document.stream_bedrock.statement[1].resources) == toset([for region in ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"] : "arn:aws:bedrock:${region}::foundation-model/amazon.nova-micro-v1:0"]) &&
+      toset(data.aws_iam_policy_document.stream_bedrock.statement[1].resources) == toset([for region in ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"] : "arn:aws:bedrock:${region}::foundation-model/anthropic.claude-sonnet-4-6"]) &&
       length(data.aws_iam_policy_document.stream_bedrock.statement[1].condition) == 1 &&
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).test == "StringEquals" &&
       one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).variable == "bedrock:InferenceProfileArn" &&
       toset(one(data.aws_iam_policy_document.stream_bedrock.statement[1].condition).values) == toset([aws_bedrock_inference_profile.chat.arn]) &&
       jsondecode(aws_appconfig_hosted_configuration_version.chat.content).model_profile == aws_bedrock_inference_profile.chat.arn &&
       !contains(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables), "BEDROCK_INFERENCE_PROFILE_ARN") &&
-      aws_bedrock_inference_profile.chat.model_source[0].copy_from == "arn:aws:bedrock:eu-west-3:000000000000:inference-profile/eu.amazon.nova-micro-v1:0"
+      aws_bedrock_inference_profile.chat.model_source[0].copy_from == "arn:aws:bedrock:eu-west-3:000000000000:inference-profile/eu.anthropic.claude-sonnet-4-6"
     )
-    error_message = "Only the Strands Runtime may invoke the Nova Micro profile and its four EU model destinations."
+    error_message = "Only the Strands Runtime may invoke the Claude Sonnet 4.6 profile and its six EU model destinations."
   }
 
   ###############################

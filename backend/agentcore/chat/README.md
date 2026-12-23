@@ -472,6 +472,12 @@ and recalled memories. It has two delegation tools and no data tools:
 | Research | Snapshot `tools` (Gateway/Cedar still decide per user) | `ResearchResult`: findings, cited `sources`, `unavailable` |
 | Analysis | None | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
 
+All roles use Claude Sonnet 4.6 through the EU application inference profile set by
+`local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
+which followed routing instructions unreliably. Each prompt version records its
+model, so changing the model republishes every release; the old profile and
+versions are removed only after their replacements exist.
+
 Backend code, not the model, enforces the handoff rules:
 
 - Each specialist runs at most once per request, sequentially, with an empty
