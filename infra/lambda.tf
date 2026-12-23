@@ -150,7 +150,8 @@ resource "aws_lambda_code_signing_config" "app" {
 # Function deployment
 ###############################
 
-# Deploy the signed API runtime and configure its service dependencies.
+# Deploy the signed API runtime and configure its service dependencies; the
+# concurrency cap leaves room for four acceptance shards resetting at once.
 resource "aws_lambda_function" "app" {
   for_each                       = { api = local.functions.api }
   function_name                  = "${local.name}-${each.key}"
@@ -160,7 +161,7 @@ resource "aws_lambda_function" "app" {
   timeout                        = each.value.timeout
   memory_size                    = 256
   architectures                  = ["arm64"]
-  reserved_concurrent_executions = 10
+  reserved_concurrent_executions = 25
   s3_bucket                      = aws_signer_signing_job.lambda[each.key].signed_object[0].s3[0].bucket
   s3_key                         = aws_signer_signing_job.lambda[each.key].signed_object[0].s3[0].key
   source_code_hash               = filebase64sha256("${path.module}/../artifacts/${each.key}.zip")

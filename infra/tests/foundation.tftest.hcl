@@ -509,6 +509,12 @@ run "dev_security_boundaries" {
     error_message = "The API Lambda must use the provided.al2023 custom runtime."
   }
 
+  # Bound API concurrency with room for four acceptance shards resetting two accounts at once.
+  assert {
+    condition     = aws_lambda_function.app["api"].reserved_concurrent_executions == 25
+    error_message = "The API Lambda must reserve 25 concurrent executions."
+  }
+
   ###############################
   # Chat storage and model access
   ###############################
