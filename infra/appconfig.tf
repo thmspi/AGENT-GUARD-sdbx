@@ -146,11 +146,11 @@ resource "aws_appconfig_environment" "chat" {
   depends_on = [aws_iam_role_policy.chat_config_monitor]
 }
 
-# Shift twenty percent every minute and retain ten minutes of rollback monitoring.
+# Shift twenty percent per step with rollback monitoring; playground shortens both to speed up applies.
 resource "aws_appconfig_deployment_strategy" "chat" {
   name                           = "${local.name}-gradual"
-  deployment_duration_in_minutes = 5
-  final_bake_time_in_minutes     = 10
+  deployment_duration_in_minutes = var.environment == "playground" ? 2 : 5
+  final_bake_time_in_minutes     = var.environment == "playground" ? 3 : 10
   growth_factor                  = 20
   growth_type                    = "LINEAR"
   replicate_to                   = "NONE"
@@ -158,7 +158,7 @@ resource "aws_appconfig_deployment_strategy" "chat" {
 
 # Apply configuration only through the same reviewed runner plan as the Runtime.
 resource "aws_appconfig_deployment" "chat" {
-  description              = "Schema-2 capabilities with successful rollout readiness gate"
+  description              = "Schema-4 capabilities with successful rollout readiness gate"
   application_id           = aws_appconfig_application.chat.id
   environment_id           = aws_appconfig_environment.chat.environment_id
   configuration_profile_id = aws_appconfig_configuration_profile.chat.configuration_profile_id
