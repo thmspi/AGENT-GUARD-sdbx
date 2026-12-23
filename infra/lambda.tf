@@ -17,7 +17,7 @@
 locals {
   functions = {
     api       = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 110 }
-    mock      = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 5 }
+    mock      = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 30 }
     workbench = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 60 }
   }
 }
@@ -188,7 +188,7 @@ resource "aws_lambda_function" "mock" {
   runtime                        = local.functions.mock.runtime
   handler                        = local.functions.mock.handler
   timeout                        = local.functions.mock.timeout
-  memory_size                    = 128
+  memory_size                    = 256
   architectures                  = ["arm64"]
   reserved_concurrent_executions = 5
   s3_bucket                      = aws_signer_signing_job.lambda["mock"].signed_object[0].s3[0].bucket
@@ -200,9 +200,15 @@ resource "aws_lambda_function" "mock" {
     mode = "Active"
   }
   environment {
-    variables = { TOOL_TARGET_NAME = local.tools_target_name }
+    variables = {
+      TOOL_TARGET_NAME     = local.tools_target_name
+      KNOWLEDGE_BASE_ID    = aws_bedrockagent_knowledge_base.reports.id
+      DATABASE_CLUSTER_ARN = aws_rds_cluster.investigation.arn
+      DATABASE_SECRET_ARN  = aws_secretsmanager_secret.investigation_reader.arn
+      DATABASE_NAME        = local.investigation_database
+    }
   }
-  depends_on = [aws_iam_role_policy.lambda]
+  depends_on = [aws_iam_role_policy.lambda, aws_iam_role_policy.investigation_reader]
 }
 
 ###############################

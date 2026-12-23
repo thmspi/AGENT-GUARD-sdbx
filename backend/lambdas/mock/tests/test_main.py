@@ -5,19 +5,46 @@ Purpose:
 
 Responsibilities:
     - Exercise the document, catalogue, report search, SQL and graph contracts.
+    - Keep Knowledge Base and Data API calls bounded and read-only.
     - Reject malformed arguments and untrusted tool names before fixture access.
 """
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
+import main
 from main import lambda_handler
+
+CLUSTER = "arn:aws:rds:eu-west-3:000000000000:cluster:investigation"
+READER_SECRET = "arn:aws:secretsmanager:eu-west-3:000000000000:secret:reader"
 
 
 @pytest.fixture(autouse=True)
 def target_name(monkeypatch):
     monkeypatch.setenv("TOOL_TARGET_NAME", "demo")
+    monkeypatch.setenv("KNOWLEDGE_BASE_ID", "KB12345678")
+    monkeypatch.setenv("DATABASE_CLUSTER_ARN", CLUSTER)
+    monkeypatch.setenv("DATABASE_SECRET_ARN", READER_SECRET)
+    monkeypatch.setenv("DATABASE_NAME", "investigation")
+    monkeypatch.setattr(main.time, "sleep", Mock())
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    clients = {"bedrock-agent-runtime": Mock(), "rds-data": Mock()}
+    monkeypatch.setattr(main, "client", clients.__getitem__)
+    return clients
+
+
+def error(code):
+    return ClientError({"Error": {"Code": code, "Message": "synthetic"}}, "Op")
+
+
+def hit(uri, text="passage"):
+    return {"content": {"text": text}, "location": {"s3Location": {"uri": uri}}}
 
 
 def context(name):
@@ -85,65 +112,6 @@ def test_corpus_size_and_integrity():
     assert corpus.label("rep-ev001") == ("report", "Maintenance report EV001")
 
 
-# Verify search ranks reports by matching terms and cites stable source IDs.
-def test_search_reports():
-    result = call("search_reports", {"query": "Aurora Ridge inverter sensor drift"})
-    assert result["results"][0]["source_id"] == "rep-ev001"
-    assert "400 kWh" in result["results"][0]["passage"]
-    assert len(result["results"]) <= 3
-    assert call("search_reports", {"query": "zzzz"})["results"] == []
-    assert (
-        "offline"
-        in call("search_reports", {"query": "meter offline"})["results"][0]["passage"]
-    )
-
-
-# Verify read-only SQL answers staff, assignment and event questions from the corpus.
-def test_query_employees():
-    result = call(
-        "query_employees",
-        {
-            "sql": "SELECT e.name FROM events v JOIN employees e ON e.id = v.employee_id WHERE v.id = 'EV001';"
-        },
-    )
-    assert result == {"columns": ["name"], "rows": [["Alma Reyes"]]}
-    unassigned = call(
-        "query_employees", {"sql": "SELECT employee_id FROM events WHERE id = 'EV007'"}
-    )
-    assert unassigned["rows"] == [[None]]
-    assert call(
-        "query_employees", {"sql": "WITH t AS (SELECT 1 AS n) SELECT n FROM t"}
-    )["rows"] == [[1]]
-
-
-# Verify results are capped at fifty rows and flagged.
-def test_query_row_limit():
-    result = call("query_employees", {"sql": "SELECT * FROM readings"})
-    assert len(result["rows"]) == 50 and result["truncated"] is True
-
-
-# Verify writes, schema access, multiple statements, pragmas and runaway queries are refused.
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "DELETE FROM events",
-        "INSERT INTO sites VALUES ('X','x','solar','n')",
-        "DROP TABLE events",
-        "SELECT * FROM sqlite_master",
-        "SELECT 1; DELETE FROM events",
-        "PRAGMA query_only = OFF",
-        "ATTACH DATABASE 'x.db' AS x",
-        "SELECT * FROM missing",
-        "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) FROM r",
-        "   ",
-        "x" * 501,
-    ],
-)
-def test_query_refusals(sql):
-    with pytest.raises(ValueError, match="^Invalid tool request$"):
-        call("query_employees", {"sql": sql})
-
-
 # Verify relationship tracing links events to sites, equipment, staff and reports.
 def test_trace_relationships():
     result = call("trace_relationships", {"entity_id": "EV001"})
@@ -178,3 +146,132 @@ def test_trace_relationships():
 def test_investigation_argument_refusals(name, event):
     with pytest.raises(ValueError, match="^Invalid tool request$"):
         call(name, event)
+
+
+# Verify report search queries the Knowledge Base and cites only corpus report IDs.
+def test_search_reports(aws):
+    aws["bedrock-agent-runtime"].retrieve.return_value = {
+        "retrievalResults": [
+            hit("s3://bucket/reports/rep-ev001.txt", "x" * 3000),
+            hit("s3://bucket/reports/rep-unknown.txt"),
+            hit("s3://bucket/other/rep-ev002.txt"),
+            hit("s3://bucket/reports/rep-s01-2025-01.txt"),
+            hit("s3://bucket/reports/rep-ev003.txt"),
+        ]
+    }
+    result = call("search_reports", {"query": "Aurora inverter drift"})
+    aws["bedrock-agent-runtime"].retrieve.assert_called_once_with(
+        knowledgeBaseId="KB12345678",
+        retrievalQuery={"text": "Aurora inverter drift"},
+        retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 3}},
+    )
+    assert result["query"] == "Aurora inverter drift"
+    assert [item["source_id"] for item in result["results"]] == ["rep-ev001"]
+    assert result["results"][0]["title"] == "Maintenance report EV001"
+    assert len(result["results"][0]["passage"]) == 2000
+
+
+# Verify SQL runs as the reader secret with a row cap and typed values.
+def test_query_employees(aws):
+    aws["rds-data"].execute_statement.return_value = {
+        "columnMetadata": [
+            {"label": "name"},
+            {"label": "kwh"},
+            {"label": "x"},
+            {"label": "y"},
+            {"label": "z"},
+        ],
+        "records": [
+            [
+                {"stringValue": "Alma Reyes"},
+                {"longValue": 12},
+                {"doubleValue": 1.5},
+                {"booleanValue": True},
+                {"isNull": True},
+            ]
+        ],
+    }
+    result = call("query_employees", {"sql": " SELECT name FROM employees; "})
+    assert result == {
+        "columns": ["name", "kwh", "x", "y", "z"],
+        "rows": [["Alma Reyes", 12, 1.5, True, None]],
+    }
+    aws["rds-data"].execute_statement.assert_called_once_with(
+        resourceArn=CLUSTER,
+        secretArn=READER_SECRET,
+        database="investigation",
+        sql="SELECT * FROM (SELECT name FROM employees) AS result LIMIT 51",
+        includeResultMetadata=True,
+    )
+    assert call("query_employees", {"sql": "WITH t AS (SELECT 1) SELECT * FROM t"})[
+        "rows"
+    ] == [["Alma Reyes", 12, 1.5, True, None]]
+
+
+# Verify results are capped at fifty rows and flagged.
+def test_query_row_limit(aws):
+    aws["rds-data"].execute_statement.return_value = {
+        "columnMetadata": [{"label": "n"}],
+        "records": [[{"longValue": n}] for n in range(51)],
+    }
+    result = call("query_employees", {"sql": "SELECT n FROM readings"})
+    assert len(result["rows"]) == 50 and result["truncated"] is True
+
+
+# Verify the Data API is retried while Aurora resumes from auto-pause, then gives up.
+def test_query_resumes_paused_database(aws):
+    ok = {"columnMetadata": [{"label": "n"}], "records": []}
+    aws["rds-data"].execute_statement.side_effect = [
+        error("DatabaseResumingException"),
+        ok,
+    ]
+    assert call("query_employees", {"sql": "SELECT 1"})["rows"] == []
+    aws["rds-data"].execute_statement.side_effect = error("DatabaseResumingException")
+    aws["rds-data"].execute_statement.reset_mock()
+    with pytest.raises(ValueError, match="^Invalid tool request$"):
+        call("query_employees", {"sql": "SELECT 1"})
+    assert aws["rds-data"].execute_statement.call_count == 5
+
+
+# Verify database errors and unknown value types become invalid requests.
+@pytest.mark.parametrize(
+    "side_effect,reply",
+    [
+        (error("BadRequestException"), None),
+        (None, {"columnMetadata": [{"label": "n"}], "records": [[{"arrayValue": {}}]]}),
+    ],
+)
+def test_query_failures(aws, side_effect, reply):
+    aws["rds-data"].execute_statement.side_effect = side_effect
+    aws["rds-data"].execute_statement.return_value = reply
+    with pytest.raises(ValueError, match="^Invalid tool request$"):
+        call("query_employees", {"sql": "SELECT 1"})
+
+
+# Verify writes, multiple statements and non-SELECT statements never reach the database.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM events",
+        "INSERT INTO sites VALUES ('X','x','solar','n')",
+        "DROP TABLE events",
+        "SELECT 1; DELETE FROM events",
+        "SET default_transaction_read_only = off",
+        "   ",
+        "x" * 501,
+    ],
+)
+def test_query_refusals(aws, sql):
+    with pytest.raises(ValueError, match="^Invalid tool request$"):
+        call("query_employees", {"sql": sql})
+    aws["rds-data"].execute_statement.assert_not_called()
+
+
+# Verify the AWS clients are created once per service.
+def test_client_cache(monkeypatch):
+    factory = Mock(side_effect=lambda name: object())
+    monkeypatch.setattr(main.boto3, "client", factory)
+    main.client.cache_clear()
+    assert main.client("rds-data") is main.client("rds-data")
+    factory.assert_called_once_with("rds-data")
+    main.client.cache_clear()

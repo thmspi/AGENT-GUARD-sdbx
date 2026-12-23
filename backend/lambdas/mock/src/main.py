@@ -1,17 +1,23 @@
 """Synthetic Gateway tool target.
 
 Purpose:
-    Return a fixed synthetic corpus after Gateway authorizes a tool invocation.
+    Answer Gateway-authorized tool calls from the synthetic investigation corpus.
 
 Responsibilities:
     - Dispatch only trusted Gateway tool names from Lambda client context.
-    - Validate exact argument shapes before accessing fixture data.
-    - Serve report search, read-only SQL and relationship tracing from one corpus.
+    - Validate exact argument shapes before accessing any data.
+    - Retrieve cited reports from the Bedrock Knowledge Base.
+    - Run bounded read-only SQL on Aurora through the Data API as the reader role.
+    - Trace relationships in the shared corpus graph.
 """
 
 import os
 import re
-import sqlite3
+import time
+from functools import cache
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
 import corpus
 
@@ -24,92 +30,91 @@ MAX_QUERY = 200
 MAX_SQL = 500
 MAX_ROWS = 50
 MAX_RESULTS = 3
+MAX_PASSAGE = 2000
 MAX_NEIGHBORS = 25
+# Aurora Serverless v2 resumes from auto-pause in about 15 seconds.
+RESUME_ATTEMPTS = 5
+RESUME_DELAY = 5
 ENTITY_ID = re.compile(r"[A-Za-z0-9-]{1,40}")
-SCHEMA = {
-    "sites": "id, name, kind, region",
-    "employees": "id, name, role, team",
-    "equipment": "id, site_id, component",
-    "assignments": "employee_id, site_id",
-    "events": "id, site_id, equipment_id, employee_id, event_date, cause, outcome, kwh_lost",
-    "readings": "site_id, month, kwh",
-}
+REPORT_KEY = re.compile(r"s3://[^/]+/reports/(rep-[a-z0-9-]{1,40})\.txt")
 
 
-def database():
-    connection = sqlite3.connect(":memory:")
-    for table, columns in SCHEMA.items():
-        connection.execute(f"CREATE TABLE {table} ({columns})")
-        rows = [row[: len(columns.split(","))] for row in corpus.DATA[table]]
-        marks = ",".join("?" * len(columns.split(",")))
-        # Table names come from the constant SCHEMA, never from a request.
-        connection.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)  # nosec B608
-    # Reject everything except reading the corpus tables, whatever the statement is.
-    connection.set_authorizer(authorize)
-    return connection
-
-
-def authorize(action, first, second, schema, source):
-    if action in (
-        sqlite3.SQLITE_SELECT,
-        sqlite3.SQLITE_FUNCTION,
-        sqlite3.SQLITE_RECURSIVE,
-    ):
-        return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_READ and first in SCHEMA:
-        return sqlite3.SQLITE_OK
-    return sqlite3.SQLITE_DENY
+@cache
+def client(name):
+    return boto3.client(name)
 
 
 def search_reports(query):
-    words = set(re.findall(r"[a-z0-9]{2,}", query.lower()))
-    scored = []
-    for source_id, (title, text) in corpus.REPORTS.items():
-        haystack = set(
-            re.findall(r"[a-z0-9]{2,}", f"{source_id} {title} {text}".lower())
+    response = client("bedrock-agent-runtime").retrieve(
+        knowledgeBaseId=os.environ["KNOWLEDGE_BASE_ID"],
+        retrievalQuery={"text": query},
+        retrievalConfiguration={
+            "vectorSearchConfiguration": {"numberOfResults": MAX_RESULTS}
+        },
+    )
+    results = []
+    for item in response["retrievalResults"][:MAX_RESULTS]:
+        match = REPORT_KEY.fullmatch(item["location"]["s3Location"]["uri"])
+        # Cite only reports the corpus defines; anything else in the bucket is ignored.
+        if match is None or match[1] not in corpus.REPORTS:
+            continue
+        results.append(
+            {
+                "source_id": match[1],
+                "title": corpus.REPORTS[match[1]][0],
+                "passage": item["content"]["text"][:MAX_PASSAGE],
+            }
         )
-        score = len(words & haystack)
-        if score:
-            scored.append((-score, source_id, title, text))
-    scored.sort()
-    return {
-        "query": query,
-        "results": [
-            {"source_id": source_id, "title": title, "passage": text}
-            for _, source_id, title, text in scored[:MAX_RESULTS]
-        ],
-    }
+    return {"query": query, "results": results}
+
+
+def value(field):
+    if field.get("isNull"):
+        return None
+    for kind in ("stringValue", "longValue", "doubleValue", "booleanValue"):
+        if kind in field:
+            return field[kind]
+    raise ValueError
+
+
+def execute(sql, secret_arn):
+    for attempt in range(RESUME_ATTEMPTS):
+        try:
+            return client("rds-data").execute_statement(
+                resourceArn=os.environ["DATABASE_CLUSTER_ARN"],
+                secretArn=secret_arn,
+                database=os.environ["DATABASE_NAME"],
+                sql=sql,
+                includeResultMetadata=True,
+            )
+        except ClientError as error:
+            code = error.response["Error"]["Code"]
+            if code != "DatabaseResumingException" or attempt == RESUME_ATTEMPTS - 1:
+                raise
+            time.sleep(RESUME_DELAY)
+    raise ValueError
 
 
 def query_employees(sql):
     statement = sql.strip().rstrip(";").strip()
     if not statement.lower().startswith(("select", "with")) or ";" in statement:
         raise ValueError
-    connection = database()
+    # The reader role has SELECT only, read-only transactions and a statement timeout.
     try:
-        # Bound runaway recursive or cross-joined queries by virtual machine steps.
-        steps = 0
-
-        def bound():
-            nonlocal steps
-            steps += 1
-            return steps > 200
-
-        connection.set_progress_handler(bound, 1000)
-        try:
-            cursor = connection.execute(statement)
-            rows = cursor.fetchmany(MAX_ROWS + 1)
-        except sqlite3.Error as error:
-            raise ValueError from error
-        result = {
-            "columns": [column[0] for column in cursor.description],
-            "rows": [list(row) for row in rows[:MAX_ROWS]],
-        }
-        if len(rows) > MAX_ROWS:
-            result["truncated"] = True
-        return result
-    finally:
-        connection.close()
+        response = execute(
+            f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}",  # nosec B608
+            os.environ["DATABASE_SECRET_ARN"],
+        )
+    except (ClientError, BotoCoreError) as error:
+        raise ValueError from error
+    rows = [[value(field) for field in row] for row in response.get("records", [])]
+    result = {
+        "columns": [column["label"] for column in response["columnMetadata"]],
+        "rows": rows[:MAX_ROWS],
+    }
+    if len(rows) > MAX_ROWS:
+        result["truncated"] = True
+    return result
 
 
 def trace_relationships(entity_id):
@@ -151,15 +156,15 @@ def lambda_handler(event, context):
     }
     if name in investigation and len(event) == 1:
         field, limit, handler = investigation[name]
-        value = event.get(field)
+        argument = event.get(field)
         if (
-            isinstance(value, str)
-            and value.strip()
-            and len(value) <= limit
-            and (field != "entity_id" or ENTITY_ID.fullmatch(value))
+            isinstance(argument, str)
+            and argument.strip()
+            and len(argument) <= limit
+            and (field != "entity_id" or ENTITY_ID.fullmatch(argument))
         ):
             try:
-                return handler(value)
+                return handler(argument)
             except ValueError:
                 pass
     raise ValueError("Invalid tool request")

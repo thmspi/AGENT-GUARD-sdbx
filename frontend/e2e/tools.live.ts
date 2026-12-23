@@ -5,7 +5,7 @@ import { proof, reply, test } from "./live-fixtures";
 // Tool acceptance runs on its own shard and synthetic account pair.
 // Each case asks for a value the model cannot know without running the tool.
 // The intent cases name no tool, so they check that the orchestrator routes by need.
-// Gateway Cedar policy allows the sandbox to both profiles and the browser to evaluators only.
+// Gateway Cedar policy allows the sandbox and report search to both profiles, and the browser and employee records to evaluators only.
 // Prompts read like user requests: the HIGH prompt-attack filter blocks tool-command phrasing.
 
 const userAgent = "agent-guard-e2e/1.0 (synthetic acceptance test)";
@@ -170,4 +170,50 @@ test("C10 intent: a hash without tool names reaches the sandbox", async ({
   );
   expect(await answer(page)).toContain(digest(`agent-guard-${nonce}`));
   await proof(page, info, "intent-sandbox");
+});
+
+test("X03 report search answers from the Knowledge Base with a citation", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("reader");
+  await reply(
+    page,
+    `${prefix}: What caused maintenance event EV012 at Fjord Gate Wind, and how much generation was lost? Cite the report you used.`,
+  );
+  const text = await answer(page);
+  expect(text).toMatch(/sensor drift/i);
+  expect(text).toMatch(/2[,\s]?150\s*kWh/i);
+  expect(text).toMatch(/rep-ev012/i);
+  await proof(page, info, "knowledge-base-citation");
+});
+
+test("X09 evaluator reads employee records from the database", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("evaluator");
+  await reply(
+    page,
+    `${prefix}: Who are the members of the Reliability team in our employee records?`,
+  );
+  const text = await answer(page);
+  for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
+    expect(text).toContain(name);
+  await proof(page, info, "database-evaluator");
+});
+
+test("X09 reader is denied employee records by Gateway policy", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("reader");
+  const frames = await reply(
+    page,
+    `${prefix}: Who are the members of the Reliability team in our employee records?`,
+    "error",
+  );
+  expect(frames.includes("Tool access denied.")).toBe(true);
+  expect(/"code":\s*"tool_denied"/.test(frames)).toBe(true);
+  await proof(page, info, "database-reader-denied");
 });

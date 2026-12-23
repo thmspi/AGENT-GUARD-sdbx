@@ -487,12 +487,25 @@ the caller's Cognito token, and Cedar decides per user before any target runs.
 | `trace_relationships` | `demo` | allow | allow |
 | `query_employees` | `demo` | deny | allow |
 
-`search_reports`, `query_employees` and `trace_relationships` read one
+`search_reports`, `query_employees` and `trace_relationships` serve one
 deterministic synthetic corpus (108 reports, 161 structured records) generated in
-`backend/lambdas/mock/src/corpus.py`. They are stand-ins for the managed
-Knowledge Base, SQL database and graph of X03, X09 and X10, which remain open.
-`query_employees` accepts one read-only `SELECT` (SQLite authorizer, 50 rows,
-bounded steps). All three share the Cedar template
+`backend/lambdas/mock/src/corpus.py`; `infra/investigation.tf` provisions its stores.
+
+- `search_reports` queries a Bedrock Knowledge Base (Titan Text Embeddings v2,
+  S3 Vectors index, one unchunked report per S3 object) and cites each report's
+  `source_id`. Returned IDs are the only report citations research may make.
+- `query_employees` runs one read-only `SELECT` through the Aurora Serverless v2
+  Data API as `investigation_reader`: SELECT on the six tables only, read-only
+  transactions, a 5-second statement timeout and at most 50 rows. The cluster
+  scales to zero after an idle hour; the target retries for about 25 seconds while
+  it resumes. The reader can still see PostgreSQL system catalogs.
+- `trace_relationships` walks the same corpus graph in the target.
+
+The loader function (`loader.lambda_handler`, same signed artifact, separate
+role) runs during each apply that changes the corpus or loader. It recreates the
+tables, rotates the reader password into its secret, uploads the reports and
+waits for ingestion; any failure fails the apply. Only the loader holds the
+database administrator secret. All three tools share the Cedar template
 `infra/policies/investigation_tool.cedar.tftpl`.
 
 The sandbox has no network or data access, so both profiles may run code. A

@@ -298,7 +298,7 @@ resource "aws_cloudwatch_log_group" "browser_dns" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
-# Let VPC Flow Logs deliver only to the flow log group.
+# Let VPC Flow Logs deliver only to the browser and investigation flow log groups.
 data "aws_iam_policy_document" "browser_flow_trust" {
   provider = aws.policy
   statement {
@@ -324,7 +324,7 @@ data "aws_iam_policy_document" "browser_flow" {
   provider = aws.policy
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
-    resources = ["${aws_cloudwatch_log_group.browser_flow.arn}:*"]
+    resources = ["${aws_cloudwatch_log_group.browser_flow.arn}:*", "${aws_cloudwatch_log_group.investigation_flow.arn}:*"]
   }
 }
 

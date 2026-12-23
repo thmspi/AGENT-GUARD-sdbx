@@ -648,7 +648,7 @@ TRACE = {
 }
 
 
-# Verify investigation tools use the demo target and validate result shapes.
+# Verify investigation tools use the demo target, their own timeouts and validate result shapes.
 @pytest.mark.parametrize(
     "name,args,value,valid",
     [
@@ -691,7 +691,7 @@ def test_investigation_results(transport, name, args, value, valid):
     reply(content(value))
     if valid:
         assert tools.gateway_call(TOKEN, name, args) == value
-        factory.assert_called_once_with(HOST, timeout=10)
+        factory.assert_called_once_with(HOST, timeout=tools.TOOLS[name][2])
         assert (
             json.loads(conn.request.call_args.kwargs["body"])["params"]["name"]
             == f"demo___{name}"
@@ -782,3 +782,15 @@ def test_denied_investigation_arguments_are_not_logged(
     with pytest.raises(tools.ToolDeniedError):
         invocation.call("query_employees", {"sql": "SELECT secret"})
     assert "Gateway denied model tool request: query_employees " in caplog.messages
+
+
+# Verify SQL allows time for Aurora to resume and the graph keeps a short timeout.
+def test_investigation_timeouts():
+    assert {
+        name: tools.TOOLS[name][2]
+        for name in ("search_reports", "query_employees", "trace_relationships")
+    } == {
+        "search_reports": 15,
+        "query_employees": 35,
+        "trace_relationships": 10,
+    }

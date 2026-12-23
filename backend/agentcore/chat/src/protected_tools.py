@@ -35,8 +35,9 @@ TOOLS = {
     "list_demo_catalog": ("demo", "documents", 5),
     "browse_page": ("workbench", "browse_page", 45),
     "execute_python": ("workbench", "execute_python", 45),
-    "search_reports": ("demo", "reports", 10),
-    "query_employees": ("demo", "records", 10),
+    # Knowledge Base retrieval, and SQL that may wait for Aurora to resume from auto-pause.
+    "search_reports": ("demo", "reports", 15),
+    "query_employees": ("demo", "records", 35),
     "trace_relationships": ("demo", "records", 10),
 }
 LIMITS = {
