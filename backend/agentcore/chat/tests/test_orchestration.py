@@ -18,10 +18,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from strands.models import BedrockModel
 
-import code_sandbox
 import orchestration
 import protected_tools
-import web_browser
 from capabilities import active_configuration
 from protected_tools import ToolDeniedError, ToolSafetyError
 from safety import Decision
@@ -113,13 +111,22 @@ def harness(monkeypatch, resolved_prompts):
     check = Mock(return_value=Decision.ALLOWED)
     monkeypatch.setattr(orchestration, "check", check)
     monkeypatch.setattr(protected_tools, "check", check)
-    gateway = Mock(
-        side_effect=lambda _, name, arguments: json.dumps(
-            {"document_id": arguments["document_id"], "content": "Synthetic 12 kWh"}
-            if name == "read_document"
-            else {"titles": ["Synthetic catalogue"]}
-        )
-    )
+    results = {
+        "read_document": lambda a: {
+            "document_id": a["document_id"],
+            "content": "Synthetic 12 kWh",
+        },
+        "list_demo_catalog": lambda a: {"titles": ["Synthetic catalogue"]},
+        "execute_python": lambda a: {"stdout": "30", "stderr": "", "exit_code": 0},
+        "browse_page": lambda a: {
+            "source_id": "web-0123456789ab",
+            "url": a["url"],
+            "title": "Solar",
+            "text": "Solar fell",
+            "links": [],
+        },
+    }
+    gateway = Mock(side_effect=lambda _, name, arguments: results[name](arguments))
     monkeypatch.setattr(protected_tools, "gateway_call", gateway)
 
     def run(scripts, prompt="Synthetic question", capabilities=None):
@@ -634,19 +641,12 @@ def test_agent_construction(resolved_prompts, monkeypatch):
     }
 
 
-# Let analysis run sandboxed code when enabled, then close the request's session.
+# Let analysis run sandboxed code through the Gateway when enabled.
 @pytest.mark.parametrize("fails", [False, True])
-def test_analysis_code_execution(harness, monkeypatch, fails):
+def test_analysis_code_execution(harness, fails):
     run, _, gateway = harness
-    sandbox = Mock()
-    sandbox.start_code_interpreter_session.return_value = {"sessionId": "s1"}
-    sandbox.invoke_code_interpreter.return_value = {
-        "stream": [{"result": {"structuredContent": {"stdout": "30", "exitCode": 0}}}]
-    }
     if fails:
-        sandbox.invoke_code_interpreter.side_effect = RuntimeError("Private")
-    monkeypatch.setattr(code_sandbox, "client", Mock(return_value=sandbox))
-    monkeypatch.setattr(code_sandbox, "check", Mock(return_value=Decision.ALLOWED))
+        gateway.side_effect = ToolDeniedError
     snapshot = replace(
         active_configuration.get(),
         tools=("read_document", "list_demo_catalog", "execute_python"),
@@ -667,56 +667,32 @@ def test_analysis_code_execution(harness, monkeypatch, fails):
     assert set(model.seen[1][1]) == {"execute_python", "AnalysisResult"}
     research_tools = invocation.specialist("research").tool_names
     assert "execute_python" not in research_tools
-    gateway.assert_not_called()
+    assert gateway.call_args.args == (
+        "Bearer synthetic.jwt.token",
+        "execute_python",
+        {"code": "print(12 + 18)"},
+    )
     if fails:
         assert isinstance(reply, Exception)
-        assert isinstance(invocation.failure, ValueError)
+        assert isinstance(invocation.failure, ToolDeniedError)
         assert model.roles() == ["orchestrator", "analysis"]
-        sandbox.stop_code_interpreter_session.assert_called_once()
     else:
         assert reply == "30"
         assert '"stdout": "30"' in str(model.seen[2][2])
-        sandbox.stop_code_interpreter_session.assert_called_once_with(
-            codeInterpreterIdentifier="analysis_sandbox-abcdefghij", sessionId="s1"
-        )
 
 
-# Close the sandbox even when orchestration raises.
-def test_sandbox_closed_on_failure(resolved_prompts, monkeypatch):
-    agent = Mock(invoke_async=AsyncMock(side_effect=RuntimeError))
-    monkeypatch.setattr(orchestration, "Agent", Mock(return_value=agent))
-    invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
-        active_configuration.get(),
-        resolved_prompts.return_value,
-        Mock(),
-    )
-    invocation.sandbox = Mock(failure=None)
-    with pytest.raises(RuntimeError):
-        asyncio.run(invocation.run("Hi", []))
-    invocation.sandbox.close.assert_called_once_with()
-
-
-# Let research browse allowed public pages, cite only visited pages and close the session.
+# Let research browse through the Gateway and cite only pages this request visited.
 @pytest.mark.parametrize(
     "cited,ok", [(["web-0123456789ab"], True), (["web-ffffffffffff"], False)]
 )
-def test_research_browsing(harness, monkeypatch, resolved_prompts, cited, ok):
+def test_research_browsing(harness, monkeypatch, cited, ok):
     run, _, gateway = harness
     monkeypatch.setitem(
         ROLE_OF,
         "Synthetic research prompt with tools browse_page, list_demo_catalog, read_document",
         "research",
     )
-    visit = Mock(return_value='{"source_id": "web-0123456789ab", "text": "Solar fell"}')
-
-    def record(self, url):
-        self.sources.add("web-0123456789ab")
-        return visit(url)
-
-    monkeypatch.setattr(web_browser.WebBrowser, "visit", record)
-    close = Mock()
-    monkeypatch.setattr(web_browser.WebBrowser, "close", lambda self: close())
+    monkeypatch.setattr(protected_tools, "valid_result", Mock(return_value=True))
     snapshot = replace(
         active_configuration.get(),
         tools=("read_document", "list_demo_catalog", "browse_page"),
@@ -734,11 +710,13 @@ def test_research_browsing(harness, monkeypatch, resolved_prompts, cited, ok):
         },
         capabilities=snapshot,
     )
-    visit.assert_called_once_with("https://en.wikipedia.org/wiki/Solar_power")
+    assert gateway.call_args.args == (
+        "Bearer synthetic.jwt.token",
+        "browse_page",
+        {"url": "https://en.wikipedia.org/wiki/Solar_power"},
+    )
     assert "browse_page" in model.seen[1][1]
     assert "browse_page" not in invocation.specialist("analysis").tool_names
-    close.assert_called_once_with()
-    gateway.assert_not_called()
     if ok:
         assert reply == "Done"
     else:

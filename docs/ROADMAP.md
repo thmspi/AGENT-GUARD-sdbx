@@ -1001,9 +1001,10 @@ Status / blocker / next action: Verification; review the runner plan, then obtai
 explicit apply approval and bounded cloud verification approval. O05 remains a
 dependency for dashboard evidence, not for the sandbox itself.
 
-Implementation: `infra/code-interpreter.tf` creates the `SANDBOX` interpreter; the
-Runtime role may only start, invoke and stop its sessions. `backend/agentcore/chat/src/code_sandbox.py`
-is the analysis specialist's only tool. Details are in the
+Implementation: `infra/code-interpreter.tf` creates the `SANDBOX` interpreter. Only
+the signed `workbench` Gateway target (`backend/lambdas/workbench`, `infra/workbench.tf`)
+may start, invoke and stop its sessions, and Cedar permits `execute_python` to readers
+and evaluators. It is the analysis specialist's only tool. Details are in the
 [Runtime guide](../backend/agentcore/chat/README.md#analysis-code-sandbox-x02).
 
 Cloud/integration tests: Pending; a synthetic generation comparison through the UI,
@@ -1021,6 +1022,8 @@ Scope decision: the browser reaches real public sites restricted to the reviewed
 allowlist in `infra/browser/allowed-domains.json` (option B: VPC, one NAT gateway
 and Route 53 Resolver DNS Firewall) instead of a controlled synthetic site. AWS
 Network Firewall category filtering was not chosen because of its fixed cost.
+The browser is served by the same `workbench` Gateway target; Cedar permits
+`browse_page` to evaluators only, for `https://` URLs.
 Implementation details are in the
 [Runtime guide](../backend/agentcore/chat/README.md#research-browser-x01).
 
@@ -1031,3 +1034,18 @@ query and flow logs; and the session stopped after the request. The live tool sh
 automates one allowed and one blocked case in a single request: today's Wikipedia
 featured article must appear and current Hacker News titles must not. The
 orchestrator prompt now routes public web pages to research.
+
+## Governed sandbox and browser record
+
+Scope decision: `execute_python` and `browse_page` first ran inside the Runtime,
+outside Gateway and Cedar, so every signed-in user could use them. They now run in
+the signed `workbench` Lambda, a second Gateway target. The Runtime sends each call
+with the caller's Cognito token and no longer has interpreter or browser
+permissions. Cedar allows the sandbox to readers and evaluators, and the browser
+to evaluators only, because a URL can carry data out even on an allowlisted site.
+Each call uses its own sandbox or browser session. Capability schema 5 drops the
+interpreter and browser IDs.
+
+Local evidence: workbench Lambda, Runtime and Cedar evaluator tests; Terraform
+tests. Live acceptance adds a reader browser denial and runs the browser case as
+an evaluator. Cloud evidence is pending an approved apply.

@@ -182,21 +182,6 @@ data "aws_iam_policy_document" "chat_runtime" {
     actions   = ["bedrock:GetPrompt"]
     resources = flatten([for prompt in aws_bedrockagent_prompt.chat : [prompt.arn, "${prompt.arn}:*"]])
   }
-  # Run sessions only on the network-isolated analysis interpreter.
-  statement {
-    actions   = ["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]
-    resources = [aws_bedrockagentcore_code_interpreter.analysis.code_interpreter_arn]
-  }
-  # Drive sessions only on the allowlisted research browser.
-  statement {
-    actions   = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]
-    resources = [aws_bedrockagentcore_browser.research.browser_arn]
-  }
-  # Sessions may load the managed browser policy with the caller's credentials.
-  statement {
-    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
-    resources = ["${aws_s3_bucket.browser_policy.arn}/${aws_s3_object.browser_policy.key}"]
-  }
   statement {
     actions   = ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]
     resources = ["${aws_appconfig_application.chat.arn}/environment/${aws_appconfig_environment.chat.environment_id}/configuration/${aws_appconfig_configuration_profile.chat.configuration_profile_id}"]
@@ -252,7 +237,7 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     APPCONFIG_ENVIRONMENT_ID = aws_appconfig_environment.chat.environment_id
     APPCONFIG_PROFILE_ID     = aws_appconfig_configuration_profile.chat.configuration_profile_id
   }
-  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue]
+  depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue, aws_bedrockagentcore_policy.execute_python, aws_bedrockagentcore_policy.browse_page]
 }
 
 # Encrypt Runtime logs before enabling API invocation.

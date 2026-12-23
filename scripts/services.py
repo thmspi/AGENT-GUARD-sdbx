@@ -238,44 +238,14 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate__mutmut_65": (
+    "orchestration.xǁInvocationǁdelegate__mutmut_64": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "code_sandbox.xǁCodeSandboxǁ__init____mutmut_1": (
-        "-    self.client = None",
-        '+    self.client = ""',
-        "The client is only read after a session exists, which assigns a real client first.",
-    ),
-    "code_sandbox.xǁCodeSandboxǁrun__mutmut_104": (
-        "-        text = json.dumps(output, ensure_ascii=False)",
-        "+        text = json.dumps(output, ensure_ascii=None)",
-        "The JSON encoder treats both falsey values identically and preserves Unicode.",
-    ),
-    "web_browser.x_public_url__mutmut_22": (
-        '-        and HOST.fullmatch(parts.hostname or "") is not None',
-        '+        and HOST.fullmatch(parts.hostname or "XXXX") is not None',
-        "Neither placeholder is a dotted host name, so both reject a URL without a host.",
-    ),
-    "web_browser.xǁWebBrowserǁ__init____mutmut_1": (
-        "-    self.client = None",
-        '+    self.client = ""',
-        "The client is only read after a session exists, which assigns a real client first.",
-    ),
-    "web_browser.xǁWebBrowserǁ__init____mutmut_4": (
-        "-    self.page = None",
-        '+    self.page = ""',
-        "The page session is only read after open() assigns it.",
-    ),
-    "web_browser.xǁWebBrowserǁvisit__mutmut_40": (
-        "-            if time.monotonic() > deadline:",
-        "+            if time.monotonic() >= deadline:",
-        "A continuous monotonic clock makes equality with the deadline a measure-zero event.",
-    ),
-    "web_browser.xǁWebBrowserǁvisit__mutmut_104": (
-        "-        text = json.dumps(output, ensure_ascii=False)",
-        "+        text = json.dumps(output, ensure_ascii=None)",
+    "protected_tools.xǁProtectedToolsǁcall__mutmut_28": (
+        "-        passage = json.dumps(value, ensure_ascii=False)",
+        "+        passage = json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
     "archive_scope.x_resolve__mutmut_8": (
@@ -313,10 +283,27 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+                message_id=None,",
         "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",
     ),
-    "protected_tools.x_gateway_call__mutmut_241": (
-        "-    return json.dumps(value, ensure_ascii=False)",
-        "+    return json.dumps(value, ensure_ascii=None)",
-        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+}
+EQUIVALENT_WORKBENCH_MUTATIONS = {
+    "browser.x_public_url__mutmut_22": (
+        '-        and HOST.fullmatch(parts.hostname or "") is not None',
+        '+        and HOST.fullmatch(parts.hostname or "XXXX") is not None',
+        "Neither placeholder is a dotted host name, so both reject a URL without a host.",
+    ),
+    "browser.xǁSessionǁ__init____mutmut_1": (
+        "-    self.client = None",
+        '+    self.client = ""',
+        "The client is only read after a session exists, which assigns a real client first.",
+    ),
+    "browser.xǁSessionǁ__init____mutmut_4": (
+        "-    self.page = None",
+        '+    self.page = ""',
+        "The page session is only read after open() assigns it.",
+    ),
+    "browser.xǁSessionǁread__mutmut_30": (
+        "-        if time.monotonic() > deadline:",
+        "+        if time.monotonic() >= deadline:",
+        "A continuous monotonic clock makes equality with the deadline a measure-zero event.",
     ),
 }
 
@@ -604,6 +591,7 @@ def mutation(service):
     equivalents = {
         ROOT / "backend/lambdas/api": EQUIVALENT_API_MUTATIONS,
         ROOT / "backend/agentcore/chat": EQUIVALENT_CHAT_MUTATIONS,
+        ROOT / "backend/lambdas/workbench": EQUIVALENT_WORKBENCH_MUTATIONS,
     }.get(path, {})
     unexpected = equivalent = 0
     for line in results.splitlines():

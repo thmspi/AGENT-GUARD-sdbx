@@ -6,9 +6,11 @@ Purpose:
 Responsibilities:
     - Exercise the actual JSON-RPC adapter and sequential Strands tool loop.
     - Assert that denied or malformed tool responses cannot reach later model calls.
+    - Verify the sandbox and browser results Gateway returns, their budgets and citations.
 """
 
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -89,23 +91,38 @@ def test_header_boundaries():
     )
 
 
+URL = "https://en.wikipedia.org/wiki/Solar_power"
+PAGE = {
+    "source_id": "web-" + hashlib.sha256(URL.encode()).hexdigest()[:12],
+    "url": URL,
+    "title": "Solar power",
+    "text": "Solar output fell.",
+    "links": ["https://en.wikipedia.org/wiki/Wind_power"],
+}
+RUN = {"stdout": "42\n", "stderr": "", "exit_code": 0}
+
+
 # Verify direct Gateway transport uses the exact caller token and fixed MCP operation.
 @pytest.mark.parametrize(
-    "name,args,value",
+    "name,args,value,target,timeout",
     [
         (
             "read_document",
             {"document_id": "doc-a"},
             {"document_id": "doc-a", "content": "Synthetic A"},
+            "demo",
+            5,
         ),
-        ("list_demo_catalog", {}, {"titles": ["Solar demonstration"]}),
+        ("list_demo_catalog", {}, {"titles": ["Solar demonstration"]}, "demo", 5),
+        ("browse_page", {"url": URL}, PAGE, "workbench", 45),
+        ("execute_python", {"code": "print(42)"}, RUN, "workbench", 45),
     ],
 )
-def test_gateway_call(transport, name, args, value):
+def test_gateway_call(transport, name, args, value, target, timeout):
     factory, conn, response, reply = transport
     reply(content(value))
-    assert json.loads(tools.gateway_call(TOKEN, name, args)) == value
-    factory.assert_called_once_with(HOST, timeout=5)
+    assert tools.gateway_call(TOKEN, name, args) == value
+    factory.assert_called_once_with(HOST, timeout=timeout)
     request = conn.request.call_args
     assert request.args == ("POST", "/mcp")
     assert request.kwargs["headers"] == {
@@ -117,7 +134,7 @@ def test_gateway_call(transport, name, args, value):
     body = json.loads(request.kwargs["body"])
     assert body["jsonrpc"] == "2.0"
     assert str(UUID(body["id"])) == body["id"]
-    assert body["params"] == {"name": f"demo___{name}", "arguments": args}
+    assert body["params"] == {"name": f"{target}___{name}", "arguments": args}
     assert body["method"] == "tools/call" and TOKEN not in str(body)
     response.close.assert_called_once()
     conn.close.assert_called_once()
@@ -204,10 +221,10 @@ def test_invalid_result(transport, result, extra):
 # Verify the fixed envelope bound applies before reading or parsing further data.
 def test_large_response(transport):
     _, _, response, _ = transport
-    response.read.return_value = b" " * 16385
+    response.read.return_value = b" " * 262145
     with pytest.raises(ValueError, match="^Gateway response too large$"):
         tools.gateway_call(TOKEN, "list_demo_catalog", {})
-    response.read.assert_called_once_with(16385)
+    response.read.assert_called_once_with(262145)
 
 
 # Verify denial or service/safety failure stops subsequent tool and model calls.
@@ -223,7 +240,7 @@ def test_large_response(transport):
 def test_failure_is_sticky(
     runtime_resources, monkeypatch, failure, decision, expected, caplog
 ):
-    call = Mock(return_value="Synthetic", side_effect=failure)
+    call = Mock(return_value={"titles": ["Synthetic"]}, side_effect=failure)
     monkeypatch.setattr(tools, "gateway_call", call)
     safety = Mock(return_value=decision)
     monkeypatch.setattr(tools, "check", safety)
@@ -239,7 +256,7 @@ def test_failure_is_sticky(
     assert event.cancel_tool == "Tool unavailable"
     call.assert_called_once_with(TOKEN, "list_demo_catalog", {})
     if failure is None:
-        safety.assert_called_once_with("Synthetic", "INPUT")
+        safety.assert_called_once_with('{"titles": ["Synthetic"]}', "INPUT")
     else:
         safety.assert_not_called()
     if isinstance(failure, tools.ToolDeniedError):
@@ -248,17 +265,25 @@ def test_failure_is_sticky(
         )
 
 
-# Verify the two-tool and three-model-call limits fail closed.
-def test_call_limits(runtime_resources, monkeypatch):
-    call = Mock(return_value="Synthetic")
+# Verify per-tool call budgets and the three-model-call limit fail closed.
+@pytest.mark.parametrize(
+    "name,args,limit",
+    [
+        ("list_demo_catalog", {}, 2),
+        ("browse_page", {"url": URL}, 3),
+        ("execute_python", {"code": "print(1)"}, 2),
+    ],
+)
+def test_call_limits(runtime_resources, monkeypatch, name, args, limit):
+    call = Mock(return_value={"titles": ["Synthetic"]})
     monkeypatch.setattr(tools, "gateway_call", call)
     monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
     invocation = tools.ProtectedTools(TOKEN)
-    for _ in range(2):
-        assert invocation.call("list_demo_catalog", {}) == "Synthetic"
+    for _ in range(limit):
+        assert invocation.call(name, args) == '{"titles": ["Synthetic"]}'
     with pytest.raises(ValueError, match="^Tool unavailable$"):
-        invocation.call("list_demo_catalog", {})
-    assert call.call_count == 2
+        invocation.call(name, args)
+    assert call.call_count == limit
     invocation = tools.ProtectedTools(TOKEN)
     for _ in range(3):
         invocation.before_model(None)
@@ -275,6 +300,11 @@ def test_call_limits(runtime_resources, monkeypatch):
         ("read_document", {}),
         ("read_document", {"document_id": "doc-a", "role": "reader"}),
         ("read_document", {"document_id": ["doc-a"]}),
+        ("browse_page", {}),
+        ("browse_page", {"url": ""}),
+        ("browse_page", {"url": 1}),
+        ("browse_page", {"url": "https://a.org/" + "x" * 2035}),
+        ("browse_page", {"url": URL, "depth": 2}),
     ],
 )
 def test_invalid_model_tool(name, arguments, caplog):
@@ -296,14 +326,123 @@ def test_foreign_tool_is_not_protected():
     assert invocation.failure is None
 
 
-# Record only successfully read documents as citable sources.
+# Accept page URLs at both length limits before dispatch; Cedar and the target check the rest.
+@pytest.mark.parametrize("url", ["h", "https://a.org/" + "x" * 2034])
+def test_valid_browse_request(url):
+    invocation = tools.ProtectedTools(TOKEN)
+    event = Mock(
+        tool_use={"name": "browse_page", "input": {"url": url}}, cancel_tool=False
+    )
+    invocation.before_tool(event)
+    assert event.cancel_tool is False and invocation.failure is None
+
+
+# Pass non-ASCII tool output to the safety check and the model verbatim.
+def test_unicode_passage(monkeypatch):
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(return_value={**RUN, "stdout": "Énergie"})
+    )
+    safety = Mock(return_value=Decision.ALLOWED)
+    monkeypatch.setattr(tools, "check", safety)
+    passage = tools.ProtectedTools(TOKEN).call("execute_python", {"code": "x"})
+    assert "Énergie" in passage and safety.call_args.args[0] == passage
+
+
+# Refuse empty or oversized code before it reaches the Gateway; accept the size limit.
+@pytest.mark.parametrize("code", ["", " ", None, "x" * 8001])
+def test_invalid_code(monkeypatch, code):
+    call = Mock(return_value=RUN)
+    monkeypatch.setattr(tools, "gateway_call", call)
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    with pytest.raises(ValueError, match="^Tool unavailable$"):
+        tools.ProtectedTools(TOKEN).call("execute_python", {"code": code})
+    call.assert_not_called()
+    tools.ProtectedTools(TOKEN).call("execute_python", {"code": "x" * 8000})
+    call.assert_called_once()
+
+
+# Record only documents and pages actually read as citable sources.
 def test_records_read_sources(monkeypatch):
-    monkeypatch.setattr(tools, "gateway_call", Mock(return_value="Synthetic"))
+    results = {
+        "list_demo_catalog": {"titles": ["A"]},
+        "read_document": {"document_id": "doc-a", "content": "A"},
+        "browse_page": PAGE,
+    }
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(side_effect=lambda _, name, a: results[name])
+    )
     monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
     invocation = tools.ProtectedTools(TOKEN)
     invocation.call("list_demo_catalog", {})
     invocation.call("read_document", {"document_id": "doc-a"})
-    assert invocation.sources == {"doc-a"}
+    invocation.call("browse_page", {"url": URL})
+    results["browse_page"] = {"url": "https://blocked.example/", "unavailable": True}
+    invocation.call("browse_page", {"url": "https://blocked.example/"})
+    assert invocation.sources == {"doc-a", PAGE["source_id"]}
+
+
+# Log denied free-text tool requests by name only, keeping code and URLs out of logs.
+@pytest.mark.parametrize(
+    "name,args", [("browse_page", {"url": URL}), ("execute_python", {"code": "x=1"})]
+)
+def test_denied_free_text_is_not_logged(monkeypatch, caplog, name, args):
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError())
+    )
+    with pytest.raises(tools.ToolDeniedError):
+        tools.ProtectedTools(TOKEN).call(name, args)
+    assert caplog.messages == [f"Gateway denied model tool request: {name} "]
+    assert str(next(iter(args.values()))) not in caplog.text
+
+
+# Accept only the exact sandbox and browser result shapes the workbench target returns.
+@pytest.mark.parametrize(
+    "name,args,value,valid",
+    [
+        ("execute_python", {"code": "x"}, RUN, True),
+        ("execute_python", {"code": "x"}, {**RUN, "stdout_truncated": True}, True),
+        ("execute_python", {"code": "x"}, {**RUN, "stderr_truncated": True}, True),
+        (
+            "execute_python",
+            {"code": "x"},
+            {**RUN, "stdout_truncated": True, "stderr_truncated": True},
+            True,
+        ),
+        ("execute_python", {"code": "x"}, {**RUN, "stdout_truncated": False}, False),
+        ("execute_python", {"code": "x"}, {**RUN, "role": "admin"}, False),
+        ("execute_python", {"code": "x"}, {**RUN, "exit_code": True}, False),
+        ("execute_python", {"code": "x"}, {**RUN, "exit_code": "0"}, False),
+        ("execute_python", {"code": "x"}, {**RUN, "stdout": 1}, False),
+        ("execute_python", {"code": "x"}, {**RUN, "stderr": None}, False),
+        ("execute_python", {"code": "x"}, {"stdout": "", "stderr": ""}, False),
+        ("execute_python", {"code": "x"}, [], False),
+        ("browse_page", {"url": URL}, PAGE, True),
+        ("browse_page", {"url": URL}, {**PAGE, "text_truncated": True}, True),
+        ("browse_page", {"url": URL}, {**PAGE, "text_truncated": False}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "source_id": "web-ffffffffffff"}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "extra": 1}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "title": None}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "text": 1}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "links": "x"}, False),
+        ("browse_page", {"url": URL}, {**PAGE, "links": [1]}, False),
+        (
+            "browse_page",
+            {"url": URL},
+            {k: v for k, v in PAGE.items() if k != "links"},
+            False,
+        ),
+        ("browse_page", {"url": URL}, {"url": URL, "unavailable": True}, True),
+        ("browse_page", {"url": URL}, {"url": URL, "unavailable": False}, False),
+        (
+            "browse_page",
+            {"url": URL},
+            {"url": "https://other.example/", "unavailable": True},
+            False,
+        ),
+    ],
+)
+def test_valid_result(name, args, value, valid):
+    assert tools.valid_result(name, args, value) is valid
 
 
 # Exercise real research delegation over HTTP, including deny-before-next-generation behavior.
@@ -326,7 +465,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     deadline = Mock(wraps=asyncio.timeout)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=deadline))
     gateway = Mock(
-        return_value='{"content":"Synthetic source"}',
+        return_value={"content": "Synthetic source"},
         side_effect=tools.ToolDeniedError() if denied else None,
     )
     monkeypatch.setattr(tools, "gateway_call", gateway)
@@ -426,7 +565,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
         (
             content({"document_id": "doc-b", "content": "B"}),
             {},
-            "Invalid document response",
+            "Invalid tool result",
         ),
     ],
 )
@@ -451,7 +590,7 @@ def test_error_messages(transport, result, extra, message):
 def test_invalid_catalogue(transport, value):
     _, _, _, reply = transport
     reply(content(value))
-    with pytest.raises(ValueError, match="^Invalid catalogue response$"):
+    with pytest.raises(ValueError, match="^Invalid tool result$"):
         tools.gateway_call(TOKEN, "list_demo_catalog", {})
 
 
@@ -466,10 +605,10 @@ def test_exact_gateway_envelope(transport):
         body = json.dumps(
             {"jsonrpc": "2.0", "id": request["id"], "result": result}
         ).encode()
-        return body + b" " * (16384 - len(body))
+        return body + b" " * (262144 - len(body))
 
     response.read.side_effect = read
-    assert tools.gateway_call(TOKEN, "list_demo_catalog", {}) == '{"titles": ["é"]}'
+    assert tools.gateway_call(TOKEN, "list_demo_catalog", {}) == {"titles": ["é"]}
 
 
 # Verify missing media type and incompatible content types fail closed.
@@ -483,7 +622,7 @@ def test_wrong_media_type(transport, media):
 
 # Constrain model-generated document identifiers to the same corpus enforced at execution.
 def test_document_schema_enum():
-    read, _ = tools.ProtectedTools(TOKEN).tools()
+    read, *_ = tools.ProtectedTools(TOKEN).tools()
     assert read.tool_spec["inputSchema"]["json"]["properties"]["document_id"][
         "enum"
     ] == ["doc-a", "doc-b"]

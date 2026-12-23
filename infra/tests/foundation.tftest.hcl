@@ -234,8 +234,8 @@ run "dev_security_boundaries" {
   # Limit configuration data access to this environment and profile, without deployment writes.
   assert {
     condition = (
-      toset(data.aws_iam_policy_document.chat_runtime.statement[13].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[13].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
@@ -273,17 +273,27 @@ run "dev_security_boundaries" {
     error_message = "The orchestrator prompt must name every enabled tool and its specialist."
   }
 
-  # Run analysis code only on a network-isolated interpreter without AWS credentials.
+  # Run analysis code only on a network-isolated interpreter that only the workbench target may drive.
   assert {
     condition = (
       one(aws_bedrockagentcore_code_interpreter.analysis.network_configuration).network_mode == "SANDBOX" &&
       aws_bedrockagentcore_code_interpreter.analysis.execution_role_arn == null &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[10].actions) == toset(["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[10].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"]) &&
-      local.chat_capabilities.resources.code_interpreter_id == "analysis-abcdefghij" &&
+      toset(data.aws_iam_policy_document.workbench.statement[0].actions) == toset(["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[0].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:code-interpreter-custom/analysis-abcdefghij"]) &&
+      aws_lambda_function.workbench.environment[0].variables.CODE_INTERPRETER_ID == "analysis-abcdefghij" &&
+      !contains(keys(local.chat_capabilities.resources), "code_interpreter_id") &&
       contains(local.chat_capabilities.tools, "execute_python")
     )
-    error_message = "Analysis code must run only in the isolated interpreter."
+    error_message = "Analysis code must run only in the isolated interpreter, through the workbench target."
+  }
+
+  # The Runtime reaches the sandbox and browser only through the Gateway, never directly.
+  assert {
+    condition = (
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : alltrue([for action in statement.actions : !can(regex("CodeInterpreter|Browser", action))])]) &&
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "s3:GetObject")])
+    )
+    error_message = "The Runtime must not drive the interpreter or browser outside Gateway policy."
   }
 
   # Limit research browsing to the reviewed domains through Chrome policy and session-only access.
@@ -297,13 +307,14 @@ run "dev_security_boundaries" {
       length(jsondecode(aws_s3_object.browser_policy.content).URLAllowlist) == length(local.browser_domains) + 1 &&
       jsondecode(aws_s3_object.browser_policy.content).DnsOverHttpsMode == "off" &&
       jsondecode(aws_s3_object.browser_policy.content).DownloadRestrictions == 3 &&
-      local.chat_capabilities.resources.browser_id == "research-abcdefghij" &&
+      aws_lambda_function.workbench.environment[0].variables.BROWSER_ID == "research-abcdefghij" &&
+      !contains(keys(local.chat_capabilities.resources), "browser_id") &&
       contains(local.chat_capabilities.tools, "browse_page") &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[11].actions) == toset(["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[11].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[12].resources) == toset(["arn:aws:s3:::agent-guard-dev-browser-policy-abc/policy/managed.json"])
+      toset(data.aws_iam_policy_document.workbench.statement[1].actions) == toset(["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream", "bedrock-agentcore:StopBrowserSession"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[1].resources) == toset(["arn:aws:bedrock-agentcore:eu-west-3:000000000000:browser-custom/research-abcdefghij"]) &&
+      toset(data.aws_iam_policy_document.workbench.statement[2].resources) == toset(["arn:aws:s3:::agent-guard-dev-browser-policy-abc/policy/managed.json"])
     )
-    error_message = "The research browser must use the reviewed Chrome policy and scoped Runtime access."
+    error_message = "The research browser must use the reviewed Chrome policy and scoped workbench access."
   }
 
   # Resolve only reviewed domains, fail closed and refuse every other name.
@@ -631,17 +642,19 @@ run "dev_security_boundaries" {
     error_message = "The original Cognito credential must be checked by the enforcing Gateway."
   }
 
-  # Gateway is the only application role granted invocation of the signed mock target.
+  # Gateway is the only application role granted invocation of the signed tool targets.
   assert {
     condition = (
-      aws_lambda_function.mock.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
-      aws_lambda_function.mock.runtime == "python3.14" &&
-      one(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == aws_lambda_function.mock.arn &&
+      alltrue([for function in [aws_lambda_function.mock, aws_lambda_function.workbench] : function.code_signing_config_arn == aws_lambda_code_signing_config.app.arn && function.runtime == "python3.14"]) &&
+      toset(data.aws_iam_policy_document.tools_gateway.statement[0].resources) == toset([aws_lambda_function.mock.arn, aws_lambda_function.workbench.arn]) &&
       toset(data.aws_iam_policy_document.tools_gateway.statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
       alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "lambda:InvokeFunction")]) &&
-      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"])
+      toset([for tool in aws_bedrockagentcore_gateway_target.mock.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["read_document", "list_demo_catalog"]) &&
+      aws_bedrockagentcore_gateway_target.workbench.name == "workbench" &&
+      aws_lambda_function.workbench.environment[0].variables.TOOL_TARGET_NAME == "workbench" &&
+      toset([for tool in aws_bedrockagentcore_gateway_target.workbench.target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name]) == toset(["execute_python", "browse_page"])
     )
-    error_message = "The Gateway must invoke only the signed synthetic Lambda with the two specified tools."
+    error_message = "The Gateway must invoke only the signed tool Lambdas with their specified tools."
   }
 
   # Give IAM policy changes time to propagate before Gateway creation.
@@ -689,6 +702,15 @@ run "dev_security_boundaries" {
       ]) &&
       one(one(aws_bedrockagentcore_policy.catalogue.definition).cedar).statement == templatefile("${path.module}/policies/list_demo_catalog.cedar.tftpl", {
         target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["evaluator"]))
+      }) &&
+      toset(keys(aws_bedrockagentcore_policy.execute_python)) == toset(["reader", "evaluator"]) &&
+      alltrue([for profile in ["reader", "evaluator"] :
+        one(one(aws_bedrockagentcore_policy.execute_python[profile].definition).cedar).statement == templatefile("${path.module}/policies/execute_python.cedar.tftpl", {
+          target_name = "workbench", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode([profile]))
+        })
+      ]) &&
+      one(one(aws_bedrockagentcore_policy.browse_page.definition).cedar).statement == templatefile("${path.module}/policies/browse_page.cedar.tftpl", {
+        target_name = "workbench", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["evaluator"]))
       })
     )
     error_message = "Cedar permissions must implement the specified reader/evaluator matrix."

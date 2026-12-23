@@ -17,7 +17,7 @@
     "schema_version": {
       "type": "integer",
       "enum": [
-        4
+        5
       ]
     },
     "model_profile": {
@@ -152,9 +152,7 @@
         "memory_id",
         "archive_memory_id",
         "long_term_memory_id",
-        "long_term_strategies",
-        "code_interpreter_id",
-        "browser_id"
+        "long_term_strategies"
       ],
       "properties": {
         "region": {
@@ -207,14 +205,6 @@
               "minLength": 1
             }
           }
-        },
-        "code_interpreter_id": {
-          "type": "string",
-          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}-[a-zA-Z0-9]{10}$"
-        },
-        "browser_id": {
-          "type": "string",
-          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}-[a-zA-Z0-9]{10}$"
         }
       }
     }

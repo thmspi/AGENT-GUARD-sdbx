@@ -10,7 +10,7 @@
  *   - Route browser traffic through a NAT gateway from private subnets, HTTPS only.
  *   - Resolve only allowlisted domains with Route 53 Resolver DNS Firewall, failing closed.
  *   - Mirror the allowlist in a Chrome enterprise policy and disable DNS-over-HTTPS.
- *   - Record VPC flow logs and DNS query logs, and expose the browser to the capability snapshot.
+ *   - Record VPC flow logs and DNS query logs; only the workbench target drives the browser.
  */
 
 ###############################

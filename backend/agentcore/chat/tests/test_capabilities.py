@@ -21,7 +21,7 @@ from botocore.exceptions import ReadTimeoutError
 import capabilities
 
 BASELINE = {
-    "schema_version": 4,
+    "schema_version": 5,
     "model_profile": "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile",
     "memory": "full",
     "tools": ["read_document", "list_demo_catalog"],
@@ -42,8 +42,6 @@ BASELINE = {
         "guardrail_version": "1",
         "tools_url": "https://demo-gateway.gateway.bedrock-agentcore.eu-west-3.amazonaws.com/mcp",
         "memory_id": "memory-id",
-        "code_interpreter_id": "analysis_sandbox-abcdefghij",
-        "browser_id": "research_browser-abcdefghij",
         "archive_memory_id": "archive",
         "long_term_memory_id": "long-term",
         "long_term_strategies": {
@@ -93,7 +91,7 @@ def reader(monkeypatch):
         *[
             {**BASELINE, key: value}
             for key, values in {
-                "schema_version": [True, 3, "4"],
+                "schema_version": [True, 4, "5"],
                 "model_profile": ["foreign", None],
                 "memory": [None, "other"],
                 "tools": [
@@ -129,17 +127,14 @@ def reader(monkeypatch):
             ]
         ],
         {**BASELINE, "prompts": {"orchestrator": BASELINE["prompts"]["orchestrator"]}},
-        *[
-            {
-                **BASELINE,
-                "resources": {**BASELINE["resources"], "code_interpreter_id": value},
-            }
-            for value in ["aws.codeinterpreter.v1", "sandbox", "1sandbox-abcdefghij"]
-        ],
-        *[
-            {**BASELINE, "resources": {**BASELINE["resources"], "browser_id": value}}
-            for value in ["aws.browser.v1", "browser"]
-        ],
+        # The sandbox and browser are reached only through the Gateway now.
+        {
+            **BASELINE,
+            "resources": {
+                **BASELINE["resources"],
+                "code_interpreter_id": "analysis_sandbox-abcdefghij",
+            },
+        },
         {**BASELINE, "prompts": {**BASELINE["prompts"], "judge": {}}},
     ],
 )

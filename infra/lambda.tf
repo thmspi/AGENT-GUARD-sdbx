@@ -16,8 +16,9 @@
 # Describe the deployed function runtime.
 locals {
   functions = {
-    api  = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 110 }
-    mock = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 5 }
+    api       = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 110 }
+    mock      = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 5 }
+    workbench = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 60 }
   }
 }
 
@@ -267,7 +268,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions          = { FunctionName = each.value[0] == "api" ? aws_lambda_function.app["api"].function_name : aws_lambda_function.mock.function_name }
+  dimensions          = { FunctionName = { api = aws_lambda_function.app["api"].function_name, mock = aws_lambda_function.mock.function_name, workbench = aws_lambda_function.workbench.function_name }[each.value[0]] }
 }
 
 

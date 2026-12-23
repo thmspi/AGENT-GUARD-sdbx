@@ -201,7 +201,7 @@ jobs:
           publish_plan() {
             printf '### Terraform plan\n\nEnvironment **%s** · Commit **%s**\n\n' "$TARGET" "$SHA"
             cat "$plan_dir/table"
-            printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Four isolated shards use eight dedicated synthetic accounts, send at most 21 chat requests in total, browse allowlisted public sites, run sandboxed code, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
+            printf '\nReview this plan, then choose **Review deployments** to approve apply and automatic live E2E acceptance. Four isolated shards use eight dedicated synthetic accounts, send at most 22 chat requests in total, browse allowlisted public sites, run sandboxed code, test cross-user denial, and delete their conversations and reset learned memory only on those accounts. Apply approval expires with the artifact after one day.\n'
           }
           publish_plan
           ci_summary "$(publish_plan)"

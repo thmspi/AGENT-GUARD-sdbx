@@ -1,15 +1,17 @@
-"""Authenticated synthetic MCP tools.
+"""Authenticated Gateway-governed MCP tools.
 
 Purpose:
-    Carry the original caller credential to the deployment-selected Gateway.
+    Carry the original caller credential to the deployment-selected Gateway, so
+    Cedar policy authorizes every document, browser and sandbox call per user.
 
 Responsibilities:
-    - Bind two fixed tool schemas to a fresh invocation outside model messages.
-    - Record the documents read so specialist citations can be verified.
-    - Enforce bounded, sequential tool calls and validate Gateway responses.
+    - Bind fixed tool schemas to a fresh invocation outside model messages.
+    - Record the documents and pages read so specialist citations can be verified.
+    - Enforce per-tool call bounds and validate Gateway responses.
     - Preserve policy denials and safety failures without exposing provider details.
 """
 
+import hashlib
 import http.client
 import json
 import logging
@@ -27,6 +29,17 @@ from capabilities import resource
 from safety import Decision, check
 
 LOGGER = logging.getLogger(__name__)
+# Gateway target, per-request call budget and transport timeout of each governed tool.
+TOOLS = {
+    "read_document": ("demo", "documents", 5),
+    "list_demo_catalog": ("demo", "documents", 5),
+    "browse_page": ("workbench", "browse_page", 45),
+    "execute_python": ("workbench", "execute_python", 45),
+}
+LIMITS = {"documents": 2, "browse_page": 3, "execute_python": 2}
+MAX_RESPONSE_BYTES = 262144
+MAX_CODE_CHARACTERS = 8000
+MAX_URL_CHARACTERS = 2048
 
 
 class ToolDeniedError(Exception):
@@ -49,7 +62,50 @@ def authorization(headers):
     return value.decode()
 
 
+def valid_result(name, arguments, value):
+    if not isinstance(value, dict):
+        return False
+    if name == "read_document":
+        return (
+            set(value) == {"document_id", "content"}
+            and value["document_id"] == arguments["document_id"]
+            and isinstance(value["content"], str)
+            and bool(value["content"].strip())
+        )
+    if name == "list_demo_catalog":
+        return (
+            set(value) == {"titles"}
+            and isinstance(value["titles"], list)
+            and all(
+                isinstance(title, str) and title.strip() for title in value["titles"]
+            )
+        )
+    if name == "execute_python":
+        flags = set(value) - {"stdout", "stderr", "exit_code"}
+        return (
+            {"stdout", "stderr", "exit_code"} <= set(value)
+            and flags <= {"stdout_truncated", "stderr_truncated"}
+            and all(value[flag] is True for flag in flags)
+            and isinstance(value["stdout"], str)
+            and isinstance(value["stderr"], str)
+            and type(value["exit_code"]) is int
+        )
+    if set(value) == {"url", "unavailable"}:
+        return value["url"] == arguments["url"] and value["unavailable"] is True
+    fields = {"source_id", "url", "title", "text", "links"}
+    return (
+        fields <= set(value) <= fields | {"text_truncated"}
+        and value.get("text_truncated", True) is True
+        and all(isinstance(value[key], str) for key in ("url", "title", "text"))
+        and value["source_id"]
+        == "web-" + hashlib.sha256(value["url"].encode()).hexdigest()[:12]
+        and isinstance(value["links"], list)
+        and all(isinstance(link, str) for link in value["links"])
+    )
+
+
 def gateway_call(credential, name, arguments):
+    target, _, timeout = TOOLS[name]
     url = urlsplit(resource("tools_url"))
     region = resource("region")
     if (
@@ -64,7 +120,7 @@ def gateway_call(credential, name, arguments):
     ):
         raise ValueError("Invalid Gateway configuration")
     request_id = str(uuid4())
-    conn = http.client.HTTPSConnection(url.netloc, timeout=5)
+    conn = http.client.HTTPSConnection(url.netloc, timeout=timeout)
     try:
         # AgentCore Gateway supports standalone MCP tools/call JSON-RPC requests.
         conn.request(
@@ -75,7 +131,7 @@ def gateway_call(credential, name, arguments):
                     "jsonrpc": "2.0",
                     "id": request_id,
                     "method": "tools/call",
-                    "params": {"name": f"demo___{name}", "arguments": arguments},
+                    "params": {"name": f"{target}___{name}", "arguments": arguments},
                 }
             ).encode(),
             headers={
@@ -91,8 +147,8 @@ def gateway_call(credential, name, arguments):
                 != "application/json"
             ):
                 raise ValueError("Gateway response failed")
-            body = response.read(16385)
-            if len(body) > 16384:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
                 raise ValueError("Gateway response too large")
             envelope = json.loads(body)
     finally:
@@ -125,34 +181,18 @@ def gateway_call(credential, name, arguments):
     if failed is not False:
         raise ValueError("Tool execution failed")
     value = json.loads(passage)
-    if name == "read_document":
-        if (
-            not isinstance(value, dict)
-            or set(value) != {"document_id", "content"}
-            or value["document_id"] != arguments["document_id"]
-            or not isinstance(value["content"], str)
-            or not value["content"].strip()
-        ):
-            raise ValueError("Invalid document response")
-    elif (
-        not isinstance(value, dict)
-        or set(value) != {"titles"}
-        or not isinstance(value["titles"], list)
-        or not all(
-            isinstance(title, str) and title.strip() for title in value["titles"]
-        )
-    ):
-        raise ValueError("Invalid catalogue response")
-    return json.dumps(value, ensure_ascii=False)
+    if not valid_result(name, arguments, value):
+        raise ValueError("Invalid tool result")
+    return value
 
 
 class ProtectedTools:
     def __init__(self, credential):
         self.credential = credential
         self.failure = None
-        self.calls = 0
+        self.calls = dict.fromkeys(LIMITS, 0)
         self.model_calls = 0
-        # Document IDs this request read successfully; research may cite only these.
+        # Document IDs and page source IDs this request read; research may cite only these.
         self.sources = set()
 
     def register_hooks(self, registry):
@@ -169,7 +209,7 @@ class ProtectedTools:
     def before_tool(self, event):
         name = event.tool_use["name"]
         arguments = event.tool_use["input"]
-        if name not in ("list_demo_catalog", "read_document"):
+        if name not in ("list_demo_catalog", "read_document", "browse_page"):
             # Other agents' tools and structured output are bounded by their RoleGuard.
             return
         if self.failure is not None:
@@ -182,6 +222,13 @@ class ProtectedTools:
                 and set(arguments) == {"document_id"}
                 and arguments["document_id"] in ("doc-a", "doc-b")
             )
+            or (
+                name == "browse_page"
+                and isinstance(arguments, dict)
+                and set(arguments) == {"url"}
+                and isinstance(arguments["url"], str)
+                and 0 < len(arguments["url"]) <= MAX_URL_CHARACTERS
+            )
         ):
             LOGGER.warning("Rejected invalid model tool request")
             self.failure = ToolDeniedError()
@@ -191,10 +238,19 @@ class ProtectedTools:
         if self.failure is not None:
             raise self.failure
         try:
-            if self.calls >= 2:
+            budget = TOOLS[name][1]
+            if self.calls[budget] >= LIMITS[budget] or (
+                name == "execute_python"
+                and not (
+                    isinstance(arguments["code"], str)
+                    and arguments["code"].strip()
+                    and len(arguments["code"]) <= MAX_CODE_CHARACTERS
+                )
+            ):
                 raise ValueError
-            self.calls += 1
-            passage = gateway_call(self.credential, name, arguments)
+            self.calls[budget] += 1
+            value = gateway_call(self.credential, name, arguments)
+            passage = json.dumps(value, ensure_ascii=False)
             decision = check(passage, "INPUT")
             if decision == Decision.BLOCKED:
                 raise ToolSafetyError
@@ -202,12 +258,13 @@ class ProtectedTools:
                 raise ValueError
             if name == "read_document":
                 self.sources.add(arguments["document_id"])
+            elif name == "browse_page" and "source_id" in value:
+                self.sources.add(value["source_id"])
             return passage
         except ToolDeniedError:
-            # Arguments were validated against the fixed tool schema before the call.
-            LOGGER.warning(
-                "Gateway denied model tool request: %s %s", name, json.dumps(arguments)
-            )
+            # Document arguments come from a fixed schema; code and URLs are free text.
+            detail = json.dumps(arguments) if TOOLS[name][0] == "demo" else ""
+            LOGGER.warning("Gateway denied model tool request: %s %s", name, detail)
             self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()
@@ -236,4 +293,14 @@ class ProtectedTools:
             """List the titles of the authorized synthetic catalogue."""
             return await run_in_threadpool(self.call, "list_demo_catalog", {})
 
-        return [read_document, list_demo_catalog]
+        @tool
+        async def browse_page(url: str) -> str:
+            """Open one public HTTPS page and return its source_id, final url, title, text and links. Only Wikipedia, dictionaries, known news media and technical documentation sites are reachable; other pages return unavailable."""
+            return await run_in_threadpool(self.call, "browse_page", {"url": url})
+
+        @tool
+        async def execute_python(code: str) -> str:
+            """Run self-contained Python in a network-isolated sandbox and return stdout, stderr and the exit code. Embed every input value in the code."""
+            return await run_in_threadpool(self.call, "execute_python", {"code": code})
+
+        return [read_document, list_demo_catalog, browse_page, execute_python]

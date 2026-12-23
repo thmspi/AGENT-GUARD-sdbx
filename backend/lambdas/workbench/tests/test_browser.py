@@ -1,23 +1,20 @@
-"""Controlled browser regressions.
+"""Controlled browser target regressions.
 
 Purpose:
     Verify bounded browsing of public pages without AWS or a real browser.
 
 Responsibilities:
-    - Verify session lifecycle, signed stream connection and CDP command handling.
+    - Verify one session per call, signed stream connection and CDP command handling.
     - Verify URL, redirect, link and size limits, blocked-domain results and fail-closed errors.
 """
 
-import asyncio
 import hashlib
 import json
 from unittest.mock import Mock
 
 import pytest
 
-import web_browser
-from protected_tools import ToolSafetyError
-from safety import Decision
+import browser as web_browser
 
 URL = "https://en.wikipedia.org/wiki/Solar_power"
 ENDPOINT = "wss://bedrock-agentcore.eu-west-3.amazonaws.com/browser-streams/b/sessions/s1/automation"
@@ -112,16 +109,13 @@ def service(monkeypatch):
     monkeypatch.setattr(web_browser.time, "sleep", Mock())
     # Keep a mutated readiness loop from stalling the suite.
     monkeypatch.setattr(web_browser, "COMMAND_SECONDS", 0.5)
-    check = Mock(return_value=Decision.ALLOWED)
-    monkeypatch.setattr(web_browser, "check", check)
-    return fake, factory, connect, stream, check
+    return fake, factory, connect, stream
 
 
-# Open one signed session on the configured browser and return bounded public content.
+# Open one signed session on the configured browser, return bounded content and stop it.
 def test_visit(service):
-    fake, factory, connect, stream, check = service
-    browser = web_browser.WebBrowser()
-    value = json.loads(browser.visit(URL))
+    fake, factory, connect, stream = service
+    value = web_browser.visit(URL)
     assert value == {
         "source_id": source(URL),
         "url": URL,
@@ -133,8 +127,6 @@ def test_visit(service):
             "https://www.bbc.com/news",
         ],
     }
-    assert browser.sources == {source(URL)}
-    check.assert_called_once_with(json.dumps(value), "INPUT")
     assert factory.call_args.args == ("bedrock-agentcore",)
     assert factory.call_args.kwargs["region_name"] == "eu-west-3"
     config = factory.call_args.kwargs["config"]
@@ -142,7 +134,7 @@ def test_visit(service):
     assert config.retries == {"total_max_attempts": 1}
     start = fake.start_browser_session.call_args.kwargs
     assert start["browserIdentifier"] == "research_browser-abcdefghij"
-    assert start["sessionTimeoutSeconds"] == 120
+    assert start["sessionTimeoutSeconds"] == 60
     assert start["name"].startswith("research-") and len(start["name"]) == 21
     assert connect.call_args.args == (ENDPOINT,)
     options = connect.call_args.kwargs
@@ -179,38 +171,27 @@ def test_visit(service):
     web_browser.time.sleep.assert_called_once_with(0.2)
     request = web_browser.AWSRequest.call_args
     assert request.kwargs == {"method": "GET", "url": ENDPOINT.replace("wss", "https")}
-
-
-# Reuse the session across visits, create a page target when none exists and stop on close.
-def test_session_reuse_and_close(service):
-    fake, _, connect, stream, _ = service
-    stream.targets = [{"type": "worker", "targetId": "w1"}]
-    browser = web_browser.WebBrowser()
-    browser.visit(URL)
-    other = "https://www.merriam-webster.com/dictionary/solar"
-    stream.page = page(other)
-    browser.visit(other)
-    assert stream.sent[1]["params"] == {"url": "about:blank"}
-    assert stream.sent[2]["params"] == {"targetId": "created", "flatten": True}
-    connect.assert_called_once()
-    fake.start_browser_session.assert_called_once()
-    assert browser.sources == {source(URL), source(other)}
-    browser.close()
-    browser.close()
     fake.stop_browser_session.assert_called_once_with(
         browserIdentifier="research_browser-abcdefghij", sessionId="s1"
     )
     assert stream.closed
 
 
+# Create a page target when the session has none.
+def test_creates_page_target(service):
+    _, _, _, stream = service
+    stream.targets = [{"type": "worker", "targetId": "w1"}]
+    web_browser.visit(URL)
+    assert stream.sent[1]["params"] == {"url": "about:blank"}
+    assert stream.sent[2]["params"] == {"targetId": "created", "flatten": True}
+
+
 # Keep cleanup going when stopping or disconnecting fails, without exposing details.
 def test_close_failures(service, caplog):
-    fake, _, _, stream, _ = service
-    browser = web_browser.WebBrowser()
-    browser.visit(URL)
+    fake, _, _, stream = service
     fake.stop_browser_session.side_effect = RuntimeError("Private")
     stream.close = Mock(side_effect=OSError("Private"))
-    browser.close()
+    web_browser.visit(URL)
     stream.close.assert_called_once_with()
     assert caplog.messages[-2:] == [
         "Browser session stop failed: RuntimeError",
@@ -218,7 +199,7 @@ def test_close_failures(service, caplog):
     ]
     assert "Private" not in caplog.text
     caplog.clear()
-    web_browser.WebBrowser().close()
+    web_browser.Session().close()
     assert caplog.messages == []
 
 
@@ -241,53 +222,44 @@ def test_close_failures(service, caplog):
     ],
 )
 def test_rejects_urls(service, url):
-    fake, _, _, _, _ = service
-    browser = web_browser.WebBrowser()
+    fake, _, _, _ = service
     with pytest.raises(ValueError):
-        browser.visit(url)
+        web_browser.visit(url)
     fake.start_browser_session.assert_not_called()
-    with pytest.raises(ValueError):
-        browser.visit(URL)
 
 
-# Accept the longest allowed URL and stop after the visit limit.
+# Accept the longest allowed URL.
 def test_visit_bounds(service):
-    _, _, _, stream, _ = service
+    _, _, _, stream = service
     longest = "https://en.wikipedia.org/" + "x" * 2023
     assert len(longest) == 2048
     stream.page = page(longest)
-    browser = web_browser.WebBrowser()
-    for _ in range(3):
-        browser.visit(longest)
-    with pytest.raises(ValueError):
-        browser.visit(longest)
+    assert web_browser.visit(longest)["url"] == longest
 
 
 # Report a domain blocked by DNS Firewall or Chrome policy as unavailable, not as a failure.
 def test_blocked_domain(service):
-    _, _, _, stream, check = service
+    fake, _, _, stream = service
     stream.navigate = {"errorText": "net::ERR_NAME_NOT_RESOLVED"}
-    browser = web_browser.WebBrowser()
     blocked = "https://www.example-games.com/"
-    assert json.loads(browser.visit(blocked)) == {"url": blocked, "unavailable": True}
-    assert browser.failure is None and browser.sources == set()
-    check.assert_not_called()
+    assert web_browser.visit(blocked) == {"url": blocked, "unavailable": True}
+    fake.stop_browser_session.assert_called_once()
 
 
 # Truncate long text and link lists and mark truncated text.
 def test_truncation(service):
-    _, _, _, stream, _ = service
+    _, _, _, stream = service
     stream.page = page(
         title="t" * 300,
         text="a" * 8001,
         links=[f"https://en.wikipedia.org/wiki/P{i}" for i in range(25)],
     )
-    value = json.loads(web_browser.WebBrowser().visit(URL))
+    value = web_browser.visit(URL)
     assert value["title"] == "t" * 200
     assert value["text"] == "a" * 8000 and value["text_truncated"] is True
     assert value["links"] == [f"https://en.wikipedia.org/wiki/P{i}" for i in range(20)]
     stream.page = page(text="a" * 8000)
-    assert "text_truncated" not in json.loads(web_browser.WebBrowser().visit(URL))
+    assert "text_truncated" not in web_browser.visit(URL)
 
 
 # Fail closed on redirects to unsafe URLs, malformed pages and load timeouts.
@@ -301,27 +273,21 @@ def test_truncation(service):
         lambda s: setattr(s, "ready", ["loading"]),
     ],
 )
-def test_page_failures(service, setup, caplog, monkeypatch):
-    _, _, _, stream, check = service
+def test_page_failures(service, setup, monkeypatch):
+    fake, _, _, stream = service
     monkeypatch.setattr(web_browser, "COMMAND_SECONDS", 10)
     clock = iter(range(1000))
     monkeypatch.setattr(web_browser.time, "monotonic", lambda: next(clock))
     setup(stream)
-    browser = web_browser.WebBrowser()
-    with pytest.raises(ValueError):
-        browser.visit(URL)
-    check.assert_not_called()
-    assert browser.sources == set()
-    assert caplog.messages[-1] in {
-        "Browsing failed: ValueError",
-        "Browsing failed: TimeoutError",
-    }
+    with pytest.raises((ValueError, TimeoutError)):
+        web_browser.visit(URL)
+    fake.stop_browser_session.assert_called_once()
 
 
 # Fail closed on CDP errors, script exceptions and unexpected stream endpoints.
 @pytest.mark.parametrize("case", ["error", "exception", "scheme"])
-def test_protocol_failures(service, case, caplog):
-    fake, _, connect, stream, _ = service
+def test_protocol_failures(service, case):
+    fake, _, connect, stream = service
     send = stream.send
 
     def failing(text):
@@ -340,44 +306,20 @@ def test_protocol_failures(service, case, caplog):
         fake.start_browser_session.return_value["streams"]["automationStream"][
             "streamEndpoint"
         ] = "https://example.com/automation"
-    browser = web_browser.WebBrowser()
     with pytest.raises(ValueError):
-        browser.visit(URL)
-    assert caplog.messages[-1] in {"Browsing failed: ValueError"}
-    assert "Private" not in caplog.text
+        web_browser.visit(URL)
+    fake.stop_browser_session.assert_called_once()
     if case == "scheme":
         connect.assert_not_called()
-        browser.close()
-        fake.stop_browser_session.assert_called_once()
-
-
-# Block unsafe page content and treat an unavailable safety check as a failure.
-@pytest.mark.parametrize(
-    "decision,error",
-    [(Decision.BLOCKED, ToolSafetyError), (Decision.SERVICE_ERROR, ValueError)],
-)
-def test_output_safety(service, decision, error):
-    _, _, _, _, check = service
-    check.return_value = decision
-    browser = web_browser.WebBrowser()
-    with pytest.raises(error):
-        browser.visit(URL)
-    assert type(browser.failure) is error
-    assert browser.sources == set()
-    with pytest.raises(error):
-        browser.visit(URL)
 
 
 # Preserve non-ASCII page text verbatim.
 def test_unicode(service):
-    _, _, _, stream, check = service
+    _, _, _, stream = service
     stream.page = page(text="Énergie")
-    text = web_browser.WebBrowser().visit(URL)
-    assert "Énergie" in text and check.call_args.args[0] == text
+    assert web_browser.visit(URL)["text"] == "Énergie"
 
 
-# Expose one browsing tool through the bounded adapter.
-def test_tool(service):
-    (browse,) = web_browser.WebBrowser().tools()
-    assert browse.tool_name == "browse_page"
-    assert json.loads(asyncio.run(browse(URL)))["source_id"] == source(URL)
+# Derive the citation ID from the final URL.
+def test_source_id():
+    assert web_browser.source_id(URL) == source(URL)

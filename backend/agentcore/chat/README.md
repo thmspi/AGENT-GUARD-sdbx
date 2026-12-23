@@ -311,7 +311,7 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 
 | Field | Allowed values / behavior |
 | --- | --- |
-| `schema_version` | `4` |
+| `schema_version` | `5` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
 | `tools` | Any unique subset of `read_document`, `list_demo_catalog`, `browse_page` (research) and `execute_python` (analysis) |
@@ -319,7 +319,7 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
 | `timeout_seconds` | Integer 1–90 for the agent generation stage |
-| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs, extraction strategy IDs, and the custom code interpreter and browser IDs (the public `aws.codeinterpreter.v1` and `aws.browser.v1` are refused) |
+| `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs and extraction strategy IDs |
 
 Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,
 `APPCONFIG_PROFILE_ID`, bootstrap `AWS_REGION`) and the Strands telemetry setting
@@ -337,7 +337,7 @@ permissions. Provider and tool implementations must exist before adding them to
 the schema. Bedrock remains the only safety adapter; the schema does not create
 new executable adapters. The schema's required fields remain the Runtime contract.
 
-Schema 4 adds `execute_python`, `browse_page` and the required `code_interpreter_id` and `browser_id`; schema 3
+Schema 5 removes `code_interpreter_id` and `browser_id`, because the sandbox and browser are now Gateway tools; schema 4 added `execute_python` and `browse_page`; schema 3
 added the per-role `prompts` selection. Older schemas are refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
 resource snapshot. Deploy the matching container and hosted configuration together;
 old configuration or artifacts are not compatible. Review a new runner plan for
@@ -471,8 +471,24 @@ and recalled memories. It has two delegation tools and no data tools:
 | Role | Tools | Result |
 | --- | --- | --- |
 | Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
-| Research | Snapshot Gateway tools (Gateway/Cedar still decide per user) and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Research | `read_document`, `list_demo_catalog` and `browse_page` when enabled | `ResearchResult`: findings, cited `sources`, `unavailable` |
 | Analysis | `execute_python` when enabled | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+
+Every data tool is a Gateway tool: `src/protected_tools.py` sends each call with
+the caller's Cognito token, and Cedar decides per user before any target runs.
+
+| Tool | Gateway target | Reader | Evaluator |
+| --- | --- | --- | --- |
+| `read_document` | `demo` | `doc-a` only | `doc-b` only |
+| `list_demo_catalog` | `demo` | deny | allow |
+| `execute_python` | `workbench` | allow | allow |
+| `browse_page` | `workbench` | deny | allow, HTTPS URLs only |
+
+The sandbox has no network or data access, so both profiles may run code. A
+browser can carry data out in a URL, even on an allowlisted site, so only
+evaluators may browse. A denial stops the request with `tool_denied`. Denials of
+the document tools log their fixed-schema arguments; denials of `execute_python`
+and `browse_page` log only the tool name, because code and URLs are free text.
 
 All roles use Claude Sonnet 4.6 through the EU application inference profile set by
 `local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
@@ -506,26 +522,32 @@ still owns span correlation and per-call usage attribution.
 
 ### Analysis code sandbox (X02)
 
-`src/code_sandbox.py` gives the analysis specialist `execute_python`. Terraform
-creates a custom AgentCore Code Interpreter in `SANDBOX` network mode with no
-execution role, so code has no network path and no AWS credentials. Runtime may
-only start, invoke and stop sessions on that interpreter.
+The `workbench` Gateway target (`backend/lambdas/workbench`, `infra/workbench.tf`)
+serves `execute_python` to the analysis specialist. Terraform creates a custom
+AgentCore Code Interpreter in `SANDBOX` network mode with no execution role, so
+code has no network path and no AWS credentials. Only the signed workbench
+Lambda may start, invoke and stop sessions on that interpreter; the Runtime role
+has no interpreter permissions.
 
-Each request lazily starts at most one session with a 60-second timeout and closes it
-when orchestration ends, including on failure. A request may run at most two
-executions of up to 8,000 characters. The adapter returns `stdout`, `stderr` and
-`exit_code`, truncating each stream at 8,000 characters and marking the truncation.
-Output passes the input safety check before the model sees it. Failing user code
-is returned as a result; a malformed response, service error, safety block or
-outage stops the request. The sandbox receives only values the model embeds in
-the code, so it adds no data access beyond the request's authorized evidence.
+Each call starts one session with a 60-second timeout and stops it afterwards,
+including on failure. A request may run at most two executions of up to 8,000
+characters; the Runtime checks the size and the target checks it again. The
+target returns `stdout`, `stderr` and `exit_code`, truncating each stream at
+8,000 characters and marking the truncation. The Runtime validates that exact
+shape, and the output passes the input safety check before the model sees it.
+Failing user code is returned as a result; a malformed response, service error,
+denial, safety block or outage stops the request. The sandbox receives only
+values the model embeds in the code, so it adds no data access beyond the
+request's authorized evidence.
 
 Text output only. Returning charts to the UI needs a typed stream contract (C08) and is not implemented.
 
 ### Research browser (X01)
 
-`src/web_browser.py` gives the research specialist `browse_page(url)` on a custom
-AgentCore Browser in `VPC` mode with no execution role. Reachable sites are the
+The `workbench` Gateway target serves `browse_page(url)` to the research
+specialist, for evaluators only, on a custom AgentCore Browser in `VPC` mode with
+no execution role. Only the workbench Lambda may start, drive and stop its
+sessions. Reachable sites are the
 reviewed groups in `infra/browser/allowed-domains.json`: Wikipedia, dictionaries,
 known news media and technical documentation, each including subdomains.
 
@@ -536,15 +558,17 @@ known news media and technical documentation, each including subdomains.
 - A managed Chrome enterprise policy repeats the allowlist (`URLBlocklist: *`),
   turns off DNS-over-HTTPS and the built-in DNS client, and blocks downloads and
   password or autofill storage.
-- Runtime accepts only HTTPS URLs on a named host, with no IP literal, port or
-  credentials, before navigation and again after redirects. A blocked or
+- Cedar permits only `https://` URLs. The target then accepts only HTTPS URLs on
+  a named host, with no IP literal, port or credentials, before navigation and
+  again after redirects. A blocked or
   unresolvable site returns `{"url": ..., "unavailable": true}` so research can
   report it; other failures stop the request.
-- Each request starts at most one 120-second session lazily, visits at most 3
-  pages and always stops the session. Each page returns a `source_id`
+- A request visits at most 3 pages. Each visit starts its own 60-second session
+  and always stops it. Each page returns a `source_id`
   (`web-` plus 12 hex characters of the final URL's SHA-256), final URL, title,
-  up to 8,000 characters of rendered text and up to 20 HTTPS links. The result
-  passes the input safety check before the model sees it.
+  up to 8,000 characters of rendered text and up to 20 HTTPS links. The Runtime
+  checks the shape and that `source_id` matches the final URL, then runs the
+  input safety check before the model sees the page.
 - VPC flow logs and Resolver query logs go to KMS-encrypted log groups with
   365-day retention.
 

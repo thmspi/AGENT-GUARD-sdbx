@@ -7,7 +7,7 @@
  *
  * Responsibilities:
  *   - Run code without network access or an execution role, so the sandbox holds no AWS credentials.
- *   - Expose the interpreter identifier to the AppConfig capability snapshot.
+ *   - Leave session control to the Gateway-governed workbench target.
  */
 
 ###############################

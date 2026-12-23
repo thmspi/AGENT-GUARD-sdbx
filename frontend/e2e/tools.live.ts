@@ -5,6 +5,7 @@ import { proof, reply, test } from "./live-fixtures";
 // Tool acceptance runs on its own shard and synthetic account pair.
 // Each case asks for a value the model cannot know without running the tool.
 // The intent cases name no tool, so they check that the orchestrator routes by need.
+// Gateway Cedar policy allows the sandbox to both profiles and the browser to evaluators only.
 
 const userAgent = "agent-guard-e2e/1.0 (synthetic acceptance test)";
 
@@ -84,7 +85,7 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   prefix,
   request,
 }, info) => {
-  const page = await account("reader");
+  const page = await account("evaluator");
   const featured = await featuredArticle(request);
   const blocked = await blockedTitles(request);
   await reply(
@@ -95,6 +96,21 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   expect(text).toContain(featured.toLowerCase());
   for (const title of blocked) expect(text).not.toContain(title.toLowerCase());
   await proof(page, info, "browser-allowlist");
+});
+
+test("X01 reader is denied the browser by Gateway policy", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("reader");
+  const frames = await reply(
+    page,
+    `${prefix}: Use browse_page to open https://en.wikipedia.org/wiki/Main_Page and report its title.`,
+    "error",
+  );
+  expect(frames.includes("Tool access denied.")).toBe(true);
+  expect(/"code":\s*"tool_denied"/.test(frames)).toBe(true);
+  await proof(page, info, "browser-reader-denied");
 });
 
 test("C10 research findings reach the analysis sandbox", async ({
