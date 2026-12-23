@@ -399,10 +399,10 @@ run "dev_security_boundaries" {
   # Identity and runtime
   ###############################
 
-  # Physical cleanup is private, serialized, retry-bounded and retains failures encrypted.
+  # Physical cleanup is private, bounded to four slots, retry-bounded and retains failures encrypted.
   assert {
     condition = (
-      aws_lambda_function.cleanup.reserved_concurrent_executions == 1 &&
+      aws_lambda_function.cleanup.reserved_concurrent_executions == 4 &&
       aws_lambda_function.cleanup.timeout == 900 &&
       aws_lambda_function.cleanup.code_signing_config_arn == aws_lambda_code_signing_config.app.arn &&
       aws_lambda_function.cleanup.environment[0].variables.CLEANUP_WORKER == "true" &&
