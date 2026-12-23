@@ -7,6 +7,7 @@
     "model_profile",
     "memory",
     "tools",
+    "prompts",
     "safety_provider",
     "max_tokens",
     "timeout_seconds",
@@ -16,7 +17,7 @@
     "schema_version": {
       "type": "integer",
       "enum": [
-        2
+        3
       ]
     },
     "model_profile": {
@@ -40,6 +41,86 @@
           "read_document",
           "list_demo_catalog"
         ]
+      }
+    },
+    "prompts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "orchestrator",
+        "research",
+        "analysis"
+      ],
+      "properties": {
+        "orchestrator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arn",
+            "version",
+            "variant"
+          ],
+          "properties": {
+            "arn": {
+              "type": "string",
+              "pattern": "^arn:(aws|aws-cn|aws-us-gov):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:prompt/[0-9a-zA-Z]{10}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,4}$"
+            },
+            "variant": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$"
+            }
+          }
+        },
+        "research": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arn",
+            "version",
+            "variant"
+          ],
+          "properties": {
+            "arn": {
+              "type": "string",
+              "pattern": "^arn:(aws|aws-cn|aws-us-gov):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:prompt/[0-9a-zA-Z]{10}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,4}$"
+            },
+            "variant": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$"
+            }
+          }
+        },
+        "analysis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arn",
+            "version",
+            "variant"
+          ],
+          "properties": {
+            "arn": {
+              "type": "string",
+              "pattern": "^arn:(aws|aws-cn|aws-us-gov):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:prompt/[0-9a-zA-Z]{10}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,4}$"
+            },
+            "variant": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$"
+            }
+          }
+        }
       }
     },
     "safety_provider": {

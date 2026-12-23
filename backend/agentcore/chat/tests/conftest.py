@@ -5,6 +5,7 @@ Purpose:
 
 Responsibilities:
     - Supply the currently deployed capability baseline to HTTP tests.
+    - Supply resolved synthetic role prompts without Bedrock Prompt Management.
     - Leave the configuration reader available for isolated protocol tests.
 """
 
@@ -15,6 +16,7 @@ import pytest
 
 import main
 from capabilities import Capabilities, active_configuration
+from prompts import ROLES, ResolvedPrompt
 
 
 # Provide synthetic resources for direct adapter tests and HTTP snapshots.
@@ -43,6 +45,18 @@ def configured_capabilities(monkeypatch, runtime_resources):
             "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile",
             "full",
             ("read_document", "list_demo_catalog"),
+            MappingProxyType(
+                {
+                    role: MappingProxyType(
+                        {
+                            "arn": f"arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT{index:04d}",
+                            "version": "1",
+                            "variant": "default",
+                        }
+                    )
+                    for index, role in enumerate(ROLES)
+                }
+            ),
             2048,
             40,
             MappingProxyType(runtime_resources),
@@ -52,3 +66,23 @@ def configured_capabilities(monkeypatch, runtime_resources):
     token = active_configuration.set(snapshot.return_value)
     yield snapshot
     active_configuration.reset(token)
+
+
+# Resolve every role to a fixed synthetic published prompt without AWS access.
+@pytest.fixture(autouse=True)
+def resolved_prompts(monkeypatch):
+    prompts = MappingProxyType(
+        {
+            role: ResolvedPrompt(
+                role,
+                "default",
+                "1",
+                f"Synthetic {role} prompt"
+                + (" with tools {{tools}}" if role != "orchestrator" else ""),
+            )
+            for role in ROLES
+        }
+    )
+    resolve = Mock(return_value=prompts)
+    monkeypatch.setattr(main, "resolve", resolve)
+    return resolve

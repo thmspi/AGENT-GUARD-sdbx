@@ -10,8 +10,9 @@ Deployment and the real UI round trip still require cloud verification.
 An invocation accepts only `{"prompt":"Synthetic question"}` and returns
 `{"reply":"Checked answer"}`. Prompts have the API's 48 KiB UTF-8 limit, request
 bodies are limited to 300,000 bytes, and replies are limited to 200 KiB.
-Configuration and actor overrides are rejected. Each invocation gets a new agent;
-no conversation history is shared or persisted. Automatic context tools, tool
+Configuration and actor overrides are rejected. Each invocation gets a new
+orchestrator and new specialists (see [Multi-agent orchestration](#multi-agent-orchestration));
+no agent state is shared between invocations. Automatic context tools, tool
 directory loading, callback printing, and agent-level retries are disabled.
 Model output is buffered until its output safety check succeeds.
 
@@ -159,9 +160,8 @@ Authentication reference: [AgentCore inbound authorization](https://docs.aws.ama
 
 ## Protected synthetic tools
 
-The current Strands agent exposes two fixed tools via AgentCore Gateway. C10 will
-move these research tools to the research specialist and enforce the role-specific
-allowlist. The Gateway independently validates the caller's Cognito ID token and
+The research specialist exposes two fixed tools via AgentCore Gateway; the
+orchestrator and analysis specialist have no Gateway tools. The Gateway independently validates the caller's Cognito ID token and
 uses the attached Cedar engine in `ENFORCE` mode. Its service role invokes a signed
 Lambda target named `demo`; neither the Runtime nor API role can invoke that target.
 The Lambda uses Gateway's tool-name metadata and validates the exact argument map.
@@ -185,7 +185,7 @@ token lifetime is 15 minutes. No role claim in a prompt or tool argument grants
 permission. The adapter only accepts the configured HTTPS Gateway host, checks
 the JSON-RPC response and document source ID, and applies input safety to the
 returned content before another model call. Invocations allow at most two
-sequential tool calls, three model calls and a 40-second agent invocation window.
+sequential tool calls and a 40-second window for the whole orchestration.
 A policy denial terminates the agent request with `tool_denied`; the API emits a
 sanitized error event when that Runtime response is received. Service failures
 and safety blocks remain distinct at Runtime.
@@ -309,10 +309,11 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 
 | Field | Allowed values / behavior |
 | --- | --- |
-| `schema_version` | `2` |
+| `schema_version` | `3` |
 | `model_profile` | Bedrock inference-profile ARN; IAM still restricts allowed models |
 | `memory` | `off`, `short`, `full` |
-| `tools` | Any unique subset of `read_document`, `list_demo_catalog` |
+| `tools` | Research specialist allowlist: any unique subset of `read_document`, `list_demo_catalog` |
+| `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
 | `timeout_seconds` | Integer 1–40 for the agent generation stage |
@@ -334,7 +335,8 @@ permissions. Provider and tool implementations must exist before adding them to
 the schema. Bedrock remains the only safety adapter; the schema does not create
 new executable adapters. The schema's required fields remain the Runtime contract.
 
-Schema 2 replaces the schema-1 `chat` model alias with an ARN and adds the required
+Schema 3 adds the required per-role `prompts` selection; schema 2 configuration is
+refused. Schema 2 replaced the schema-1 `chat` model alias with an ARN and adds the required
 resource snapshot. Deploy the matching container and hosted configuration together;
 old configuration or artifacts are not compatible. Review a new runner plan for
 this revision rather than approving the superseded schema-1 plan.
@@ -452,3 +454,61 @@ schema now enumerates doc-a/doc-b, while runtime validation and Gateway/Cedar
 authorization remain enforced. The accounts' reader/evaluator group assignments
 were verified read-only. Another approved deployment and live run are required
 to establish that the timeout and model failures are resolved.
+
+## Multi-agent orchestration
+
+`src/orchestration.py` runs one orchestrator and, when needed, a research and an
+analysis specialist. Only the orchestrator receives restored conversation history
+and recalled memories. It has two delegation tools and no data tools:
+
+| Role | Tools | Result |
+| --- | --- | --- |
+| Orchestrator | `delegate_research`, `delegate_analysis` | Final text answer |
+| Research | Snapshot `tools` (Gateway/Cedar still decide per user) | `ResearchResult`: findings, cited `sources`, `unavailable` |
+| Analysis | None | `AnalysisResult`: analysis, `assumptions`, `missing_evidence` |
+
+Backend code, not the model, enforces the handoff rules:
+
+- Each specialist runs at most once per request, sequentially, with an empty
+  history. Specialists cannot delegate. Analysis automatically receives validated
+  research findings from the same request as untrusted data.
+- A task must be 1–2,000 characters and passes the input safety check before the
+  specialist's first model call. Each structured result passes the output safety
+  check before it reaches the orchestrator; the final answer is checked again.
+- Research may cite only document IDs that it read successfully in this request.
+- Per-role model calls are capped at 3 (orchestrator), 3 (research) and 2
+  (analysis). Strands request limits (8 turns, 120,000 total tokens and 2 failed
+  structured-output attempts) are shared by nested specialists through the
+  request's invocation context, together with its cancellation signal.
+- A tool outside an agent's allowlist, a repeated delegation, a malformed or
+  uncited result, a safety block or outage, a Gateway denial or a timeout stops
+  the whole request. The first recorded cause maps to the existing sanitized
+  codes: `tool_denied`, `input_blocked`, `output_blocked` or
+  `generation_unavailable`. No failure is retried through another agent.
+
+Each agent carries trace attributes for its role, prompt variant, prompt version
+and configuration version; prompt content and variables are not recorded. O02
+still owns span correlation and per-call usage attribution.
+
+### Managed prompts (C11)
+
+Terraform (`infra/prompts.tf`) publishes each role's template from
+`infra/prompts/<role>.txt` with Bedrock Prompt Management. `releases.json` records
+each role's published template hashes, oldest first. Every recorded hash keeps
+its published version for rollback; the plan fails if a template changes without
+its new hash being appended. AppConfig selects the newest version of each role.
+
+Before safety, memory or inference, Runtime calls `GetPrompt` for the three
+selected versions and validates the TEXT template, the `default` variant, the
+expected variables (`tools` for specialists, none for the orchestrator), an 8,000
+character limit and, when pinned, the model profile. Any missing, denied,
+mismatched or malformed version returns `configuration_unavailable` and logs
+`Prompt configuration unavailable`, which counts toward the AppConfig rollback
+alarm. There is no hardcoded prompt fallback. Validated versions are cached per
+process, keyed by ARN, version, variant, role and model profile, with at most 32 entries.
+Runtime has only `bedrock:GetPrompt` on the three prompts and their versions.
+
+After an approved deployment, verify research-only, analysis-only and combined
+requests through the authenticated UI, a reader/evaluator denial during research,
+an injection attempt in a task, a rollout that changes a prompt version while an
+invocation keeps its original set, and rollback to the previous release.

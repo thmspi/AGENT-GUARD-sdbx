@@ -17,10 +17,11 @@
 # Keep the initial behavior identical to the existing protected Runtime.
 locals {
   chat_capabilities = {
-    schema_version  = 2
+    schema_version  = 3
     model_profile   = aws_bedrock_inference_profile.chat.arn
     memory          = "full"
     tools           = ["read_document", "list_demo_catalog"]
+    prompts         = local.prompt_selection
     safety_provider = "bedrock"
     max_tokens      = 2048
     timeout_seconds = 40
@@ -111,7 +112,7 @@ resource "aws_cloudwatch_log_metric_filter" "chat_config_failure" {
   for_each       = aws_cloudwatch_log_group.chat_runtime
   name           = "${local.name}-config-failure-${each.key}"
   log_group_name = each.value.name
-  pattern        = "?\"Capability configuration unavailable\" ?\"Generation failed\" ?\"Memory\" ?\"Safety check failed\""
+  pattern        = "?\"Capability configuration unavailable\" ?\"Prompt configuration unavailable\" ?\"Generation failed\" ?\"Memory\" ?\"Safety check failed\""
   metric_transformation {
     name      = "RuntimeFailures"
     namespace = "${local.name}/Configuration"

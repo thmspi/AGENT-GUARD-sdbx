@@ -353,8 +353,8 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | In progress | In progress | In progress | Owner: Codex; validated Runtime snapshots, current capability controls and monitored Terraform rollout implemented locally; cloud evidence and future capability integrations pending |
 | C08 | API/stream contracts | C01, C04, C06, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
-| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
-| C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates adapted to the synthetic investigation and available tools; validated Strands retrieval/variables; version-consistent invocations; denied access, injection, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
+| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Complete | In progress | Verification | Owner: Codex; orchestrator, research and analysis agents with backend-validated handoffs, citation provenance, per-role allowlists, shared request limits and fail-closed propagation implemented with offline tests; authenticated UI flows and cloud evidence pending |
+| C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates adapted to the synthetic investigation and available tools; validated Strands retrieval/variables; version-consistent invocations; denied access, injection, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Complete | In progress | Verification | Owner: Codex; Terraform-published per-role prompts with retained releases, AppConfig schema 3 selection, fail-closed GetPrompt validation and scoped Runtime read access implemented with offline tests; runner apply, rollout/rollback and cloud evidence pending |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
 | O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
@@ -928,3 +928,29 @@ The correction waits for the exact AppConfig deployment to reach COMPLETE, inclu
 The follow-up commits revocation immediately and queues physical cleanup to a private, serialized signed-artifact Lambda worker. Completion is recorded per user/job outside conversation history and model memory; the authenticated cleanup_status action enables acceptance to require completed physical cleanup. Failed jobs remain pending, are retried twice and then retained in an encrypted private dead-letter queue. Each worker invocation is bounded at 900 seconds, concurrency at one and event age at one hour. Live fixtures reset recall before scenarios and wait up to 15 minutes per account for cleanup completion instead of accepting enqueue alone. Document IDs are enumerated in the model-facing tool schema without changing Gateway authorization.
 
 Local verification is separate from pending cloud acceptance. API revocation, queued job completion, idempotent redelivery, isolation, failed enqueue/worker handling, private-mode selection and status validation have regression tests. Deployment now includes worker, failure queue, scoped application IAM and longer bounded cleanup verification; review that added cost and scope before approved apply. C02/C05/C06 remain in Verification, and another live run must prove both cleanup and model behavior before marking those tasks complete.
+
+## C10 and C11 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval.
+
+Implementation: `backend/agentcore/chat/src/orchestration.py` adds the orchestrator
+and the research and analysis specialists (agents as tools, executed sequentially
+at most once each). `src/prompts.py` resolves the AppConfig-selected published
+versions before any model call. `infra/prompts.tf` publishes the templates in
+`infra/prompts/` through `aws_bedrockagent_prompt` and `awscc_bedrock_prompt_version`
+(the AWS provider has no prompt-version resource). Details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#multi-agent-orchestration).
+
+Local evidence: chat service pytest with 100% line coverage, Ruff, Bandit and the
+mutation report with reviewed equivalents; `terraform fmt`, `validate` and `test`
+with Terraform 1.13.5; TFLint and Checkov 3.2.524.
+
+Operational prerequisite: the playground plan role lacks `cloudcontrol:GetResource`,
+which the awscc provider needs to refresh prompt versions once they exist. The first
+plan succeeds without it; the policy repair needs separate explicit approval.
+
+Cloud/integration tests: Pending; research-only, analysis-only and combined UI flows,
+denial during research, injection in a task, gradual rollout with an in-flight
+invocation and rollback to the previous prompt release.
+

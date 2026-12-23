@@ -8,7 +8,6 @@ Responsibilities:
     - Verify caching, immutability and rendering of schema-validated variables.
 """
 
-import copy
 from unittest.mock import Mock
 
 import pytest
@@ -110,28 +109,6 @@ def test_cache_is_bounded(monkeypatch):
     assert len(prompts._cache) == 2
 
 
-# Reject DRAFT, floating, extra-field and missing-role selections before any call.
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        lambda s: s["research"].update(version="DRAFT"),
-        lambda s: s["research"].update(version="0"),
-        lambda s: s["research"].update(arn="prompt/ABCDEFGHIJ"),
-        lambda s: s["research"].update(variant="bad variant"),
-        lambda s: s["research"].update(extra="x"),
-        lambda s: s.pop("analysis"),
-        lambda s: s.update(unknown=s["research"]),
-    ],
-)
-def test_rejects_invalid_selection(mutate):
-    chosen = selection()
-    mutate(chosen)
-    mock = client()
-    with pytest.raises(prompts.PromptUnavailable):
-        prompts.resolve(chosen, MODEL, "eu-west-3", mock)
-    mock.get_prompt.assert_not_called()
-
-
 # Fail closed on mismatched, missing, malformed or incompatible published content.
 @pytest.mark.parametrize(
     "changes",
@@ -148,44 +125,67 @@ def test_rejects_unexpected_response(changes):
         prompts.resolve(selection(), MODEL, "eu-west-3", client(**changes))
 
 
-# Fail closed on template variable, size and model problems.
+def edited_client(role, edit):
+    roles = {prompt_arn(i): name for i, name in enumerate(prompts.ROLES)}
+
+    def build(promptIdentifier, promptVersion):
+        value = response(promptIdentifier, roles[promptIdentifier])
+        if roles[promptIdentifier] == role:
+            edit(value["variants"][0])
+        return value
+
+    mock = Mock()
+    mock.get_prompt.side_effect = build
+    return mock
+
+
+# Fail closed on template variable, size and model problems in an otherwise valid set.
 @pytest.mark.parametrize(
     "edit",
     [
         lambda v: v["templateConfiguration"]["text"].update(text="  "),
-        lambda v: v["templateConfiguration"]["text"].update(text="x" * 8001),
+        lambda v: v["templateConfiguration"]["text"].update(
+            text="{{tools}}" + "x" * 7992
+        ),
+        lambda v: v["templateConfiguration"]["text"].update(text="No placeholder"),
         lambda v: v["templateConfiguration"]["text"].update(
             text="{{secret}} {{tools}}"
         ),
         lambda v: v["templateConfiguration"]["text"].update(
             inputVariables=[{"name": "secret"}]
         ),
+        lambda v: v["templateConfiguration"]["text"].update(inputVariables=[]),
         lambda v: v.update(modelId="other-model"),
     ],
 )
 def test_rejects_malformed_template(edit):
-    def build(promptIdentifier, promptVersion):
-        value = response(promptIdentifier, "research")
-        edit(value["variants"][0])
-        return value
-
-    mock = Mock()
-    mock.get_prompt.side_effect = build
     with pytest.raises(prompts.PromptUnavailable):
-        prompts.resolve(selection(), MODEL, "eu-west-3", mock)
+        prompts.resolve(
+            selection(), MODEL, "eu-west-3", edited_client("research", edit)
+        )
 
 
-# Accept a prompt pinned to the selected profile's model identifier.
-def test_accepts_matching_model():
-    def build(promptIdentifier, promptVersion):
-        role = prompts.ROLES[int(promptIdentifier[-2:])]
-        value = response(promptIdentifier, role)
-        value["variants"][0]["modelId"] = "eu.model-v1"
-        return value
+# Accept a template exactly at the size limit and a pinned matching model.
+def test_accepts_boundary_template_and_matching_model():
+    def edit(variant):
+        variant["templateConfiguration"]["text"]["text"] = "{{tools}}" + "x" * 7991
+        variant["modelId"] = MODEL
 
-    mock = Mock()
-    mock.get_prompt.side_effect = build
-    assert prompts.resolve(selection(), MODEL, "eu-west-3", mock)
+    result = prompts.resolve(
+        selection(), MODEL, "eu-west-3", edited_client("research", edit)
+    )
+    assert len(result["research"].template) == 8000
+
+
+# Accept a variable-free template whose provider response omits the variable list.
+def test_accepts_omitted_variables():
+    def edit(variant):
+        del variant["templateConfiguration"]["text"]["inputVariables"]
+
+    result = prompts.resolve(
+        selection(), MODEL, "eu-west-3", edited_client("orchestrator", edit)
+    )
+    assert result["orchestrator"].render({}) == "You are the orchestrator. "
 
 
 # Treat denied or unavailable provider calls as unresolved prompts.
@@ -207,13 +207,19 @@ def test_render_rejects_invalid_values(values):
         result["research"].render(values)
 
 
-# Create the Bedrock Agent client lazily with bounded timeouts and reuse it.
+# Create the Bedrock Agent client lazily in the configured region with bounded timeouts.
 def test_default_client_is_created_once(monkeypatch):
-    created = Mock()
+    created = client()
     factory = Mock(return_value=created)
     monkeypatch.setattr(prompts.boto3, "client", factory)
     monkeypatch.setattr(prompts, "_client", None)
-    assert prompts._bedrock("eu-west-3") is created
-    assert prompts._bedrock("eu-west-3") is created
+    prompts.resolve(selection(), MODEL, "eu-west-3")
+    prompts.clear_cache()
+    prompts.resolve(selection(), MODEL, "eu-west-3")
     factory.assert_called_once()
-    assert copy.copy(factory.call_args.args) == ("bedrock-agent",)
+    assert factory.call_args.args == ("bedrock-agent",)
+    assert factory.call_args.kwargs["region_name"] == "eu-west-3"
+    config = factory.call_args.kwargs["config"]
+    assert (config.connect_timeout, config.read_timeout) == (3, 5)
+    assert config.retries == {"total_max_attempts": 2, "mode": "standard"}
+    assert created.get_prompt.call_count == 6

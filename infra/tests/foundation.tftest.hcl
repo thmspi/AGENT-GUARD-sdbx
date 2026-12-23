@@ -11,6 +11,14 @@
 
 mock_provider "random" {}
 
+# Return a published version number for every planned prompt release.
+mock_provider "awscc" {
+  mock_resource "awscc_bedrock_prompt_version" {
+    override_during = plan
+    defaults        = { version = "1" }
+  }
+}
+
 ###############################
 # Mock AWS resources and context
 ###############################
@@ -20,6 +28,10 @@ mock_provider "aws" {
   mock_resource "aws_sqs_queue" {
     override_during = plan
     defaults        = { arn = "arn:aws:sqs:eu-west-3:000000000000:cleanup-failed" }
+  }
+  mock_resource "aws_bedrockagent_prompt" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001" }
   }
   mock_resource "aws_appconfig_application" {
     override_during = plan
@@ -162,7 +174,7 @@ override_resource {
 
 run "dev_security_boundaries" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
 
   # Reject unsupported capabilities with the same schema shipped in the Runtime image.
   assert {
@@ -194,14 +206,42 @@ run "dev_security_boundaries" {
   # Limit configuration data access to this environment and profile, without deployment writes.
   assert {
     condition = (
-      toset(data.aws_iam_policy_document.chat_runtime.statement[9].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
-      toset(data.aws_iam_policy_document.chat_runtime.statement[9].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].actions) == toset(["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[10].resources) == toset(["arn:aws:appconfig:eu-west-3:000000000000:application/app1234/environment/env1234/configuration/cfg1234"]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
       toset(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables)) == toset(["APPCONFIG_APPLICATION_ID", "APPCONFIG_ENVIRONMENT_ID", "APPCONFIG_PROFILE_ID"])
     )
     error_message = "Runtime must only poll the selected AppConfig profile."
+  }
+
+  # Read only the selected managed prompts and their versions, without edit or publish rights.
+  assert {
+    condition = (
+      data.aws_iam_policy_document.chat_runtime.statement[9].actions == toset(["bedrock:GetPrompt"]) &&
+      toset(data.aws_iam_policy_document.chat_runtime.statement[9].resources) == toset(["arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001", "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001:*"]) &&
+      length([for statement in data.aws_iam_policy_document.chat_runtime.statement : statement if length([for action in statement.actions : action if can(regex("^bedrock:(Create|Update|Delete)Prompt", action))]) > 0]) == 0
+    )
+    error_message = "Runtime must only read the selected managed prompts."
+  }
+
+  # Select an explicit published version of each role's newest reviewed template.
+  assert {
+    condition = (
+      toset(keys(local.chat_capabilities.prompts)) == toset(["orchestrator", "research", "analysis"]) &&
+      alltrue([for role, item in local.chat_capabilities.prompts : item.arn == aws_bedrockagent_prompt.chat[role].arn && item.version == "1" && item.variant == "default"]) &&
+      alltrue([for role, prompt in aws_bedrockagent_prompt.chat : one(prompt.variant).model_id == aws_bedrock_inference_profile.chat.arn && one(prompt.variant).template_type == "TEXT"]) &&
+      length(awscc_bedrock_prompt_version.chat) == 3 &&
+      alltrue([for key, version in awscc_bedrock_prompt_version.chat : version.description == "sha256:${sha256(local.prompt_templates[local.prompt_versions[key].role])}"])
+    )
+    error_message = "Each role must serve a published version of its reviewed template."
+  }
+
+  # Count prompt resolution failures toward automatic configuration rollback.
+  assert {
+    condition     = alltrue([for filter in aws_cloudwatch_log_metric_filter.chat_config_failure : strcontains(filter.pattern, "Prompt configuration unavailable")])
+    error_message = "Prompt failures must trigger configuration rollback."
   }
 
   # Supply stable resource attributes for plan-time security assertions.
@@ -680,7 +720,7 @@ run "dev_security_boundaries" {
 # Verify production shares account logging ownership and preserves edge protection.
 run "prod_account_ownership" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
   variables {
     environment = "prod"
   }
@@ -711,7 +751,7 @@ run "prod_account_ownership" {
 # Verify playground uses separate resource names without taking shared account ownership.
 run "playground_isolation" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, random = random }
+  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
   variables {
     environment = "playground"
   }

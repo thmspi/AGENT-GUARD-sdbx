@@ -30,23 +30,16 @@ def assert_private_headers(response):
 def runtime(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "eu-west-3")
     model = Mock()
-    agent = Mock(
-        invoke_async=AsyncMock(
-            return_value=SimpleNamespace(
-                stop_reason="end_turn",
-                message={"content": [{"text": "Synthetic "}, {"text": "reply"}]},
-            )
-        )
-    )
-    factory = Mock(return_value=agent)
+    invocation = Mock(run=AsyncMock(return_value="Synthetic reply"), failure=None)
+    factory = Mock(return_value=invocation)
     check = Mock(return_value=Decision.ALLOWED)
     monkeypatch.setattr(main, "BedrockModel", model)
-    monkeypatch.setattr(main, "Agent", factory)
+    monkeypatch.setattr(main, "Invocation", factory)
     monkeypatch.setattr(main, "check", check)
     with TestClient(
         main.app, headers={"Authorization": "Bearer synthetic.jwt.token"}
     ) as client:
-        yield client, factory, agent, model, check
+        yield client, factory, invocation, model, check
 
 
 # Verify health requires no credentials or model calls and prevents caching.
@@ -61,20 +54,20 @@ def test_health(runtime):
     check.assert_not_called()
 
 
-# Verify each request creates a fresh agent with only the fixed protected tools.
-@pytest.mark.parametrize("reason", ["end_turn", "max_tokens", "stop_sequence"])
-def test_success_and_request_isolation(runtime, reason):
-    client, factory, agent, model, check = runtime
-    agent.invoke_async.return_value.stop_reason = reason
+# Verify each request runs a fresh orchestration bound to its credential, snapshot and prompts.
+def test_success_and_request_isolation(
+    runtime, configured_capabilities, resolved_prompts
+):
+    client, factory, invocation, model, check = runtime
     for prompt in ("Synthetic first", "Synthetic second"):
         result = client.post("/invocations", json={"prompt": prompt})
         assert result.status_code == 200
         assert result.json() == {"reply": "Synthetic reply"}
         assert result.headers["cache-control"] == "no-store"
     assert factory.call_count == model.call_count == 2
-    assert [call.args for call in agent.invoke_async.await_args_list] == [
-        ("Synthetic first",),
-        ("Synthetic second",),
+    assert [call.args for call in invocation.run.await_args_list] == [
+        ("Synthetic first", []),
+        ("Synthetic second", []),
     ]
     assert [call.args for call in check.call_args_list] == [
         ("Synthetic first", "INPUT"),
@@ -82,19 +75,16 @@ def test_success_and_request_isolation(runtime, reason):
         ("Synthetic second", "INPUT"),
         ("Synthetic reply", "OUTPUT"),
     ]
-    kwargs = factory.call_args.kwargs
-    assert kwargs["messages"] == []
-    assert kwargs["system_prompt"] == main.SYSTEM_PROMPT
-    assert kwargs["model"] is model.return_value
-    assert {tool.tool_name for tool in kwargs["tools"]} == {
-        "read_document",
-        "list_demo_catalog",
-    }
-    assert kwargs["hooks"][0] is not factory.call_args_list[0].kwargs["hooks"][0]
-    assert kwargs["context_manager"] is False
-    assert kwargs["callback_handler"] is None
-    assert kwargs["retry_strategy"] is None
-    assert isinstance(kwargs["tool_executor"], main.SequentialToolExecutor)
+    snapshot = configured_capabilities.return_value
+    assert factory.call_args.args == (
+        "Bearer synthetic.jwt.token",
+        snapshot,
+        resolved_prompts.return_value,
+        model.return_value,
+    )
+    resolved_prompts.assert_called_with(
+        snapshot.prompts, snapshot.model_profile, "eu-west-3"
+    )
     config = model.call_args.kwargs
     assert (
         config["model_id"]
@@ -105,6 +95,39 @@ def test_success_and_request_isolation(runtime, reason):
     assert config["boto_client_config"].connect_timeout == 3
     assert config["boto_client_config"].read_timeout == 20
     assert config["boto_client_config"].retries["total_max_attempts"] == 2
+
+
+# Fail closed before safety, memory or inference when the prompt set cannot be resolved.
+def test_prompt_unavailable(runtime, resolved_prompts, caplog):
+    client, factory, _, model, check = runtime
+    resolved_prompts.side_effect = RuntimeError("Private prompt detail")
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.json() == {"error": "configuration_unavailable"}
+    assert "Prompt configuration unavailable" in caplog.messages
+    assert "Private prompt detail" not in caplog.text
+    factory.assert_not_called()
+    model.assert_not_called()
+    check.assert_not_called()
+
+
+# Map recorded specialist and tool failures to their sanitized public codes.
+@pytest.mark.parametrize(
+    "failure,code",
+    [
+        (main.ToolDeniedError(), "tool_denied"),
+        (main.ToolSafetyError(), "input_blocked"),
+        (main.HandoffBlocked(), "output_blocked"),
+        (ValueError("Private"), "generation_unavailable"),
+    ],
+)
+def test_recorded_failure(runtime, failure, code, caplog):
+    client, _, invocation, _, check = runtime
+    invocation.failure = failure
+    invocation.run.side_effect = RuntimeError("Wrapped")
+    result = client.post("/invocations", json={"prompt": "Synthetic input"})
+    assert result.json() == {"error": code}
+    check.assert_called_once_with("Synthetic input", "INPUT")
+    assert "Private" not in caplog.text
 
 
 # Verify malformed, oversized, and identity/configuration override requests never invoke safety or inference.
@@ -144,7 +167,7 @@ def test_prompt_limit(runtime):
     client, _, agent, _, _ = runtime
     prompt = "é" * (24 * 1024)
     assert client.post("/invocations", json={"prompt": prompt}).status_code == 200
-    agent.invoke_async.assert_awaited_once_with(prompt)
+    agent.run.assert_awaited_once_with(prompt, [])
 
 
 # Verify input blocks and outages prevent any generation.
@@ -181,14 +204,14 @@ def test_output_safety(runtime, decision, error):
     assert result.status_code == 200
     assert result.json() == {"error": error}
     assert_private_headers(result)
-    agent.invoke_async.assert_awaited_once()
+    agent.run.assert_awaited_once()
     assert "Synthetic" not in result.text
 
 
 # Verify invocation failures do not expose exception messages or reach output safety.
 def test_model_exception(runtime, caplog):
     client, _, agent, _, check = runtime
-    agent.invoke_async.side_effect = RuntimeError("Private model error")
+    agent.run.side_effect = RuntimeError("Private model error")
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == 200
     assert result.json() == {"error": "generation_unavailable"}
@@ -216,24 +239,14 @@ def test_appconfig_model_selection(runtime, monkeypatch, configured_capabilities
     assert model.call_args.kwargs["model_id"] == profile
 
 
-# Verify interrupted, empty, malformed, and oversized replies are withheld.
+# Verify empty, oversized and unencodable replies are withheld.
 @pytest.mark.parametrize(
-    "reason,content",
-    [
-        ("guardrail_intervened", [{"text": "Private reply"}]),
-        ("tool_use", [{"text": "Private reply"}]),
-        ("end_turn", [{"text": " "}]),
-        ("end_turn", [{"toolUse": {}}]),
-        ("end_turn", [{"text": "x" * (200 * 1024 + 1)}]),
-        ("end_turn", [{"text": "é" * (100 * 1024 + 1)}]),
-        ("end_turn", [{"text": "\ud800"}]),
-    ],
+    "reply",
+    [" ", "x" * (200 * 1024 + 1), "é" * (100 * 1024 + 1), "\ud800"],
 )
-def test_invalid_model_response(runtime, reason, content):
+def test_invalid_reply(runtime, reply):
     client, _, agent, _, check = runtime
-    agent.invoke_async.return_value = SimpleNamespace(
-        stop_reason=reason, message={"content": content}
-    )
+    agent.run.return_value = reply
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == 200
     assert result.json() == {"error": "generation_unavailable"}
@@ -268,10 +281,10 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     histories = []
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        assert system_prompt == main.SYSTEM_PROMPT
+        assert system_prompt == "Synthetic orchestrator prompt"
         assert {spec["name"] for spec in tool_specs} == {
-            "read_document",
-            "list_demo_catalog",
+            "delegate_research",
+            "delegate_analysis",
         }
         histories.append(list(messages))
         yield {"messageStart": {"role": "assistant"}}
@@ -373,7 +386,7 @@ def test_chunked_request_body_limit(runtime, size, status):
 )
 def test_reply_size_limit(runtime, reply):
     client, _, agent, _, check = runtime
-    agent.invoke_async.return_value.message = {"content": [{"text": reply}]}
+    agent.run.return_value = reply
     result = client.post("/invocations", json={"prompt": "Synthetic input"})
     assert result.status_code == 200
     assert result.json() == {"reply": reply}
@@ -401,7 +414,7 @@ def test_conversation_recall_and_save(runtime, monkeypatch):
         },
     )
     assert result.status_code == 200
-    assert factory.call_args.kwargs["messages"] == recalled
+    assert factory.return_value.run.call_args.args[1] == recalled
     assert check.call_args_list[1].args == ("Synthetic marker", "INPUT")
     memory.save.assert_called_once_with("Recall", "Synthetic reply")
     memory.recall.assert_called_once_with("Recall")
@@ -534,7 +547,7 @@ def test_raw_recall_safety(runtime, monkeypatch):
         "My demo garden is named Ambre Fougère.\nPrefers examples about basil.\nWhat is a common garden herb?\nIs it easy to grow?\nBasil is easy to grow.",
         "INPUT",
     )
-    messages = factory.call_args.kwargs["messages"]
+    messages = factory.return_value.run.call_args.args[1]
     prefix, data = messages[0]["content"][0]["text"].split("\n", 1)
     assert (
         prefix
@@ -627,11 +640,15 @@ def test_configuration_unavailable(runtime, configured_capabilities, caplog):
 # Freeze tools, limits and memory mode while preserving mandatory safety and scope checks.
 @pytest.mark.parametrize("mode", ["off", "short", "full"])
 def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode):
-    from capabilities import Capabilities
+    from dataclasses import replace
 
     client, factory, agent, model, check = runtime
-    configured_capabilities.return_value = Capabilities(
-        "v2", "chat", mode, (), 123, 17, configured_capabilities.return_value.resources
+    configured_capabilities.return_value = replace(
+        configured_capabilities.return_value,
+        memory=mode,
+        tools=(),
+        max_tokens=123,
+        timeout_seconds=17,
     )
     memory = Mock()
     memory.restore.return_value = []
@@ -641,21 +658,15 @@ def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode
     timeout = Mock(wraps=asyncio.timeout)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=timeout))
 
-    async def generate(prompt):
-        configured_capabilities.return_value = Capabilities(
-            "v3",
-            "chat",
-            "full",
-            ("read_document",),
-            2048,
-            40,
-            configured_capabilities.return_value.resources,
+    async def generate(prompt, messages):
+        configured_capabilities.return_value = replace(
+            configured_capabilities.return_value,
+            memory="full",
+            tools=("read_document",),
         )
-        return SimpleNamespace(
-            stop_reason="end_turn", message={"content": [{"text": "Approved"}]}
-        )
+        return "Approved"
 
-    agent.invoke_async.side_effect = generate
+    agent.run.side_effect = generate
     result = client.post(
         "/invocations",
         json={
@@ -666,7 +677,7 @@ def test_capability_snapshot(runtime, monkeypatch, configured_capabilities, mode
     assert result.json() == {"reply": "Approved"}
     configured_capabilities.assert_called_once_with()
     constructor.assert_called_once()
-    assert factory.call_args.kwargs["tools"] == []
+    assert factory.call_args.args[1].tools == ()
     assert model.call_args.kwargs["max_tokens"] == 123
     timeout.assert_called_once_with(17)
     assert [call.args for call in check.call_args_list] == [
