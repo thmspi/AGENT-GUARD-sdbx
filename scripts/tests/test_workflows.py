@@ -325,13 +325,18 @@ def test_browser_e2e_gates_and_evidence():
     assert "cancel-in-progress: false" in deployment.split("jobs:", 1)[0]
     assert "fail-fast: false" in acceptance
     assert all(f"- shard: {shard}" in acceptance for shard in range(1, 4))
-    assert '--shard="$E2E_SHARD/3"' in acceptance
+    assert '--project=acceptance --shard="$E2E_SHARD/3"' in acceptance
+    assert acceptance.index("--project=memory-reset") < acceptance.index(
+        "--project=acceptance"
+    )
     assert "playground-browser-evidence-${{ matrix.shard }}" in acceptance
     assert acceptance.index(
         "Verify the playground still matches this apply"
     ) < acceptance.index("npm run test:e2e")
-    assert "--with-decryption" in acceptance
+    assert acceptance.count(".github/ci/live-credentials.sh") == 2
+    credentials = (root.parent / "ci/live-credentials.sh").read_text()
+    assert "--with-decryption" in credentials
     assert (
-        "unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN" in acceptance
+        "unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN" in credentials
     )
     assert "live-test-results/**/*.png" in acceptance
