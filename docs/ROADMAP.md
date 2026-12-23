@@ -977,6 +977,15 @@ and the wind demonstration to doc-b, so a reader does not need the denied catalo
 Shard 4 adds three live cases with no tool names: the solar generation figure,
 today's Wikipedia featured article and a nonce SHA-256 prefix.
 
+[Run 51315695389](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51315695389)
+passed shards 2 and 3, including both denial cases and the allowed catalogue case.
+Shard 1 failed C05: the recall question about the user's garden ended with
+tool_denied, so the orchestrator delegated a personal-memory question and research
+called a tool the reader may not use. The orchestrator prompt now answers questions
+about the user from the conversation and recalled memories without delegating, and
+research calls no tool when the task names no document. Gateway denials now log the
+tool name and its validated arguments, so the next failure identifies the call.
+
 With explicit approval, the planning role's operational `terraform-e2e-kms-read`
 policy now allows decryption of the `reader-4` and `evaluator-4` parameters
 (validated with IAM Access Analyzer and the policy simulator on 2026-12-23).
