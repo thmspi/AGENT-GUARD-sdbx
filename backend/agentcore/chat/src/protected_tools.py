@@ -259,7 +259,6 @@ class ProtectedTools:
         self.credential = credential
         self.failure = None
         self.calls = dict.fromkeys(LIMITS, 0)
-        self.model_calls = 0
         # Document IDs and page source IDs this request read; research may cite only these.
         self.sources = set()
 
@@ -268,11 +267,9 @@ class ProtectedTools:
         registry.add_callback(BeforeToolCallEvent, self.before_tool)
 
     def before_model(self, event):
-        self.model_calls += 1
+        # Stop research after a tool failure; its RoleGuard bounds the model calls.
         if self.failure is not None:
             raise self.failure
-        if self.model_calls > 3:
-            raise ValueError("Model call limit exceeded")
 
     def before_tool(self, event):
         name = event.tool_use["name"]

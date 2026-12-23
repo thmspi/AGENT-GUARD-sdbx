@@ -732,3 +732,37 @@ def test_research_browsing(harness, monkeypatch, cited, ok):
         assert reply == "Done"
     else:
         assert isinstance(invocation.failure, orchestration.HandoffError)
+
+
+# Let research spend its whole tool budget and still return its result within its role cap.
+def test_research_uses_full_tool_budget(harness, monkeypatch):
+    run, _, gateway = harness
+    monkeypatch.setitem(
+        ROLE_OF,
+        "Synthetic research prompt with tools browse_page, list_demo_catalog, read_document",
+        "research",
+    )
+    monkeypatch.setattr(protected_tools, "valid_result", Mock(return_value=True))
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "browse_page"),
+    )
+    browse = [
+        call("browse_page", url=f"https://en.wikipedia.org/wiki/Page_{index}")
+        for index in range(protected_tools.LIMITS["browse_page"])
+    ]
+    reply, _, model = run(
+        {
+            "orchestrator": [
+                call("delegate_research", task="Compare pages"),
+                text("Done"),
+            ],
+            "research": browse
+            + [call("ResearchResult", findings="Pages", sources=["web-0123456789ab"])],
+        },
+        capabilities=snapshot,
+    )
+    assert reply == "Done"
+    assert gateway.call_count == protected_tools.LIMITS["browse_page"]
+    assert model.roles().count("research") == len(browse) + 1
+    assert len(browse) + 1 <= orchestration.MODEL_CALLS["research"]

@@ -284,10 +284,9 @@ def test_call_limits(runtime_resources, monkeypatch, name, args, limit):
     with pytest.raises(ValueError, match="^Tool unavailable$"):
         invocation.call(name, args)
     assert call.call_count == limit
+    # Model calls are bounded per role by RoleGuard, so this hook allows them.
     invocation = tools.ProtectedTools(TOKEN)
-    for _ in range(3):
-        invocation.before_model(None)
-    with pytest.raises(ValueError, match="^Model call limit exceeded$"):
+    for _ in range(10):
         invocation.before_model(None)
 
 

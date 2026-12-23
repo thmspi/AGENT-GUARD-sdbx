@@ -159,7 +159,7 @@ class Invocation:
             if item.tool_name in ROLE_TOOLS[role]
             and item.tool_name in self.capabilities.tools
         ]
-        # Only research validates arguments before its calls; the hook also bounds its model calls.
+        # Only research validates arguments before its calls; the hook also stops it after a tool failure.
         hooks = [self.protected] if role == "research" else []
         names = {item.tool_name for item in tools}
         template = self.prompts[role].render(
