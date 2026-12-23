@@ -233,7 +233,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "main.x_execute__mutmut_130": (
+    "main.x_execute__mutmut_143": (
         "-    invocation = None",
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
@@ -243,10 +243,15 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "protected_tools.xǁProtectedToolsǁcall__mutmut_28": (
+    "protected_tools.xǁProtectedToolsǁcall__mutmut_36": (
         "-        passage = json.dumps(value, ensure_ascii=False)",
         "+        passage = json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "orchestration.xǁInvocationǁspecialist__mutmut_7": (
+        '-    hooks = [self.protected] if role == "research" else []',
+        '+    hooks = [self.protected] if (role == "research") or True else []',
+        "The hook inspects only research tools, and RoleGuard already stops analysis after a recorded failure.",
     ),
     "archive_scope.x_resolve__mutmut_8": (
         "-    retained = False",
@@ -282,6 +287,33 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "-                message_id=index,",
         "+                message_id=None,",
         "The index is discarded on text-only restore; AgentCore assigns the persisted event identity.",
+    ),
+}
+EQUIVALENT_MOCK_MUTATIONS = {
+    "corpus.x_build__mutmut_79": (
+        "-        losses[key] = losses.get(key, 0) + event[7]",
+        "+        losses[key] = losses.get(None, 0) + event[7]",
+        "Each site has at most one event per month, so no loss total or event list ever combines two events.",
+    ),
+    "corpus.x_reports__mutmut_33": (
+        '-            " Events: " + ", ".join(e[0] for e in events) + "."',
+        '+            " Events: " + "XX, XX".join(e[0] for e in events) + "."',
+        "Each site has at most one event per month, so no loss total or event list ever combines two events.",
+    ),
+    "loader.x_provision_reader__mutmut_2": (
+        "-    password = secrets.token_urlsafe(32)",
+        "+    password = secrets.token_urlsafe(None)",
+        "token_urlsafe uses 32 random bytes when given None, the same as the explicit value.",
+    ),
+    "loader.x_lambda_handler__mutmut_5": (
+        '-    if statistics.get("numberOfDocumentsFailed", 0):',
+        '+    if statistics.get("numberOfDocumentsFailed", None):',
+        "A missing failure count and the falsey default both mean no skipped documents.",
+    ),
+    "loader.x_lambda_handler__mutmut_7": (
+        '-    if statistics.get("numberOfDocumentsFailed", 0):',
+        '+    if statistics.get("numberOfDocumentsFailed", ):',
+        "A missing failure count and the falsey default both mean no skipped documents.",
     ),
 }
 EQUIVALENT_WORKBENCH_MUTATIONS = {
@@ -592,6 +624,7 @@ def mutation(service):
         ROOT / "backend/lambdas/api": EQUIVALENT_API_MUTATIONS,
         ROOT / "backend/agentcore/chat": EQUIVALENT_CHAT_MUTATIONS,
         ROOT / "backend/lambdas/workbench": EQUIVALENT_WORKBENCH_MUTATIONS,
+        ROOT / "backend/lambdas/mock": EQUIVALENT_MOCK_MUTATIONS,
     }.get(path, {})
     unexpected = equivalent = 0
     for line in results.splitlines():

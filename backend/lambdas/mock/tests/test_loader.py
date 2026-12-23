@@ -22,12 +22,13 @@ import main
 
 ADMIN = "arn:aws:secretsmanager:eu-west-3:000000000000:secret:admin"
 READER = "arn:aws:secretsmanager:eu-west-3:000000000000:secret:reader"
+CLUSTER = "arn:aws:rds:eu-west-3:000000000000:cluster:investigation"
 
 
 @pytest.fixture
 def aws(monkeypatch):
     for name, value in {
-        "DATABASE_CLUSTER_ARN": "arn:aws:rds:eu-west-3:000000000000:cluster:investigation",
+        "DATABASE_CLUSTER_ARN": CLUSTER,
         "DATABASE_NAME": "investigation",
         "ADMIN_SECRET_ARN": ADMIN,
         "DATABASE_SECRET_ARN": READER,
@@ -94,8 +95,29 @@ def test_full_load(aws):
         for row in batches["events"]["parameterSets"]
         if row[0]["value"] == {"stringValue": "EV007"}
     )
+    assert unassigned[0] == {"name": "id", "value": {"stringValue": "EV007"}}
     assert unassigned[3] == {"name": "employee_id", "value": {"isNull": True}}
-    assert unassigned[7]["value"] == {"longValue": 2500}
+    assert unassigned[7] == {"name": "kwh_lost", "value": {"longValue": 2500}}
+    for table, (names, columns) in loader.TABLES.items():
+        assert f"CREATE TABLE {table} ({columns})" in sql
+        assert batches[table]["resourceArn"] == CLUSTER
+        assert batches[table]["secretArn"] == ADMIN
+        assert batches[table]["database"] == "investigation"
+    assert batches["sites"]["sql"] == (
+        "INSERT INTO sites (id, name, kind, region) VALUES (:id, :name, :kind, :region)"
+    )
+    assert batches["events"]["sql"] == (
+        "INSERT INTO events (id, site_id, equipment_id, employee_id, event_date, cause, "
+        "outcome, kwh_lost) VALUES (:id, :site_id, :equipment_id, :employee_id, "
+        "CAST(:event_date AS date), :cause, :outcome, :kwh_lost)"
+    )
+
+
+# Verify a corpus row with missing columns stops the load instead of shifting values.
+def test_short_row_refused(aws, monkeypatch):
+    monkeypatch.setitem(corpus.DATA, "sites", [("S01", "Short")])
+    with pytest.raises(ValueError):
+        loader.load_database()
 
 
 # Verify the reader role is read-only, bounded and its password is stored only in its secret.
@@ -108,6 +130,10 @@ def test_reader_role(aws):
     assert aws["secretsmanager"].put_secret_value.call_args.kwargs["SecretId"] == READER
     assert password["username"] == "investigation_reader"
     assert f"PASSWORD '{password['password']}'" in sql[1]
+    # token_urlsafe(32) yields 43 URL-safe characters.
+    assert len(password["password"]) == 43
+    assert "REVOKE ALL ON DATABASE investigation FROM PUBLIC" in sql
+    assert "GRANT CONNECT ON DATABASE investigation TO investigation_reader" in sql
     assert "WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD" in sql[1]
     # Aurora's administrator is not a superuser, and PostgreSQL 16+ refuses it any SUPERUSER clause.
     assert not any("SUPERUSER" in statement for statement in sql)
@@ -134,6 +160,7 @@ def test_reports_upload(aws):
     first = aws["s3"].put_object.call_args_list[0].kwargs
     assert first["Bucket"] == "reports-bucket"
     assert first["Body"].decode().startswith("Maintenance report EV001\n\n")
+    assert first["ContentType"] == "text/plain; charset=utf-8"
 
 
 # Verify ingestion waits for a running job to finish before starting its own.
@@ -196,5 +223,25 @@ def test_partial_ingestion(aws):
             "statistics": {"numberOfDocumentsFailed": 1},
         }
     }
-    with pytest.raises(RuntimeError, match="skipped documents"):
+    with pytest.raises(
+        RuntimeError, match="^Knowledge Base ingestion skipped documents$"
+    ):
         loader.lambda_handler({}, None)
+
+
+# Verify ingestion targets the configured data source, polls its own job and waits between polls.
+def test_ingestion_requests(aws):
+    agent = aws["bedrock-agent"]
+    assert loader.ingest() == {"numberOfDocumentsFailed": 0}
+    ids = {"knowledgeBaseId": "KB12345678", "dataSourceId": "DS12345678"}
+    agent.start_ingestion_job.assert_called_once_with(**ids)
+    agent.get_ingestion_job.assert_called_once_with(**ids, ingestionJobId="J1")
+    loader.time.sleep.assert_called_once_with(loader.INGESTION_DELAY)
+
+
+# Verify a completed ingestion without failure statistics passes the load.
+def test_ingestion_without_failure_count(aws):
+    aws["bedrock-agent"].get_ingestion_job.return_value = {
+        "ingestionJob": {"ingestionJobId": "J1", "status": "COMPLETE", "statistics": {}}
+    }
+    assert loader.lambda_handler({}, None)["reports"] == len(corpus.REPORTS)

@@ -9,12 +9,15 @@ Responsibilities:
     - Reject malformed arguments and untrusted tool names before fixture access.
 """
 
+import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
 
+import corpus
 import main
 from main import lambda_handler
 
@@ -110,6 +113,45 @@ def test_corpus_size_and_integrity():
     assert {event[3] for event in corpus.DATA["events"]} - {None} <= set(corpus.PEOPLE)
     assert ("S03", "2025-08") not in {row[:2] for row in corpus.DATA["readings"]}
     assert corpus.label("rep-ev001") == ("report", "Maintenance report EV001")
+
+
+# Fingerprints of the generated corpus; update them only for a reviewed corpus change.
+CORPUS_SHA256 = {
+    "build": "c5e734f648d57f63617096014e95e61466ff261568db4d9520a842a6b43e0864",
+    "reports": "4176dfd50d73884a0dfc89d5e60f7823af585a31b651c7c3290ce3a8ab3f823e",
+    "graph": "3c358b6df165a68a5f870b6bacbc07e93b5dbfa6863f322494386bc9b4dc155e",
+}
+
+
+# Verify the generators reproduce the reviewed corpus that live acceptance relies on.
+@pytest.mark.parametrize("generator", sorted(CORPUS_SHA256))
+def test_corpus_is_reproducible(generator):
+    value = json.dumps(getattr(corpus, generator)(), sort_keys=True)
+    assert hashlib.sha256(value.encode()).hexdigest() == CORPUS_SHA256[generator]
+
+
+# Verify the corpus facts that the live X03 and X09 cases assert.
+def test_corpus_acceptance_facts():
+    events = {event[0]: event for event in corpus.build()["events"]}
+    assert events["EV012"] == (
+        "EV012",
+        "S06",
+        "E062",
+        "P07",
+        "2025-04-02",
+        "sensor drift",
+        "resolved",
+        2150,
+    )
+    assert sorted(p[1] for p in corpus.EMPLOYEES if p[3] == "Reliability") == [
+        "Chidi Okafor",
+        "Farah Nasser",
+        "Ines Duarte",
+    ]
+    assert "rep-ev012" in corpus.reports()
+    # Monthly totals and report event lists rely on one event per site and month.
+    months = [(event[1], event[4][:7]) for event in events.values()]
+    assert len(months) == len(set(months))
 
 
 # Verify relationship tracing links events to sites, equipment, staff and reports.
@@ -233,6 +275,7 @@ def test_query_resumes_paused_database(aws):
         ok,
     ]
     assert call("query_employees", {"sql": "SELECT 1"})["rows"] == []
+    main.time.sleep.assert_called_once_with(main.RESUME_DELAY)
     aws["rds-data"].execute_statement.side_effect = error("DatabaseResumingException")
     aws["rds-data"].execute_statement.reset_mock()
     # An unavailable database is a service failure, not a query the model can fix.
@@ -299,3 +342,76 @@ def test_client_cache(monkeypatch):
     assert main.client("rds-data") is main.client("rds-data")
     factory.assert_called_once_with("rds-data")
     main.client.cache_clear()
+
+
+# Verify relationship results carry the exact entity, type and label of every neighbor.
+def test_trace_result_shape():
+    result = call("trace_relationships", {"entity_id": "EV001"})
+    assert set(result) == {"entity_id", "type", "label", "neighbors"}
+    assert result["entity_id"] == "EV001"
+    assert result["label"] == "Maintenance event EV001"
+    assert result["neighbors"] == [
+        {
+            "relation": relation,
+            "entity_id": other,
+            "type": corpus.label(other)[0],
+            "label": corpus.label(other)[1],
+        }
+        for relation, other in corpus.EDGES["EV001"][: main.MAX_NEIGHBORS]
+    ]
+
+
+# Verify each entity kind is labelled with its own type and display name.
+def test_corpus_labels():
+    site, person = corpus.SITES[0], corpus.EMPLOYEES[0]
+    assert corpus.label(site[0]) == ("site", site[1])
+    assert corpus.label(person[0]) == ("employee", person[1])
+
+
+# Verify arguments at their length limit are accepted and one past it is refused.
+def test_argument_length_limits(aws):
+    aws["bedrock-agent-runtime"].retrieve.return_value = {"retrievalResults": []}
+    assert call("search_reports", {"query": "x" * 200})["results"] == []
+    with pytest.raises(ValueError, match="^Invalid tool request$"):
+        call("trace_relationships", {"entity_id": "A" * 41})
+
+
+# Verify a hint is chosen by tool name even when the target name contains the separator.
+def test_hint_uses_tool_name(monkeypatch):
+    monkeypatch.setenv("TOOL_TARGET_NAME", "demo___x")
+    result = lambda_handler(
+        {"entity_id": "UNKNOWN"}, context("demo___x___trace_relationships")
+    )
+    assert result["hint"] == main.HINTS["trace_relationships"]
+
+
+# Verify an ignored hit does not hide later valid report hits.
+def test_search_skips_unknown_hits(aws):
+    aws["bedrock-agent-runtime"].retrieve.return_value = {
+        "retrievalResults": [
+            hit("s3://bucket/reports/rep-unknown.txt"),
+            hit("s3://bucket/reports/rep-ev001.txt"),
+        ]
+    }
+    results = call("search_reports", {"query": "inverter"})["results"]
+    assert [item["source_id"] for item in results] == ["rep-ev001"]
+
+
+# Verify SQL ending in a letter keeps it, a result without records is empty, and fifty rows are not truncated.
+def test_query_edges(aws):
+    aws["rds-data"].execute_statement.return_value = {
+        "columnMetadata": [{"label": "X"}]
+    }
+    assert call("query_employees", {"sql": "SELECT 1 AS X;"}) == {
+        "columns": ["X"],
+        "rows": [],
+    }
+    assert (
+        aws["rds-data"].execute_statement.call_args.kwargs["sql"]
+        == "SELECT * FROM (SELECT 1 AS X) AS result LIMIT 51"
+    )
+    aws["rds-data"].execute_statement.return_value = {
+        "columnMetadata": [{"label": "n"}],
+        "records": [[{"longValue": n}] for n in range(50)],
+    }
+    assert "truncated" not in call("query_employees", {"sql": "SELECT n FROM readings"})

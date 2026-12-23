@@ -397,6 +397,18 @@ def test_denied_free_text_is_not_logged(monkeypatch, caplog, name, args):
     assert str(next(iter(args.values()))) not in caplog.text
 
 
+# Log a denied document request with its fixed-schema arguments for diagnosis.
+def test_denied_document_is_logged(monkeypatch, caplog):
+    monkeypatch.setattr(
+        tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError())
+    )
+    with pytest.raises(tools.ToolDeniedError):
+        tools.ProtectedTools(TOKEN).call("read_document", {"document_id": "doc-b"})
+    assert caplog.messages == [
+        'Gateway denied model tool request: read_document {"document_id": "doc-b"}'
+    ]
+
+
 # Accept only the exact sandbox and browser result shapes the workbench target returns.
 @pytest.mark.parametrize(
     "name,args,value,valid",
@@ -809,6 +821,7 @@ def test_investigation_timeouts():
         ("query_employees", {"sql": "SELECT"}, {**INVALID, "extra": 1}, False),
         ("query_employees", {"sql": "SELECT"}, {**INVALID, "error": "denied"}, False),
         ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": 1}, False),
+        ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": "x" * 200}, True),
         ("query_employees", {"sql": "SELECT"}, {**INVALID, "hint": "x" * 201}, False),
         ("read_document", {"document_id": "doc-a"}, INVALID, False),
         ("browse_page", {"url": URL}, INVALID, False),
@@ -835,3 +848,16 @@ def test_correctable_error_reaches_model(monkeypatch, name, args):
     assert json.loads(invocation.call(name, args)) == INVALID
     assert invocation.failure is None
     assert invocation.sources == set()
+
+
+# Accept a search with the maximum three results and arguments at their length limits.
+def test_investigation_boundaries():
+    hit = SEARCH["results"][0]
+    three = {"query": "inverter", "results": [hit] * 3}
+    assert tools.valid_result("search_reports", {"query": "inverter"}, three)
+    assert not tools.valid_result(
+        "search_reports", {"query": "inverter"}, {**three, "results": [hit] * 4}
+    )
+    for name, (field, limit) in tools.TEXT_ARGUMENTS.items():
+        assert tools.valid_text(name, {field: "x" * limit})
+        assert not tools.valid_text(name, {field: "x" * (limit + 1)})
