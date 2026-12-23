@@ -163,30 +163,30 @@ def test_agentcore_build_and_scan(tmp_path, monkeypatch, temporary_name):
 @pytest.mark.parametrize(
     ("mutant", "status", "new_value", "service_path", "ignored"),
     [
-        ("http_helpers.x_history_request__mutmut_100", "survived", "None", "api", True),
+        ("http_helpers.x_history_request__mutmut_117", "survived", "None", "api", True),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "survived",
             "True",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "no tests",
             "None",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_101",
+            "http_helpers.x_history_request__mutmut_118",
             "survived",
             "None",
             "api",
             False,
         ),
         (
-            "http_helpers.x_history_request__mutmut_100",
+            "http_helpers.x_history_request__mutmut_117",
             "survived",
             "None",
             "mock",
