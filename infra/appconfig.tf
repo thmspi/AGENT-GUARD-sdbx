@@ -17,10 +17,11 @@
 # Keep the initial behavior identical to the existing protected Runtime.
 locals {
   chat_capabilities = {
-    schema_version  = 2
+    schema_version  = 3
     model_profile   = aws_bedrock_inference_profile.chat.arn
     memory          = "full"
     tools           = ["read_document", "list_demo_catalog"]
+    prompts         = local.prompt_selection
     safety_provider = "bedrock"
     max_tokens      = 2048
     timeout_seconds = 40
@@ -111,7 +112,7 @@ resource "aws_cloudwatch_log_metric_filter" "chat_config_failure" {
   for_each       = aws_cloudwatch_log_group.chat_runtime
   name           = "${local.name}-config-failure-${each.key}"
   log_group_name = each.value.name
-  pattern        = "?\"Capability configuration unavailable\" ?\"Generation failed\" ?\"Memory\" ?\"Safety check failed\""
+  pattern        = "?\"Capability configuration unavailable\" ?\"Prompt configuration unavailable\" ?\"Generation failed\" ?\"Memory\" ?\"Safety check failed\""
   metric_transformation {
     name      = "RuntimeFailures"
     namespace = "${local.name}/Configuration"
@@ -143,11 +144,11 @@ resource "aws_appconfig_environment" "chat" {
   depends_on = [aws_iam_role_policy.chat_config_monitor]
 }
 
-# Shift twenty percent every minute and retain ten minutes of rollback monitoring.
+# Shift twenty percent per step with rollback monitoring; playground shortens both to speed up applies.
 resource "aws_appconfig_deployment_strategy" "chat" {
   name                           = "${local.name}-gradual"
-  deployment_duration_in_minutes = 5
-  final_bake_time_in_minutes     = 10
+  deployment_duration_in_minutes = var.environment == "playground" ? 2 : 5
+  final_bake_time_in_minutes     = var.environment == "playground" ? 3 : 10
   growth_factor                  = 20
   growth_type                    = "LINEAR"
   replicate_to                   = "NONE"
@@ -155,7 +156,7 @@ resource "aws_appconfig_deployment_strategy" "chat" {
 
 # Apply configuration only through the same reviewed runner plan as the Runtime.
 resource "aws_appconfig_deployment" "chat" {
-  description              = "Schema-2 capabilities with successful rollout readiness gate"
+  description              = "Schema-3 capabilities with successful rollout readiness gate"
   application_id           = aws_appconfig_application.chat.id
   environment_id           = aws_appconfig_environment.chat.environment_id
   configuration_profile_id = aws_appconfig_configuration_profile.chat.configuration_profile_id

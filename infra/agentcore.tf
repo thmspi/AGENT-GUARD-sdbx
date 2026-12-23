@@ -138,7 +138,7 @@ resource "aws_iam_role" "chat_runtime" {
   assume_role_policy = data.aws_iam_policy_document.chat_runtime_trust.json
 }
 
-# Permit image pulls, safety checks, owned recall and sanitized application logs.
+# Permit image pulls, safety checks, owned recall, published prompt reads and sanitized application logs.
 data "aws_iam_policy_document" "chat_runtime" {
   provider = aws.policy
   statement {
@@ -176,6 +176,11 @@ data "aws_iam_policy_document" "chat_runtime" {
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
     resources = [local.chat_logs_arn, "${local.chat_logs_arn}:*"]
+  }
+  # GetPrompt authorizes both the prompt and the requested version; Runtime cannot edit or publish.
+  statement {
+    actions   = ["bedrock:GetPrompt"]
+    resources = flatten([for prompt in aws_bedrockagent_prompt.chat : [prompt.arn, "${prompt.arn}:*"]])
   }
   statement {
     actions   = ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]

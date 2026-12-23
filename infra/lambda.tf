@@ -37,12 +37,21 @@ resource "aws_iam_role" "lambda" {
 # Bedrock inference
 ###############################
 
+# Serve every chat role with Claude Sonnet 4.6; policy.tf names its six EU model destinations literally for static scans.
+locals {
+  chat_model_profile = "eu.anthropic.claude-sonnet-4-6"
+}
+
 # Track model usage through the application inference profile.
 resource "aws_bedrock_inference_profile" "chat" {
-  name        = "${local.name}-chat-nova-micro"
-  description = "Nova Micro usage for the chat application"
+  name        = "${local.name}-chat-claude-sonnet-4-6"
+  description = "Claude Sonnet 4.6 usage for the chat application"
   model_source {
-    copy_from = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/eu.amazon.nova-micro-v1:0"
+    copy_from = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${local.chat_model_profile}"
+  }
+  # Keep the previous profile until the Runtime configuration stops referencing it.
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -280,7 +289,7 @@ resource "aws_cloudwatch_log_group" "cleanup" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
-# Reuse the signed API artifact in an isolated, serialized cleanup execution mode.
+# Reuse the signed API artifact in an isolated cleanup mode; four slots keep concurrent shards from queueing.
 resource "aws_lambda_function" "cleanup" {
   function_name                  = "${local.name}-cleanup"
   role                           = aws_iam_role.lambda["api"].arn
@@ -289,7 +298,7 @@ resource "aws_lambda_function" "cleanup" {
   timeout                        = 900
   memory_size                    = 256
   architectures                  = ["arm64"]
-  reserved_concurrent_executions = 1
+  reserved_concurrent_executions = 4
   s3_bucket                      = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].bucket
   s3_key                         = aws_signer_signing_job.lambda["api"].signed_object[0].s3[0].key
   source_code_hash               = filebase64sha256("${path.module}/../artifacts/api.zip")

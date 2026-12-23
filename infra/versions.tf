@@ -5,7 +5,7 @@
  *   Configure Terraform requirements, state backend, AWS provider, and shared context.
  *
  * Responsibilities:
- *   - Pin Terraform and AWS provider requirements and configure the state backend.
+ *   - Pin Terraform and provider requirements and configure the state backend.
  *   - Define providers, shared resource naming, and AWS account context.
  */
 
@@ -23,6 +23,11 @@ terraform {
     aws = {
       source  = "hashicorp/aws"
       version = "~> 6.74.0"
+    }
+    # Publishes Bedrock prompt versions, which the AWS provider does not manage.
+    awscc = {
+      source  = "hashicorp/awscc"
+      version = "1.112.0"
     }
     random = {
       source  = "hashicorp/random"
@@ -56,6 +61,11 @@ locals {
 
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
+
+# Publish managed prompt versions through Cloud Control in the deployment region.
+provider "awscc" {
+  region = var.region
+}
 
 # Render policy documents locally; tests replace this provider with an offline configuration.
 provider "aws" {

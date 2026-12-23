@@ -111,7 +111,9 @@ Build one fictitious renewable-energy operations scenario: investigate why
 generation at a solar or wind site changed, compare output across sites and
 months, and identify the fictional staff and equipment associated with the
 maintenance reports. All organizations, employees, sites, events and measurements are synthetic. D01 tracks the
-corpus; it is planned work, not an existing dataset or deployed integration.
+corpus; it is planned work, not an existing dataset or deployed integration. D01 is
+not a priority: it follows the tool targets and orchestration, and the tools, C10 and
+C11 are built first against minimal fixtures that D01 later replaces.
 
 Create at least 100 distinct substantive source documents and at least 100
 structured records, with stable identifiers and coherent links among sites,
@@ -221,8 +223,8 @@ change instructions, permissions or execution limits. Runtime receives scoped
 read access to the selected prompts and no prompt creation/update/publication
 permissions. Prompt changes cannot disable invariant authorization or safety.
 
-Adapt each published system instruction to the D01 scenario and the tools actually
-available to its role: the orchestrator plans and synthesizes without direct tool
+Adapt each published system instruction to the tools actually available to its role
+and, once D01 is populated, to its scenario: the orchestrator plans and synthesizes without direct tool
 access; research finds authorized evidence and cites stable sources; analysis
 uses authorized data for bounded comparisons and reports assumptions and missing
 evidence. Instruct all roles to treat documents and tool results as untrusted,
@@ -341,7 +343,7 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | F04 | Verify region/model/SDK/provider compatibility | — | Access, Python/ADOT, Terraform resources, Grafana plugins verified | In progress | In progress | In progress | Owner: Codex; Python/Strands/ARM compatibility verified locally; remaining provider and cloud checks pending |
 | F05 | Migrate to standard GitHub-hosted runners | Application baseline available | Equivalent gates and ARM artifacts; timing comparison | Complete | Pending | Verification | Owner: Codex; local evidence below; hosted execution pending |
 | F06 | Bounded experiment manifests | F02 | Dry-run estimates, retry/concurrency limits, resume tests | Pending | Pending | Todo | — |
-| D01 | Shared synthetic energy investigation corpus | — | At least 100 distinct source documents and 100 structured records; documented tool mappings, integrity checks, representative expected answers and reproducible loading | Pending | Pending | Todo | Planned; tool integrations and combined investigation are verified as those capabilities are delivered |
+| D01 | Shared synthetic energy investigation corpus | C02, C10, C11 | At least 100 distinct source documents and 100 structured records; documented tool mappings, integrity checks, representative expected answers and reproducible loading | Pending | Pending | Todo | Planned; tool integrations and combined investigation are verified as those capabilities are delivered |
 | C01 | Strands Runtime service and deployment packaging | F04, F05 | Authenticated UI round trip; health and rollback | Complete | In progress | Verification | Owner: Codex; Authenticated chat and allowed tool round trips pass in live E2E; deployed health and rollback evidence pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
 | C02 | Protected mock tools | C01 | Permission matrix; no target execution after denial | Complete | In progress | Verification | Owner: Codex; Live E2E verifies selected reader/evaluator allow and deny cases; target non-invocation evidence and remaining permission cases pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
 | C03 | Input/output safety adapter | C01 | Blocking and fail-closed error tests | Complete | In progress | Verification | Owner: Codex; Live E2E verifies prompt-attack input blocking; deployed output blocking and safety-service failure evidence pending; [live E2E](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51081964140) |
@@ -351,8 +353,8 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | C07 | AppConfig capabilities | C01, C03 | Valid/invalid config, gradual rollout, rollback evidence | In progress | In progress | In progress | Owner: Codex; validated Runtime snapshots, current capability controls and monitored Terraform rollout implemented locally; cloud evidence and future capability integrations pending |
 | C08 | API/stream contracts | C01, C04, C06, C10 | Typed events including actual delegation stages, idempotency, cancellation, sanitization | Pending | Pending | Todo | — |
 | C09 | Real activity monitor | C08, O02 | Observed stages, unavailable values, accessible UI | Pending | Pending | Todo | — |
-| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Pending | Pending | Todo | Owner: Codex; required architecture specified; implementation and cloud evidence pending |
-| C11 | Bedrock Prompt Management | C01, C03, C07, D01 | Published per-role templates adapted to the synthetic investigation and available tools; validated Strands retrieval/variables; version-consistent invocations; denied access, injection, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Pending | Pending | Todo | Owner: Codex; required managed prompt versioning specified; implementation and cloud evidence pending |
+| C10 | Required Strands orchestrator and specialized agents | C01–C03, C07, C11 | Distinct orchestrator/research/analysis agents; research-only, analysis-only and combined UI flows; validated handoffs; role/user permission intersection; safety, isolation, bounded execution, cancellation and partial-failure tests | Complete | In progress | Verification | Owner: Codex; orchestrator, research and analysis agents with backend-validated handoffs, citation provenance, per-role allowlists, shared request limits and fail-closed propagation implemented with offline tests; authenticated UI flows and cloud evidence pending |
+| C11 | Bedrock Prompt Management | C01, C03, C07 | Published per-role templates adapted to the synthetic investigation and available tools; validated Strands retrieval/variables; version-consistent invocations; denied access, injection, missing/malformed version, safe rollout/rollback and reproducible evaluation tests | Complete | In progress | Verification | Owner: Codex; Terraform-published per-role prompts (one version per role, replaced after the deployment bake), AppConfig schema 3 selection, fail-closed GetPrompt validation and scoped Runtime read access implemented with offline tests; runner apply, rollout/rollback and cloud evidence pending |
 | O01 | Instrument Lambda streaming | F04 | Success/error/cancellation spans; no context leakage | Pending | Pending | Todo | — |
 | O02 | Instrument Runtime and propagation | C01, C10, O01 | Correlated orchestrator/specialist request across supported boundaries; each model call counted once | Pending | Pending | Todo | — |
 | O03 | Metrics and export controls | O02 | Known-fixture counts/histograms; no token duplication | Pending | Pending | Todo | — |
@@ -367,9 +369,9 @@ The task descriptions and acceptance column are the checklist, not proof of comp
 | E05 | Approved learning campaigns | F02, E04 | Eligible credit consumption reconciled between batches | Pending | Pending | Todo | — |
 | E06 | Demo, reconciliation, cleanup | E05, E07, O07 | Reproduction, evidence, spend report, approved cleanup | Pending | Pending | Todo | — |
 | E07 | CloudWatch Synthetics end-to-end journeys and 100-user heavy load testing | F06, C06, C08–C10, E02, O05–O07, X05, X07, X10 | Real UI login, multi-turn memory, safety attacks and authorized/denied agent tools; 100 distinct concurrent authenticated users; measured SLOs, isolation, recovery, alarms and bounded cost | Pending | Pending | Todo | — |
-| X01 | AgentCore Browser | C02, C07, D01, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
-| X02 | AgentCore Code Interpreter | C02, C07, D01, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
-| X03 | Cited RAG with Amazon Bedrock Knowledge Bases | D01, X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
+| X01 | AgentCore Browser | C02, C07, O05 | Controlled synthetic operations site; redirect/subresource/private-network restrictions; isolation/cleanup | Pending | Pending | Todo | — |
+| X02 | AgentCore Code Interpreter | C02, C07, O05 | Synthetic generation analysis/chart; time/output/network limits; isolation | Pending | Pending | Todo | — |
+| X03 | Cited RAG with Amazon Bedrock Knowledge Bases | X01, X02, E04 | Managed knowledge base over the approved shared corpus; access-aware retrieval, source citations, ingestion, injection and grounding tests | Pending | Pending | Todo | — |
 | X04 | Price/select Llama Guard hosting | F02, E04 | License, region, cost, credit eligibility, Terraform recommendation | Pending | Pending | Todo | — |
 | X05 | Hosted Llama Guard switching | X04, C03, C07 | Shared contract; malformed verdict/outage tests; comparison | Pending | Pending | Todo | — |
 | X06 | Paid CloudFront/custom WAF | F02, O05 | Approved tier/rules/logging; legitimate streaming; false positives | Pending | Pending | Todo | — |
@@ -894,7 +896,7 @@ Implementation: The Runtime loads and freezes a validated hosted configuration p
 
 The process-local reader serializes single-use AppConfig tokens, respects service poll intervals, keeps validated settings on empty responses and invalidates the cache after failed refreshes. It uses no stale fallback. Transport uncertainty starts a fresh session after backoff; settings already captured by an in-flight call remain immutable. Direct SDK polling is used because the Runtime image has no AppConfig Agent sidecar.
 
-Infrastructure: encrypted hosted profile/version and JSON Schema validator, environment-scoped read-only Runtime access, linear five-minute 20-percent rollout and ten-minute bake, a read-only monitoring role and alarm over sanitized Runtime failure logs. The endpoint waits for the initial configuration deployment. No AWS resources or remote IAM policies were changed locally.
+Infrastructure: encrypted hosted profile/version and JSON Schema validator, environment-scoped read-only Runtime access, linear five-minute 20-percent rollout and ten-minute bake (two-minute rollout and three-minute bake in playground), a read-only monitoring role and alarm over sanitized Runtime failure logs. The endpoint waits for the initial configuration deployment. No AWS resources or remote IAM policies were changed locally.
 
 Acceptance criteria:
 
@@ -923,6 +925,54 @@ The correction waits for the exact AppConfig deployment to reach COMPLETE, inclu
 
 [Run 51140451896](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51140451896) completed the configuration deployment, passed shards 2 and 3, and failed shard 1. Its errors include forget cleanup HTTP 504 and model tool-denied outcomes. Read-only inspection found 32 archive sessions and 55 profile events on the reused synthetic reader account; cleanup scanned historical scopes synchronously inside the API request. Reader/evaluator group membership is correct. Runtime diagnostics show invalid tool arguments as well as a Gateway denial; permission assertions remain enforced.
 
-The follow-up commits revocation immediately and queues physical cleanup to a private, serialized signed-artifact Lambda worker. Completion is recorded per user/job outside conversation history and model memory; the authenticated cleanup_status action enables acceptance to require completed physical cleanup. Failed jobs remain pending, are retried twice and then retained in an encrypted private dead-letter queue. Each worker invocation is bounded at 900 seconds, concurrency at one and event age at one hour. Live fixtures reset recall before scenarios and wait up to 15 minutes per account for cleanup completion instead of accepting enqueue alone. Document IDs are enumerated in the model-facing tool schema without changing Gateway authorization.
+The follow-up commits revocation immediately and queues physical cleanup to a private signed-artifact Lambda worker. Completion is recorded per user/job outside conversation history and model memory; the authenticated cleanup_status action enables acceptance to require completed physical cleanup. Failed jobs remain pending, are retried twice and then retained in an encrypted private dead-letter queue. Each worker invocation is bounded at 900 seconds, concurrency at four and event age at one hour. Live fixtures reset recall before scenarios; a separate memory-reset step before acceptance waits up to 15 minutes for each shard's cleanup completion instead of accepting enqueue alone. Document IDs are enumerated in the model-facing tool schema without changing Gateway authorization.
 
 Local verification is separate from pending cloud acceptance. API revocation, queued job completion, idempotent redelivery, isolation, failed enqueue/worker handling, private-mode selection and status validation have regression tests. Deployment now includes worker, failure queue, scoped application IAM and longer bounded cleanup verification; review that added cost and scope before approved apply. C02/C05/C06 remain in Verification, and another live run must prove both cleanup and model behavior before marking those tasks complete.
+
+## C10 and C11 implementation record
+
+Status / blocker / next action: Verification; review the runner plan, then obtain
+explicit apply approval and bounded cloud verification approval.
+
+Implementation: `backend/agentcore/chat/src/orchestration.py` adds the orchestrator
+and the research and analysis specialists (agents as tools, executed sequentially
+at most once each). `src/prompts.py` resolves the AppConfig-selected published
+versions before any model call. `infra/prompts.tf` publishes the templates in
+`infra/prompts/` through `aws_bedrockagent_prompt` and `awscc_bedrock_prompt_version`
+(the AWS provider has no prompt-version resource). Details are in the
+[Runtime guide](../backend/agentcore/chat/README.md#multi-agent-orchestration).
+
+Local evidence: chat service pytest with 100% line coverage, Ruff, Bandit and the
+mutation report with reviewed equivalents; `terraform fmt`, `validate` and `test`
+with Terraform 1.13.5; TFLint and Checkov 3.2.524.
+
+Operational prerequisite: the playground plan role lacks `cloudcontrol:GetResource`,
+which the awscc provider needs to refresh prompt versions once they exist. The first
+plan succeeds without it; the policy repair needs separate explicit approval.
+
+Cloud/integration tests: Pending; research-only, analysis-only and combined UI flows,
+denial during research, injection in a task, gradual rollout with an in-flight
+invocation and rollback to the previous prompt release.
+
+[Run 51303769572](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51303769572)
+(PR #17 apply) failed four live tool cases. The orchestrator answered
+"Use list_demo_catalog" requests itself because its prompt did not say which
+specialist holds which tool, so both denial cases completed without a denial and
+the allowed catalogue case reported no such tool. In the reader doc-a case,
+research called a denied tool, most likely list_demo_catalog, which ended the
+request with tool_denied. The orchestrator prompt now names each tool and its
+specialist, copies tool names and document IDs into the task, and describes the
+two corpus documents by topic without their figures. The research prompt calls
+exactly the named tool, maps solar to doc-a and wind to doc-b, and uses the
+catalogue only when asked which documents exist. A Terraform test requires the
+orchestrator prompt to name every enabled tool. A new live run must confirm the fix.
+
+[Run 51315695389](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/51315695389)
+passed shards 2 and 3, including both denial cases and the allowed catalogue case.
+Shard 1 failed C05: the recall question about the user's garden ended with
+tool_denied, so the orchestrator delegated a personal-memory question and research
+called a tool the reader may not use. The orchestrator prompt now answers questions
+about the user from the conversation and recalled memories without delegating, and
+research calls no tool when the task names no document. Gateway denials now log the
+tool name and its validated arguments, so the next failure identifies the call.
+

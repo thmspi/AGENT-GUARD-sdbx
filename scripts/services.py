@@ -208,9 +208,19 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
-    "main.x_execute__mutmut_109": (
+    "main.x_execute__mutmut_107": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "main.x_execute__mutmut_130": (
+        "-    invocation = None",
+        '+    invocation = ""',
+        "Both falsey placeholders make the error handler fall back to the raised error.",
+    ),
+    "orchestration.xǁInvocationǁdelegate__mutmut_65": (
+        "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
+        "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
     "archive_scope.x_resolve__mutmut_8": (

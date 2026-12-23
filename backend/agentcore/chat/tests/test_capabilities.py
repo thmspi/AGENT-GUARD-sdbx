@@ -21,10 +21,18 @@ from botocore.exceptions import ReadTimeoutError
 import capabilities
 
 BASELINE = {
-    "schema_version": 2,
+    "schema_version": 3,
     "model_profile": "arn:aws:bedrock:eu-west-3:000000000000:application-inference-profile/configured-profile",
     "memory": "full",
     "tools": ["read_document", "list_demo_catalog"],
+    "prompts": {
+        role: {
+            "arn": f"arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT{index:04d}",
+            "version": "1",
+            "variant": "default",
+        }
+        for index, role in enumerate(("orchestrator", "research", "analysis"))
+    },
     "safety_provider": "bedrock",
     "max_tokens": 2048,
     "timeout_seconds": 40,
@@ -83,7 +91,7 @@ def reader(monkeypatch):
         *[
             {**BASELINE, key: value}
             for key, values in {
-                "schema_version": [True, 1, "2"],
+                "schema_version": [True, 2, "3"],
                 "model_profile": ["foreign", None],
                 "memory": [None, "other"],
                 "tools": [
@@ -98,6 +106,28 @@ def reader(monkeypatch):
             }.items()
             for value in values
         ],
+        *[
+            {
+                **BASELINE,
+                "prompts": {**BASELINE["prompts"], "research": selection},
+            }
+            for selection in [
+                None,
+                {**BASELINE["prompts"]["research"], "version": "DRAFT"},
+                {**BASELINE["prompts"]["research"], "version": "0"},
+                {**BASELINE["prompts"]["research"], "version": 1},
+                {**BASELINE["prompts"]["research"], "arn": "prompt/PROMPT0001"},
+                {
+                    **BASELINE["prompts"]["research"],
+                    "arn": "arn:aws:bedrock:eu-west-3:000000000000:prompt/PROMPT0001:1",
+                },
+                {**BASELINE["prompts"]["research"], "variant": "bad variant"},
+                {**BASELINE["prompts"]["research"], "extra": "x"},
+                {"arn": BASELINE["prompts"]["research"]["arn"], "version": "1"},
+            ]
+        ],
+        {**BASELINE, "prompts": {"orchestrator": BASELINE["prompts"]["orchestrator"]}},
+        {**BASELINE, "prompts": {**BASELINE["prompts"], "judge": {}}},
     ],
 )
 def test_invalid_settings(value):
@@ -233,6 +263,7 @@ def test_valid_settings(mode, tokens, seconds):
         BASELINE["model_profile"],
         mode,
         (),
+        capabilities.validate(BASELINE, "base").prompts,
         tokens,
         seconds,
         capabilities.validate(BASELINE, "base").resources,
@@ -382,3 +413,11 @@ def test_resource_context_isolation():
 
     asyncio.run(run())
     assert capabilities.active_configuration.get() is original
+
+
+# Freeze the per-role prompt selection with the rest of the snapshot.
+def test_prompt_selection_is_immutable():
+    snapshot = capabilities.validate(BASELINE, "v1")
+    assert dict(snapshot.prompts["research"]) == BASELINE["prompts"]["research"]
+    with pytest.raises(TypeError):
+        snapshot.prompts["research"]["version"] = "2"

@@ -5,6 +5,7 @@ Purpose:
 
 Responsibilities:
     - Bind two fixed tool schemas to a fresh invocation outside model messages.
+    - Record the documents read so specialist citations can be verified.
     - Enforce bounded, sequential tool calls and validate Gateway responses.
     - Preserve policy denials and safety failures without exposing provider details.
 """
@@ -151,6 +152,8 @@ class ProtectedTools:
         self.failure = None
         self.calls = 0
         self.model_calls = 0
+        # Document IDs this request read successfully; research may cite only these.
+        self.sources = set()
 
     def register_hooks(self, registry):
         registry.add_callback(BeforeModelCallEvent, self.before_model)
@@ -166,6 +169,9 @@ class ProtectedTools:
     def before_tool(self, event):
         name = event.tool_use["name"]
         arguments = event.tool_use["input"]
+        if name not in ("list_demo_catalog", "read_document"):
+            # Other agents' tools and structured output are bounded by their RoleGuard.
+            return
         if self.failure is not None:
             event.cancel_tool = "Tool unavailable"
         elif not (
@@ -194,9 +200,14 @@ class ProtectedTools:
                 raise ToolSafetyError
             if decision != Decision.ALLOWED:
                 raise ValueError
+            if name == "read_document":
+                self.sources.add(arguments["document_id"])
             return passage
         except ToolDeniedError:
-            LOGGER.warning("Gateway denied model tool request")
+            # Arguments were validated against the fixed tool schema before the call.
+            LOGGER.warning(
+                "Gateway denied model tool request: %s %s", name, json.dumps(arguments)
+            )
             self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()

@@ -33,6 +33,7 @@ class Capabilities:
     model_profile: str
     memory: str
     tools: tuple[str, ...]
+    prompts: MappingProxyType
     max_tokens: int
     timeout_seconds: int
     resources: MappingProxyType
@@ -50,6 +51,12 @@ def validate(value, version):
         value["model_profile"],
         value["memory"],
         tuple(value["tools"]),
+        MappingProxyType(
+            {
+                role: MappingProxyType(dict(item))
+                for role, item in value["prompts"].items()
+            }
+        ),
         value["max_tokens"],
         value["timeout_seconds"],
         MappingProxyType(

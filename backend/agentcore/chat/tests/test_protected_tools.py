@@ -19,6 +19,7 @@ from starlette.datastructures import Headers
 from starlette.testclient import TestClient
 
 import main
+import orchestration
 import protected_tools as tools
 from safety import Decision
 
@@ -242,7 +243,9 @@ def test_failure_is_sticky(
     else:
         safety.assert_not_called()
     if isinstance(failure, tools.ToolDeniedError):
-        assert "Gateway denied model tool request" in caplog.messages
+        assert (
+            "Gateway denied model tool request: list_demo_catalog {}" in caplog.messages
+        )
 
 
 # Verify the two-tool and three-model-call limits fail closed.
@@ -263,11 +266,10 @@ def test_call_limits(runtime_resources, monkeypatch):
         invocation.before_model(None)
 
 
-# Verify malformed or unknown model tool requests are cancelled before dispatch.
+# Verify malformed protected tool requests are cancelled before dispatch.
 @pytest.mark.parametrize(
     "name,arguments",
     [
-        ("unknown", {}),
         ("list_demo_catalog", {"role": "evaluator"}),
         ("read_document", {"document_id": "doc-c"}),
         ("read_document", {}),
@@ -285,7 +287,26 @@ def test_invalid_model_tool(name, arguments, caplog):
         invocation.before_model(None)
 
 
-# Exercise real Strands tool dispatch, including deny-before-next-generation behavior.
+# Leave other tool names, including structured output, to the agent's role guard.
+def test_foreign_tool_is_not_protected():
+    invocation = tools.ProtectedTools(TOKEN)
+    event = Mock(tool_use={"name": "ResearchResult", "input": {}}, cancel_tool=False)
+    invocation.before_tool(event)
+    assert event.cancel_tool is False
+    assert invocation.failure is None
+
+
+# Record only successfully read documents as citable sources.
+def test_records_read_sources(monkeypatch):
+    monkeypatch.setattr(tools, "gateway_call", Mock(return_value="Synthetic"))
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    invocation.call("list_demo_catalog", {})
+    invocation.call("read_document", {"document_id": "doc-a"})
+    assert invocation.sources == {"doc-a"}
+
+
+# Exercise real research delegation over HTTP, including deny-before-next-generation behavior.
 @pytest.mark.parametrize(
     "name,args,denied,decision",
     [
@@ -300,6 +321,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     runtime_resources["region"] = "eu-west-3"
     monkeypatch.setattr(main, "check", Mock(return_value=Decision.ALLOWED))
+    monkeypatch.setattr(orchestration, "check", Mock(return_value=Decision.ALLOWED))
     monkeypatch.setattr(tools, "check", Mock(return_value=decision))
     deadline = Mock(wraps=asyncio.timeout)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=deadline))
@@ -309,21 +331,36 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     )
     monkeypatch.setattr(tools, "gateway_call", gateway)
     histories = []
+    sources = [args["document_id"]] if args else []
+    script = {
+        "orchestrator": [
+            ("delegate_research", {"task": "Synthetic task"}),
+            "Synthetic sourced reply",
+        ],
+        "research": [
+            (name, args),
+            ("ResearchResult", {"findings": "Synthetic", "sources": sources}),
+        ],
+    }
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
         assert TOKEN not in str(messages) + str(tool_specs)
-        histories.append(list(messages))
+        role = system_prompt.split()[1]
+        histories.append((role, list(messages)))
+        step = script[role].pop(0)
         yield {"messageStart": {"role": "assistant"}}
-        if len(histories) == 1:
+        if isinstance(step, tuple):
             yield {
                 "contentBlockStart": {
-                    "start": {"toolUse": {"toolUseId": "test-tool", "name": name}},
+                    "start": {
+                        "toolUse": {"toolUseId": f"t{len(histories)}", "name": step[0]}
+                    },
                     "contentBlockIndex": 0,
                 }
             }
             yield {
                 "contentBlockDelta": {
-                    "delta": {"toolUse": {"input": json.dumps(args)}},
+                    "delta": {"toolUse": {"input": json.dumps(step[1])}},
                     "contentBlockIndex": 0,
                 }
             }
@@ -331,10 +368,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
         else:
             yield {"contentBlockStart": {"start": {}, "contentBlockIndex": 0}}
             yield {
-                "contentBlockDelta": {
-                    "delta": {"text": "Synthetic sourced reply"},
-                    "contentBlockIndex": 0,
-                }
+                "contentBlockDelta": {"delta": {"text": step}, "contentBlockIndex": 0}
             }
             reason = "end_turn"
         yield {"contentBlockStop": {"contentBlockIndex": 0}}
@@ -365,17 +399,20 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     deadline.assert_called_once_with(40)
     assert histories, result.text
     gateway.assert_called_once_with(TOKEN, name, args)
+    roles = [role for role, _ in histories]
     if denied:
         assert result.status_code == 200 and result.json() == {"error": "tool_denied"}
-        assert len(histories) == 1
+        assert roles == ["orchestrator", "research"]
     elif decision == Decision.BLOCKED:
         assert result.status_code == 200 and result.json() == {"error": "input_blocked"}
-        assert len(histories) == 1
+        assert roles == ["orchestrator", "research"]
     else:
         assert result.status_code == 200 and result.json() == {
             "reply": "Synthetic sourced reply"
         }
-        assert len(histories) == 2 and "Synthetic source" in str(histories[1])
+        assert roles == ["orchestrator", "research", "research", "orchestrator"]
+        assert "Synthetic source" in str(histories[2][1])
+        assert "Synthetic source" not in str(histories[3][1])
 
 
 # Verify error messages are sanitized and successful optional MCP fields are accepted.
