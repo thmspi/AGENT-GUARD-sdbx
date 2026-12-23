@@ -11,6 +11,7 @@ Responsibilities:
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -380,3 +381,65 @@ def test_custom_runtime_rejects_checksum_mismatch(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="checksum mismatch"):
         build.add_custom_runtime(stage, tmp_path)
     assert not (stage / "python-runtime").exists()
+
+
+# Verify test-only paths leave the deployment build cache key unchanged.
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/agentcore/chat/tests/test_main.py",
+        "backend/lambdas/workbench/tests/fixtures/page.json",
+        "frontend/e2e/tools.live.ts",
+        "frontend/local-preview/vite.config.ts",
+        "frontend/playwright.config.ts",
+        "frontend/playwright.live.config.ts",
+        "frontend/src/App.test.tsx",
+        "frontend/src/stream.test.ts",
+    ],
+)
+def test_build_inputs_digest_ignores_test_only_paths(path):
+    base = "100644 blob aaaa\tbackend/lambdas/api/src/main.py"
+    test_only = f"100644 blob bbbb\t{path}"
+    assert build.build_inputs_digest(base) == build.build_inputs_digest(
+        f"{base}\n{test_only}"
+    )
+
+
+# Verify every artifact source still changes the deployment build cache key.
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/agentcore/chat/src/orchestration.py",
+        "backend/agentcore/chat/Dockerfile",
+        "backend/lambdas/api/uv.lock",
+        "backend/lambdas/api/pyproject.toml",
+        "frontend/src/App.tsx",
+        "frontend/src/contest.ts",
+        "frontend/vite.config.ts",
+        "frontend/package-lock.json",
+        "infra/openapi/openapi.json.tftpl",
+        "scripts/build.py",
+    ],
+)
+def test_build_inputs_digest_tracks_artifact_sources(path):
+    base = "100644 blob aaaa\tfrontend/index.html"
+    before = build.build_inputs_digest(f"{base}\n100644 blob bbbb\t{path}")
+    after = build.build_inputs_digest(f"{base}\n100644 blob cccc\t{path}")
+    assert before != after
+
+
+# Verify the digest covers the committed build inputs of this repository.
+def test_build_inputs_digest_reads_committed_inputs(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["build.py", "--inputs-digest"])
+    build.entrypoint()
+    digest = capsys.readouterr().out.strip()
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "HEAD", "--", *build.BUILD_INPUTS],
+        cwd=build.ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "\tfrontend/e2e/" in listing
+    assert digest == build.build_inputs_digest(listing)
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)

@@ -501,9 +501,11 @@ Backend code, not the model, enforces the handoff rules:
 - Each specialist runs at most once per request, sequentially, with an empty
   history. Specialists cannot delegate. Analysis automatically receives validated
   research findings from the same request as untrusted data.
-- A task must be 1–2,000 characters and passes the input safety check before the
-  specialist's first model call. Each structured result passes the output safety
-  check before it reaches the orchestrator; the final answer is checked again.
+- A task must be 1–2,000 characters and passes the output safety check before
+  the specialist's first model call. The orchestrator writes it from a prompt that
+  already passed the input check, and the input prompt-attack filter flags task
+  instructions as attacks. Each structured result passes the output safety check
+  before it reaches the orchestrator; the final answer is checked again.
 - Research may cite only document IDs and page `source_id` values that it read
   successfully in this request.
 - Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4

@@ -21,7 +21,7 @@ from strands.models import BedrockModel
 import orchestration
 import protected_tools
 from capabilities import active_configuration
-from protected_tools import ToolDeniedError, ToolSafetyError
+from protected_tools import ToolDeniedError
 from safety import Decision
 
 ROLE_OF = {
@@ -207,7 +207,7 @@ def test_research_only(harness):
     result = model.seen[3][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
     assert result.startswith("Untrusted research specialist result")
     assert json.loads(result.split("\n", 1)[1])["sources"] == ["doc-a"]
-    assert [c.args[1] for c in check.call_args_list] == ["INPUT", "INPUT", "OUTPUT"]
+    assert [c.args[1] for c in check.call_args_list] == ["OUTPUT", "INPUT", "OUTPUT"]
     assert invocation.delegated == ["research"]
 
 
@@ -228,7 +228,7 @@ def test_analysis_only(harness):
     assert "research findings" not in model.seen[1][2][0]["content"][0]["text"]
     gateway.assert_not_called()
     assert invocation.delegated == ["analysis"]
-    assert [c.args[1] for c in check.call_args_list] == ["INPUT", "OUTPUT"]
+    assert [c.args[1] for c in check.call_args_list] == ["OUTPUT", "OUTPUT"]
 
 
 # Run both specialists once in order and attach research findings to analysis only as data.
@@ -329,7 +329,7 @@ def test_invalid_task(harness, task):
 @pytest.mark.parametrize(
     "decisions,expected",
     [
-        ([Decision.BLOCKED], ToolSafetyError),
+        ([Decision.BLOCKED], orchestration.HandoffBlocked),
         ([Decision.SERVICE_ERROR], ValueError),
         ([Decision.ALLOWED, Decision.BLOCKED], orchestration.HandoffBlocked),
         ([Decision.ALLOWED, Decision.SERVICE_ERROR], ValueError),
@@ -554,7 +554,7 @@ def test_reply_blocks_and_unicode(harness, monkeypatch, resolved_prompts):
         "Énergie"
         in model.seen[2][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
     )
-    assert check.call_args_list[0].args == ("Compare é", "INPUT")
+    assert check.call_args_list[0].args == ("Compare é", "OUTPUT")
     assert check.call_args_list[1].args == (
         json.dumps(
             {"analysis": "Énergie", "assumptions": [], "missing_evidence": []},

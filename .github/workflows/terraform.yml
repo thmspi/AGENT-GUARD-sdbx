@@ -87,13 +87,19 @@ jobs:
           ci_run 'Verify plan summary tool' 'Check the pinned archive checksum; never skip verification.' sha256sum -c - <<<'c2007ade5045f99571e30415f84dbf26279de6f35683177284b5543832151854  tf-summarize.tar.gz'
           ci_run 'Extract plan summary tool' 'From .ci-cache/tf-summarize: tar -xzf tf-summarize.tar.gz tf-summarize' tar -xzf tf-summarize.tar.gz tf-summarize
           echo "$PWD" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.10'
+      - name: Check runner Python
+        run: |
+          test "$(python3 --version)" = 'Python 3.14.10'
+      # Test-only paths are excluded, so fixing a test reuses the cached build.
       - name: Identify deployment build inputs
         id: build_inputs
         working-directory: source
         run: |
-          digest=$(git rev-parse HEAD:frontend HEAD:backend HEAD:infra/openapi \
-            HEAD:scripts/build.py HEAD:scripts/services.py HEAD:.github/ci/build.sh HEAD:.github/ci/report.sh HEAD:.github/workflows/terraform.yml | sha256sum | cut -d ' ' -f 1)
-          echo "key=deployment-build-v1-${RUNNER_OS}-${RUNNER_ARCH}-${digest}" >> "$GITHUB_OUTPUT"
+          digest=$(python3 scripts/build.py --inputs-digest)
+          echo "key=deployment-build-v2-${RUNNER_OS}-${RUNNER_ARCH}-${digest}" >> "$GITHUB_OUTPUT"
       - name: Restore deployment build
         id: build_cache
         if: env.ALWAYS_BUILD != 'true'
@@ -116,12 +122,6 @@ jobs:
         with:
           path: .ci-cache/npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/frontend/package-lock.json') }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14.10'
-      - name: Check runner Python
-        run: |
-          test "$(python3 --version)" = 'Python 3.14.10'
       - name: Prepare Terraform provider cache
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.ci-cache/terraform-plugins"

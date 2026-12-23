@@ -22,7 +22,7 @@ from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
 from strands.tools.executors import SequentialToolExecutor
 from strands.types.tools import ToolContext
 
-from protected_tools import ProtectedTools, ToolSafetyError
+from protected_tools import ProtectedTools
 from safety import Decision, check
 
 # Each request may run every specialist at most once, then synthesize.
@@ -55,7 +55,7 @@ def rejected(reason):
 
 
 class HandoffBlocked(Exception):
-    """A specialist result failed the output safety check."""
+    """A delegated task or specialist result failed the output safety check."""
 
 
 Text = Field(min_length=1, max_length=4000)
@@ -183,9 +183,11 @@ class Invocation:
             ):
                 raise rejected(f"repeated or invalid {role} delegation")
             self.delegated.append(role)
-            decision = await run_in_threadpool(check, task, "INPUT")
+            # The orchestrator wrote this task from a prompt that already passed the
+            # input check; the prompt-attack filter flags task instructions as attacks.
+            decision = await run_in_threadpool(check, task, "OUTPUT")
             if decision == Decision.BLOCKED:
-                raise ToolSafetyError
+                raise HandoffBlocked
             if decision != Decision.ALLOWED:
                 raise ValueError
             payload = "Task from the orchestrator:\n" + task
