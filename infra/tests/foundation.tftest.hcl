@@ -317,7 +317,7 @@ run "dev_security_boundaries" {
     error_message = "The research browser must use the reviewed Chrome policy and scoped workbench access."
   }
 
-  # Resolve only reviewed domains, fail closed and refuse every other name.
+  # Resolve only reviewed domains and their CDN aliases, fail closed and refuse every other name.
   assert {
     condition = (
       contains(aws_route53_resolver_firewall_domain_list.browser_allowed.domains, "wikipedia.org.") &&
@@ -325,6 +325,7 @@ run "dev_security_boundaries" {
       length(aws_route53_resolver_firewall_domain_list.browser_allowed.domains) == 2 * length(local.browser_domains) &&
       aws_route53_resolver_firewall_domain_list.browser_everything.domains == toset(["*."]) &&
       aws_route53_resolver_firewall_rule.browser_allow.action == "ALLOW" &&
+      aws_route53_resolver_firewall_rule.browser_allow.firewall_domain_redirection_action == "TRUST_REDIRECTION_DOMAIN" &&
       aws_route53_resolver_firewall_rule.browser_block.action == "BLOCK" &&
       aws_route53_resolver_firewall_rule.browser_block.block_response == "NXDOMAIN" &&
       aws_route53_resolver_firewall_rule.browser_allow.priority < aws_route53_resolver_firewall_rule.browser_block.priority &&

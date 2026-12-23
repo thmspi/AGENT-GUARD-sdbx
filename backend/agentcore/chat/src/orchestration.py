@@ -67,7 +67,11 @@ class ResearchResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     findings: str = Text
-    sources: list[str] = Field(default_factory=list, max_length=10)
+    sources: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Document IDs read with read_document and source_id values returned by browse_page; never tool names or URLs.",
+    )
     unavailable: list[str] = Items
 
 
@@ -227,7 +231,7 @@ class Invocation:
     def delegation_tools(self):
         @tool(context=True)
         async def delegate_research(task: str, tool_context: ToolContext) -> str:
-            """Ask the research specialist to find authorized documents and cite their source IDs for one self-contained task."""
+            """Ask the research specialist to find authorized documents and web pages and cite their source IDs. Call at most once per request, with every document, URL and question in this one task."""
             return await self.delegate("research", task, tool_context)
 
         @tool(context=True)

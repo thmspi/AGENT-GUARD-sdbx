@@ -229,8 +229,9 @@ resource "aws_security_group" "browser" {
 
 ###############################
 # DNS allowlist:
-# Allowlisted domains resolve; every other query is answered NXDOMAIN, and a
-# DNS Firewall outage blocks resolution instead of failing open.
+# Allowlisted domains resolve, including the CNAME chain their owners publish;
+# every other query is answered NXDOMAIN, and a DNS Firewall outage blocks
+# resolution instead of failing open.
 ###############################
 
 resource "aws_route53_resolver_firewall_domain_list" "browser_allowed" {
@@ -247,13 +248,14 @@ resource "aws_route53_resolver_firewall_rule_group" "browser" {
   name = "${local.name}-browser"
 }
 
-# Resolve reviewed reference domains.
+# Resolve reviewed reference domains through their CDN aliases, such as en.wikipedia.org to dyna.wikimedia.org.
 resource "aws_route53_resolver_firewall_rule" "browser_allow" {
-  name                    = "allow-reviewed-domains"
-  action                  = "ALLOW"
-  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.browser_allowed.id
-  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.browser.id
-  priority                = 100
+  name                               = "allow-reviewed-domains"
+  action                             = "ALLOW"
+  firewall_domain_redirection_action = "TRUST_REDIRECTION_DOMAIN"
+  firewall_domain_list_id            = aws_route53_resolver_firewall_domain_list.browser_allowed.id
+  firewall_rule_group_id             = aws_route53_resolver_firewall_rule_group.browser.id
+  priority                           = 100
 }
 
 # Refuse every other domain.
