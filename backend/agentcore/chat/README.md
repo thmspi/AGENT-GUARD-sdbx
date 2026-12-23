@@ -125,8 +125,10 @@ The API preserves `delta`/`done`/`error`. An answer arrives as one checked delta
 403/503, malformed JSON, unexpected fields and oversized responses produce a
 sanitized stream error with no unchecked text. Sessions are server-generated and
 fresh for every request. The HTTPS adapter makes one invocation attempt with a
-3-second connection timeout and a 50-second read timeout; Lambda/CloudFront allow 60 seconds and the streaming integration
-65 seconds. Slow or cold invocations can fail this bound. Persistent conversation
+3-second connection timeout and a 100-second read timeout. The Lambda allows 110 seconds and the streaming
+integration 120 seconds. While the Runtime works, the API sends an SSE `: keepalive` comment
+every 15 seconds so CloudFront's 60-second idle timeout does not close the stream.
+Slow or cold invocations can still fail this bound. Persistent conversation
 memory, request deduplication and cancellation remain C04/C08 work.
 
 Review the runner plan for ECR, KMS, Guardrail, Runtime, endpoint, logs, IAM and API
@@ -185,7 +187,7 @@ token lifetime is 15 minutes. No role claim in a prompt or tool argument grants
 permission. The adapter only accepts the configured HTTPS Gateway host, checks
 the JSON-RPC response and document source ID, and applies input safety to the
 returned content before another model call. Invocations allow at most two
-sequential tool calls and a 40-second window for the whole orchestration.
+sequential tool calls and a 90-second window for the whole orchestration.
 A policy denial terminates the agent request with `tool_denied`; the API emits a
 sanitized error event when that Runtime response is received. Service failures
 and safety blocks remain distinct at Runtime.
@@ -316,7 +318,7 @@ unknown fields and unsupported settings fail closed. Current supported settings:
 | `prompts` | For `orchestrator`, `research` and `analysis`: prompt ARN without version, explicit numeric published `version` and `variant` |
 | `safety_provider` | `bedrock`; input/output and recalled-passage checks remain mandatory |
 | `max_tokens` | Integer 1–2048 |
-| `timeout_seconds` | Integer 1–40 for the agent generation stage |
+| `timeout_seconds` | Integer 1–90 for the agent generation stage |
 | `resources` | Region, Gateway URL, published guardrail ID/version, archive/short/long-term memory IDs, extraction strategy IDs, and the custom code interpreter and browser IDs (the public `aws.codeinterpreter.v1` and `aws.browser.v1` are refused) |
 
 Only AppConfig discovery (`APPCONFIG_APPLICATION_ID`, `APPCONFIG_ENVIRONMENT_ID`,

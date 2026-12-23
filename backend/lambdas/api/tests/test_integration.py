@@ -8,8 +8,10 @@ Responsibilities:
     - Verify runtime polling, invocation metadata, and incremental HTTP delivery.
 """
 
+import itertools
 import json
 import os
+import time
 from unittest.mock import Mock, patch
 from unittest.mock import call as mocked_call
 
@@ -159,6 +161,59 @@ def test_stream_emits_sanitized_error_after_partial_reply():
             b'event: delta\ndata: {"text": "first"}\n\n',
             b'event: error\ndata: {"message": "Response interrupted. Please try again."}\n\n',
         ]
+
+
+# Verify a slow Runtime reply keeps the stream alive with SSE comments before its answer.
+def test_stream_sends_keepalive_while_waiting():
+    def generate(_message, _token):
+        time.sleep(0.1)
+        yield "late"
+
+    with patch("runtime.reply", generate):
+        _, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
+        # Bound the read so a stream that never finishes fails instead of hanging.
+        frames = list(itertools.islice(chunks, 30))
+    assert frames[0] == b": keepalive\n\n"
+    assert set(frames[:-2]) == {b": keepalive\n\n"}
+    assert frames[-2:] == [
+        b'event: delta\ndata: {"text": "late"}\n\n',
+        b"event: done\ndata: {}\n\n",
+    ]
+
+
+# Verify each received chunk restarts the idle limit, so only silence ends the stream.
+def test_stream_idle_limit_restarts_after_each_chunk():
+    def generate(_message, _token):
+        time.sleep(0.2)
+        yield "first"
+        time.sleep(0.2)
+        yield "second"
+
+    with patch("runtime.reply", generate):
+        _, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
+        frames = [
+            item for item in itertools.islice(chunks, 100) if item != runtime.KEEPALIVE
+        ]
+    assert frames == [
+        b'event: delta\ndata: {"text": "first"}\n\n',
+        b'event: delta\ndata: {"text": "second"}\n\n',
+        b"event: done\ndata: {}\n\n",
+    ]
+
+
+# Verify a reply that stays silent past the idle limit ends with a sanitized error.
+def test_stream_stops_after_idle_limit():
+    def generate(_message, _token):
+        time.sleep(1)
+        yield "too late"
+
+    with patch("runtime.reply", generate):
+        _, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
+        frames = list(itertools.islice(chunks, 100))
+    assert set(frames[:-1]) == {b": keepalive\n\n"}
+    assert frames[-1] == (
+        b'event: error\ndata: {"message": "Response interrupted. Please try again."}\n\n'
+    )
 
 
 # Verify an explicit Gateway denial produces an error event without answer text.

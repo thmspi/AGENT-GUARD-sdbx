@@ -25,6 +25,20 @@ describe("SSE reader", () => {
     );
     expect(text).toBe("hello");
   });
+  it("ignores keepalive comments sent while the answer is pending", async () => {
+    let text = "";
+    await readEvents(
+      body([
+        ": keepalive\n\n",
+        ": keepalive\n\n",
+        'event: delta\ndata: {"text":"late"}\n\nevent: done\ndata: {}\n\n',
+      ]),
+      (value) => {
+        text += value;
+      },
+    );
+    expect(text).toBe("late");
+  });
   it("handles multibyte UTF-8 split inside a character", async () => {
     const bytes = new TextEncoder().encode(
       'event: delta\ndata: {"text":"😀"}\n\nevent: done\ndata: {}\n\n',

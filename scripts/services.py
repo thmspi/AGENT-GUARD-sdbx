@@ -201,6 +201,26 @@ EQUIVALENT_API_MUTATIONS = {
         "+                    if revision_order(previous) > revision_order(turn):",
         "Equal revision keys and the validated immutable identity imply identical turn contents.",
     ),
+    "runtime.x_heartbeats__mutmut_9": (
+        "-    threading.Thread(target=pump, daemon=True).start()",
+        "+    threading.Thread(target=pump, daemon=None).start()",
+        "The daemon flag only matters at interpreter exit; the Lambda runtime loop never exits while a reply is pending.",
+    ),
+    "runtime.x_heartbeats__mutmut_11": (
+        "-    threading.Thread(target=pump, daemon=True).start()",
+        "+    threading.Thread(target=pump, ).start()",
+        "The daemon flag only matters at interpreter exit; the Lambda runtime loop never exits while a reply is pending.",
+    ),
+    "runtime.x_heartbeats__mutmut_12": (
+        "-    threading.Thread(target=pump, daemon=True).start()",
+        "+    threading.Thread(target=pump, daemon=False).start()",
+        "The daemon flag only matters at interpreter exit; the Lambda runtime loop never exits while a reply is pending.",
+    ),
+    "runtime.x_heartbeats__mutmut_18": (
+        "-            if time.monotonic() > deadline:",
+        "+            if time.monotonic() >= deadline:",
+        "Monotonic time never lands exactly on the deadline after a blocking wait, so both comparisons stop at the same poll.",
+    ),
     "history.x_get_conversation__mutmut_169": (
         '-            turns[meta["turnId"]] = None',
         '+            turns[meta["turnId"]] = ""',

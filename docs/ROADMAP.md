@@ -977,6 +977,15 @@ and the wind demonstration to doc-b, so a reader does not need the denied catalo
 Shard 4 adds three live cases with no tool names: the solar generation figure,
 today's Wikipedia featured article and a nonce SHA-256 prefix.
 
+With explicit approval, the planning role's operational `terraform-e2e-kms-read`
+policy now allows decryption of the `reader-4` and `evaluator-4` parameters
+(validated with IAM Access Analyzer and the policy simulator on 2026-12-23).
+The orchestration budget rises from 40 to 90 seconds. The API's Runtime read
+timeout is 100 seconds, the Lambda timeout 110 seconds and the streaming
+integration timeout 120 seconds. The API sends an SSE keepalive comment every
+15 seconds, so CloudFront's 60-second idle timeout stays unchanged, and it ends
+the stream with a sanitized error after 105 silent seconds.
+
 ## X02 implementation record
 
 Status / blocker / next action: Verification; review the runner plan, then obtain

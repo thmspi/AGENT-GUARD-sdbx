@@ -31,7 +31,7 @@ def reply(message, token, conversation_id=None):
     conn = http.client.HTTPSConnection(os.environ["AGENTCORE_RUNTIME_HOST"], timeout=3)
     try:
         conn.connect()
-        conn.sock.settimeout(50)
+        conn.sock.settimeout(100)
         path = (
             "/runtimes/"
             + quote_plus(os.environ["AGENTCORE_RUNTIME_ARN"])

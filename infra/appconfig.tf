@@ -24,7 +24,7 @@ locals {
     prompts         = local.prompt_selection
     safety_provider = "bedrock"
     max_tokens      = 2048
-    timeout_seconds = 40
+    timeout_seconds = 90
     resources = {
       region               = var.region
       guardrail_id         = aws_bedrock_guardrail.chat.guardrail_id

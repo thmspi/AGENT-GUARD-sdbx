@@ -710,14 +710,14 @@ run "dev_security_boundaries" {
     error_message = "Require published content safety checks and pre-created encrypted Runtime logs."
   }
 
-  # Allow a buffered safety-checked answer enough time across the complete delivery path.
+  # Allow a 90-second Runtime answer; stream keepalives keep CloudFront's 60-second idle timeout from firing.
   assert {
     condition = (
-      aws_lambda_function.app["api"].timeout == 60 &&
+      aws_lambda_function.app["api"].timeout == 110 &&
       one([for origin in aws_cloudfront_distribution.web.origin : origin.custom_origin_config[0].origin_read_timeout if origin.origin_id == "api"]) == 60 &&
-      jsondecode(file("${path.module}/openapi/openapi.json.tftpl")).paths["/api/v1/chat/messages/stream"].post["x-amazon-apigateway-integration"].timeoutInMillis == 65000
+      jsondecode(file("${path.module}/openapi/openapi.json.tftpl")).paths["/api/v1/chat/messages/stream"].post["x-amazon-apigateway-integration"].timeoutInMillis == 120000
     )
-    error_message = "CloudFront and API Gateway must allow the Runtime adapter's bounded wait."
+    error_message = "Lambda and API Gateway must outlast the Runtime adapter's 100-second wait."
   }
 
   # Lambda encryption and signing.

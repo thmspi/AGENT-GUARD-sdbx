@@ -79,8 +79,9 @@ export async function reply(
   await send(page, prompt);
   const response = await stream;
   expect(response.status()).toBe(200);
+  // The Runtime may take up to 90 seconds; keepalives hold the stream open meanwhile.
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible({
-    timeout: 60_000,
+    timeout: 120_000,
   });
   const frames = await streamFrames(page);
   const errorCode = frames?.match(

@@ -16,7 +16,7 @@
 # Describe the deployed function runtime.
 locals {
   functions = {
-    api  = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 60 }
+    api  = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 110 }
     mock = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 5 }
   }
 }

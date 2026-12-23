@@ -104,7 +104,7 @@ def reader(monkeypatch):
                 ],
                 "safety_provider": ["off", "llama_guard"],
                 "max_tokens": [True, 0, 2049, 1.5],
-                "timeout_seconds": [False, 0, 41, "40"],
+                "timeout_seconds": [False, 0, 91, "40"],
             }.items()
             for value in values
         ],
@@ -262,7 +262,7 @@ def test_bad_response(reader, kind):
 
 # Accept every memory mode and preserve exact values at both execution-budget boundaries.
 @pytest.mark.parametrize("mode", ["off", "short", "full"])
-@pytest.mark.parametrize("tokens,seconds", [(1, 1), (2048, 40)])
+@pytest.mark.parametrize("tokens,seconds", [(1, 1), (2048, 90)])
 def test_valid_settings(mode, tokens, seconds):
     value = {
         **BASELINE,

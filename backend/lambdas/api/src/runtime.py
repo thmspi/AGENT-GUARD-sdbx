@@ -12,6 +12,8 @@ import http.client
 import itertools
 import json
 import os
+import queue
+import threading
 import time
 from types import SimpleNamespace
 
@@ -24,6 +26,44 @@ from services import UnauthorizedError, bearer_token, identity
 
 def frame(name, data):
     return f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+# CloudFront closes an origin response after 60 idle seconds; comments keep it open.
+HEARTBEAT_SECONDS = 15
+# Stop waiting once the Runtime adapter's own 100-second read timeout should have fired.
+IDLE_LIMIT_SECONDS = 105
+KEEPALIVE = b": keepalive\n\n"
+
+
+def heartbeats(produce):
+    """Yield items from a blocking iterator, and None after each idle interval."""
+    items = queue.Queue()
+
+    def pump():
+        try:
+            for item in produce():
+                items.put((True, item))
+            items.put((False, None))
+        except Exception as error:  # noqa: BLE001 - re-raised on the stream thread
+            items.put((False, error))
+
+    threading.Thread(target=pump, daemon=True).start()
+    deadline = time.monotonic() + IDLE_LIMIT_SECONDS
+    while True:
+        try:
+            more, value = items.get(timeout=HEARTBEAT_SECONDS)
+        except queue.Empty:
+            if time.monotonic() > deadline:
+                raise TimeoutError from None
+            yield None
+            continue
+        deadline = time.monotonic() + IDLE_LIMIT_SECONDS
+        if more:
+            yield value
+        elif value is None:
+            return
+        else:
+            raise value
 
 
 def stream_response(event):
@@ -69,12 +109,14 @@ def stream_response(event):
 
     def events():
         try:
-            for text in (
-                reply(message, token, conversation_id)
-                if conversation_id is not None
-                else reply(message, token)
+            for text in heartbeats(
+                lambda: (
+                    reply(message, token, conversation_id)
+                    if conversation_id is not None
+                    else reply(message, token)
+                )
             ):
-                yield frame("delta", {"text": text})
+                yield KEEPALIVE if text is None else frame("delta", {"text": text})
             yield frame("done", {})
         except ToolDeniedError:
             yield frame(
