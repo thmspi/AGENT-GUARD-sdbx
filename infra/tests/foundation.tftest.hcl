@@ -131,6 +131,13 @@ mock_provider "aws" {
       agent_runtime_version = "1"
     }
   }
+  mock_resource "aws_grafana_workspace" {
+    override_during = plan
+    defaults = {
+      id       = "g-abcdef1234"
+      endpoint = "g-abcdef1234.grafana-workspace.eu-west-1.amazonaws.com"
+    }
+  }
   mock_resource "aws_bedrockagentcore_agent_runtime_endpoint" {
     override_during = plan
     defaults        = { agent_runtime_endpoint_arn = "arn:aws:bedrock-agentcore:eu-west-3:000000000000:runtime/agent_guard_dev_chat-abcdefghij/runtime-endpoint/live" }
@@ -224,7 +231,7 @@ override_resource {
 
 run "dev_security_boundaries" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
 
   # Reject unsupported capabilities with the same schema shipped in the Runtime image.
   assert {
@@ -371,6 +378,12 @@ run "dev_security_boundaries" {
       aws_s3_bucket_public_access_block.browser_policy.block_public_policy
     )
     error_message = "The browser network must expose no public interfaces and allow only HTTPS and VPC DNS."
+  }
+
+  # Keep the monitoring workspace off until an administrator is named.
+  assert {
+    condition     = length(aws_grafana_workspace.monitoring) == 0 && length(terraform_data.grafana_publish) == 0 && length(aws_iam_role.grafana) == 0
+    error_message = "Without a Grafana administrator no monitoring resources may exist."
   }
 
   # Count prompt resolution failures toward automatic configuration rollback.
@@ -948,7 +961,7 @@ run "dev_security_boundaries" {
 # Verify production shares account logging ownership and preserves edge protection.
 run "prod_account_ownership" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
   variables {
     environment = "prod"
   }
@@ -979,7 +992,7 @@ run "prod_account_ownership" {
 # Verify playground uses separate resource names without taking shared account ownership.
 run "playground_isolation" {
   command   = plan
-  providers = { aws = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
   variables {
     environment = "playground"
   }
@@ -1016,4 +1029,101 @@ run "playground_isolation" {
     )
     error_message = "Playground AppConfig rollout must take two minutes with a three-minute bake."
   }
+}
+
+###############################
+# Monitoring workspace
+###############################
+
+# Verify the workspace is read-only, administrator-gated and publishes a dashboard that links alerts to their content.
+run "grafana_monitoring" {
+  command   = plan
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  variables {
+    environment           = "dev"
+    grafana_admin_user_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  }
+  override_resource {
+    target          = aws_cloudwatch_log_group.chat_runtime["DEFAULT"]
+    override_during = plan
+    values          = { arn = "arn:aws:logs:eu-west-3:000000000000:log-group:/aws/bedrock-agentcore/runtimes/chat-DEFAULT" }
+  }
+  override_resource {
+    target          = aws_cloudwatch_log_group.chat_runtime["live"]
+    override_during = plan
+    values          = { arn = "arn:aws:logs:eu-west-3:000000000000:log-group:/aws/bedrock-agentcore/runtimes/chat-live" }
+  }
+
+  # Sign in only through IAM Identity Center and give the supplied user the administrator role.
+  assert {
+    condition = (
+      toset(aws_grafana_workspace.monitoring[0].authentication_providers) == toset(["AWS_SSO"]) &&
+      aws_grafana_workspace.monitoring[0].account_access_type == "CURRENT_ACCOUNT" &&
+      aws_grafana_workspace.monitoring[0].permission_type == "CUSTOMER_MANAGED" &&
+      aws_grafana_role_association.admin[0].role == "ADMIN" &&
+      toset(aws_grafana_role_association.admin[0].user_ids) == toset(["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"])
+    )
+    error_message = "Grafana must authenticate through IAM Identity Center with the named administrator."
+  }
+
+  # Grafana may only read telemetry, and may assume the role only from this account's workspaces.
+  assert {
+    condition = (
+      alltrue([for statement in data.aws_iam_policy_document.grafana_read.statement : statement.effect == "Allow" && alltrue([for action in statement.actions : can(regex("^(logs:(Start|Stop|Get|Filter|Describe)|cloudwatch:(Get|List|Describe)|xray:(Get|BatchGet))", action))])]) &&
+      one([for statement in data.aws_iam_policy_document.grafana_read.statement : statement if statement.sid == "QueryRuntimeAndAlertLogs"]).resources == toset([
+        "arn:aws:logs:eu-west-3:000000000000:log-group:/aws/bedrock-agentcore/runtimes/agent_guard_dev_chat-*",
+        "arn:aws:logs:eu-west-3:000000000000:log-group:/aws/bedrock-agentcore/runtimes/agent_guard_dev_chat-*:*",
+        "arn:aws:logs:eu-west-3:000000000000:log-group:/agent-guard/agent-guard-dev/security-alerts",
+        "arn:aws:logs:eu-west-3:000000000000:log-group:/agent-guard/agent-guard-dev/security-alerts:*",
+        "arn:aws:logs:eu-west-3:000000000000:log-group:aws/spans",
+        "arn:aws:logs:eu-west-3:000000000000:log-group:aws/spans:*",
+      ]) &&
+      length([for statement in data.aws_iam_policy_document.grafana_trust.statement : statement if length(statement.condition) == 2]) == 1 &&
+      one(data.aws_iam_policy_document.grafana_trust.statement[0].principals).identifiers == toset(["grafana.amazonaws.com"])
+    )
+    error_message = "The Grafana role must be read-only, scoped to Runtime, alert and span logs, and assumable only by this account's workspaces."
+  }
+
+  # Publish one dashboard whose panels all report no data explicitly and whose alert panel reads only the restricted group.
+  assert {
+    condition = (
+      length(jsondecode(local.grafana_dashboard_json).panels) == length(local.grafana_panels) &&
+      alltrue([for panel in jsondecode(local.grafana_dashboard_json).panels : panel.fieldConfig.defaults.noValue == "No data" && panel.targets[0].queryMode == "Logs"]) &&
+      alltrue([for panel in jsondecode(local.grafana_dashboard_json).panels : length(panel.targets[0].logGroups) == (strcontains(panel.targets[0].expression, "$alert") ? 1 : 2)]) &&
+      alltrue([for panel in jsondecode(local.grafana_dashboard_json).panels : strcontains(panel.targets[0].expression, "$alert") == (panel.targets[0].logGroups[0].name == aws_cloudwatch_log_group.security_alerts.name)]) &&
+      alltrue([for panel in jsondecode(local.grafana_dashboard_json).panels : !strcontains(panel.targets[0].expression, "body.prompt") || panel.targets[0].logGroups[0].name == aws_cloudwatch_log_group.security_alerts.name])
+    )
+    error_message = "Only the alert-content panel may read the restricted alert group, and every panel must show an explicit no-data state."
+  }
+
+  # Link each alert to its prompt on this dashboard and to its trace in X-Ray.
+  assert {
+    condition = (
+      length([for panel in jsondecode(local.grafana_dashboard_json).panels : panel if length(panel.fieldConfig.defaults.links) == 2]) == 1 &&
+      one([for panel in jsondecode(local.grafana_dashboard_json).panels : panel if length(panel.fieldConfig.defaults.links) == 2]).fieldConfig.defaults.links[0].url == "/d/agent-guard-genai?var-alert=$${__data.fields[\"attributes.alert.id\"]}&$${__url_time_range}" &&
+      strcontains(one([for panel in jsondecode(local.grafana_dashboard_json).panels : panel if length(panel.fieldConfig.defaults.links) == 2]).fieldConfig.defaults.links[1].url, "agent-guard-xray") &&
+      jsondecode(local.grafana_dashboard_json).templating.list[0].name == "alert"
+    )
+    error_message = "Each alert must link to its prompt and trace."
+  }
+
+  # Every requested signal has a panel.
+  assert {
+    condition = alltrue([
+      for needle in ["cost.estimated_usd", "duration_ms", "agent_guard.tool_call", "tool.timeouts", "attributes.outcome = \"timeout\"", "guardrail.phase", "guardrail.stage", "session.id", "agent_guard.security_alert", "gen_ai.usage.input_tokens"] :
+      anytrue([for panel in local.grafana_panels : strcontains(panel.query, needle)])
+    ])
+    error_message = "The dashboard must cover cost, delay, tools, timeouts, sessions, guardrail phases and alerts."
+  }
+}
+
+# Verify an administrator value that is not an Identity Center user ID is rejected before planning.
+run "grafana_admin_user_id_rejects_non_ids" {
+  command   = plan
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  variables {
+    environment           = "dev"
+    grafana_admin_user_id = "thomas"
+  }
+  expect_failures = [var.grafana_admin_user_id]
 }

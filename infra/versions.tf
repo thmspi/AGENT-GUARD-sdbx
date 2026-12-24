@@ -72,3 +72,9 @@ provider "aws" {
   alias  = "policy"
   region = var.region
 }
+
+# Managed Grafana is offered in Ireland, not Paris; the workspace queries Paris telemetry.
+provider "aws" {
+  alias  = "grafana"
+  region = "eu-west-1"
+}
