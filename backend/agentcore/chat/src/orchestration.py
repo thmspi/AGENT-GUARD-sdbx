@@ -257,4 +257,7 @@ class Invocation:
         # Strands raises on max_tokens, so a truncated answer never reaches this check.
         if result.stop_reason not in {"end_turn", "stop_sequence"}:
             raise ValueError
-        return "".join(block["text"] for block in result.message["content"])
+        # Ergo prepends reasoningContent blocks; only text blocks form the answer.
+        return "".join(
+            block["text"] for block in result.message["content"] if "text" in block
+        )

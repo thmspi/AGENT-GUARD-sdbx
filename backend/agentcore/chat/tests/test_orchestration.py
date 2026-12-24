@@ -569,7 +569,13 @@ def test_reply_blocks_and_unicode(harness, monkeypatch, resolved_prompts):
         invoke_async=AsyncMock(
             return_value=Mock(
                 stop_reason="end_turn",
-                message={"content": [{"text": "A"}, {"text": "B"}]},
+                message={
+                    "content": [
+                        {"reasoningContent": {"redactedContent": b"opaque"}},
+                        {"text": "A"},
+                        {"text": "B"},
+                    ]
+                },
             )
         )
     )
