@@ -19,6 +19,9 @@ locals {
   chat_image        = jsondecode(file("${path.module}/../artifacts/agentcore/chat/image.json"))
   chat_runtime_name = replace("${local.name}_chat", "-", "_")
   chat_logs_arn     = "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/bedrock-agentcore/runtimes/${local.chat_runtime_name}-*"
+  # Label and EU on-demand USD price per million input, output and cached-input tokens of the chat model; change with chat_model_profile.
+  chat_model_name  = "amazon.nova-2-lite-v1:0"
+  chat_model_price = "0.484,4.059,0.121"
 }
 
 # Encrypt Runtime images and the safety policy with a rotating customer-managed key.
@@ -186,6 +189,16 @@ data "aws_iam_policy_document" "chat_runtime" {
     actions   = ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"]
     resources = ["${aws_appconfig_application.chat.arn}/environment/${aws_appconfig_environment.chat.environment_id}/configuration/${aws_appconfig_configuration_profile.chat.configuration_profile_id}"]
   }
+  # Write alert content only to the restricted group; the Runtime cannot read it back.
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.security_alerts.arn}:*"]
+  }
+  statement {
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"]
+    resources = ["*"]
+    # X-Ray ingestion and sampling do not support resource-level permissions.
+  }
 }
 
 # Attach Runtime permissions separately from its scoped model inference policy.
@@ -236,6 +249,13 @@ resource "aws_bedrockagentcore_agent_runtime" "chat" {
     APPCONFIG_APPLICATION_ID = aws_appconfig_application.chat.id
     APPCONFIG_ENVIRONMENT_ID = aws_appconfig_environment.chat.environment_id
     APPCONFIG_PROFILE_ID     = aws_appconfig_configuration_profile.chat.configuration_profile_id
+    # Start the OpenTelemetry logs pipeline, label telemetry, and name the restricted destination for alert content.
+    OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED = "true"
+    OTEL_RESOURCE_ATTRIBUTES                         = "deployment.environment.name=${var.environment}"
+    DEPLOYMENT_ENVIRONMENT                           = var.environment
+    MODEL_NAME                                       = local.chat_model_name
+    MODEL_PRICE_USD_PER_MILLION_TOKENS               = local.chat_model_price
+    SECURITY_ALERT_LOG_GROUP                         = aws_cloudwatch_log_group.security_alerts.name
   }
   depends_on = [terraform_data.chat_image, aws_iam_role_policy.chat_runtime, aws_iam_role_policy.stream_bedrock, aws_bedrockagentcore_policy.read_document, aws_bedrockagentcore_policy.catalogue, aws_bedrockagentcore_policy.execute_python, aws_bedrockagentcore_policy.browse_page]
 }
@@ -248,10 +268,29 @@ resource "aws_cloudwatch_log_group" "chat_runtime" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
+# Receive OpenTelemetry log records before the first export; AgentCore creates this stream only in groups it owns.
+resource "aws_cloudwatch_log_stream" "chat_runtime_otel" {
+  for_each       = aws_cloudwatch_log_group.chat_runtime
+  name           = "otel-rt-logs"
+  log_group_name = each.value.name
+}
+
+###############################
+# Security alert content
+# Hold the prompt and flagged content behind each alert, apart from ordinary telemetry.
+###############################
+
+# Encrypt alert content; grant read access only to security reviewers and the dashboard data source.
+resource "aws_cloudwatch_log_group" "security_alerts" {
+  name              = "/agent-guard/${local.name}/security-alerts"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.logs.arn
+}
+
 # Advance the live endpoint only to the Runtime version in this approved plan.
 resource "aws_bedrockagentcore_agent_runtime_endpoint" "chat" {
   name                  = "live"
   agent_runtime_id      = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_id
   agent_runtime_version = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
-  depends_on            = [aws_cloudwatch_log_group.chat_runtime, terraform_data.chat_config_ready]
+  depends_on            = [aws_cloudwatch_log_group.chat_runtime, aws_cloudwatch_log_stream.chat_runtime_otel, terraform_data.chat_config_ready]
 }

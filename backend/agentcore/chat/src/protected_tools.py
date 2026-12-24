@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from strands import tool
 from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
 
+import telemetry
 from capabilities import resource
 from safety import Decision, check
 
@@ -69,6 +70,10 @@ class ToolDeniedError(Exception):
 
 class ToolSafetyError(Exception):
     pass
+
+
+class ToolTimeoutError(ValueError):
+    """The Gateway did not answer within the tool's time limit."""
 
 
 def authorization(headers):
@@ -336,7 +341,8 @@ class ProtectedTools:
             self.calls[budget] += 1
             value = gateway_call(self.credential, name, arguments)
             passage = json.dumps(value, ensure_ascii=False)
-            decision = check(passage, "INPUT")
+            with telemetry.stage("tool_result"):
+                decision = check(passage, "INPUT")
             if decision == Decision.BLOCKED:
                 raise ToolSafetyError
             if decision != Decision.ALLOWED:
@@ -359,6 +365,8 @@ class ProtectedTools:
             self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()
+        except TimeoutError:
+            self.failure = ToolTimeoutError("Tool unavailable")
         except (
             OSError,
             http.client.HTTPException,

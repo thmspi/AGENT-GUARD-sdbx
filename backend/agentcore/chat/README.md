@@ -645,3 +645,41 @@ After an approved deployment, verify research-only, analysis-only and combined
 requests through the authenticated UI, a reader/evaluator denial during research,
 an injection attempt in a task, a rollout that changes a prompt version while an
 invocation keeps its original set, and rollback to the previous release.
+
+## GenAI observability
+
+The container starts through `opentelemetry-instrument` (AWS Distro for OpenTelemetry), so
+Strands and HTTP spans reach X-Ray, and `src/telemetry.py` adds OpenTelemetry log records
+to the Runtime log group. ADOT exports them to the group's `otel-rt-logs` stream. AgentCore
+creates that stream only in log groups it owns, and the metrics exporter creates it only at
+its first flush, so Terraform creates it; until it exists every log export fails with HTTP 400. The records carry the active trace ID. Records never contain
+prompts, replies, tool payloads, JWTs or conversation IDs. `session.id` is a 16-character
+SHA-256 digest of the conversation ID, so a conversation's cost and duration can be
+grouped in CloudWatch Logs Insights without exposing the ID. Telemetry failures are
+logged and never change the response.
+
+| Record (`body`) | Emitted | Main attributes |
+| --- | --- | --- |
+| `agent_guard.request` | Once per request, whatever the outcome | `outcome` (`ok`, an error code, `timeout`), `duration_ms`, token counts, `cost.estimated_usd`, `model.latency_ms`, `tool.calls`/`failures`/`timeouts`, `guardrail.checks`/`blocks`, `alerts` |
+| `agent_guard.agent` | Once per finished agent | `agent.role`, token counts, `cost.estimated_usd`, `model.latency_ms` |
+| `agent_guard.tool_call` | Every tool call | `tool.name`, `tool.outcome` (`ok`, `denied`, `blocked`, `timeout`, `error`, `cancelled`), `duration_ms` |
+| `agent_guard.guardrail` | Every safety check | `guardrail.phase` (`pre` for INPUT checks, `post` for OUTPUT checks), `guardrail.stage` (`prompt`, `memory`, `tool_result`, `handoff_task`, `handoff_result`, `reply`), `guardrail.decision` |
+| `agent_guard.security_alert` | A guardrail block, a denied tool call or a tool outside an agent's allowlist | `alert.id`, `alert.kind`, `alert.stage` |
+
+Session duration is the span between a `session.id`'s first and last record. Cost is
+estimated from `MODEL_PRICE_USD_PER_MILLION_TOKENS` (input, output, cached input), set in
+`infra/agentcore.tf` beside the model. When the price is missing or invalid, the cost
+attribute is omitted instead of reported as zero. Requests that fail before the model
+reports usage show no tokens or cost.
+
+Each alert also writes one record in the OpenTelemetry log data model to the encrypted
+security-alerts log group (`SECURITY_ALERT_LOG_GROUP`). Its `body` holds the request
+`prompt` and the flagged `content` (each cut at 8 KiB), and its attributes hold the same
+`alert.id`, the raw `conversation.id` for the archive, and the `traceId` for X-Ray. The
+Runtime can write this group but not read it; grant read access only to security
+reviewers and the dashboard data source. Retention is 365 days.
+
+Alert content is the only place prompt text enters telemetry. It is enabled by
+`SECURITY_ALERT_LOG_GROUP`; leave the setting out to keep alerts to the ordinary
+records above. Cloud verification of the exporter, X-Ray Transaction Search and the log
+group permissions is still pending.
