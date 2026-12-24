@@ -83,10 +83,9 @@ data "aws_iam_policy_document" "stream_bedrock" {
   statement {
     effect  = "Allow"
     actions = ["bedrock:InvokeModelWithResponseStream"]
-    # The global profile routes to any supported Region, so the Region-less model ARN is required.
     resources = [
-      "arn:${data.aws_partition.current.partition}:bedrock:${var.region}::foundation-model/amazon.ergo-1.0",
-      "arn:${data.aws_partition.current.partition}:bedrock:::foundation-model/amazon.ergo-1.0",
+      for region in ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"] :
+      "arn:${data.aws_partition.current.partition}:bedrock:${region}::foundation-model/amazon.nova-2-lite-v1:0"
     ]
     condition {
       test     = "StringEquals"

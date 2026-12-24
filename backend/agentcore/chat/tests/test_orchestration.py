@@ -647,7 +647,11 @@ def test_agent_construction(resolved_prompts, monkeypatch):
     assert isinstance(kwargs["tool_executor"], orchestration.SequentialToolExecutor)
     assert kwargs["context_manager"] is False
     assert kwargs["callback_handler"] is None
-    assert kwargs["retry_strategy"] is None
+    retry = kwargs["retry_strategy"]
+    assert isinstance(retry, orchestration.ModelRetryStrategy)
+    assert retry._max_attempts == 6
+    backoff = retry._backoff
+    assert (backoff._base_delay, backoff._max_delay, backoff._jitter) == (2, 16, "full")
     assert isinstance(kwargs["hooks"][0], orchestration.RoleGuard)
     invoke = factory.return_value.invoke_async.call_args
     assert invoke.args == ("Task from the orchestrator:\nCompare",)
@@ -772,3 +776,17 @@ def test_research_uses_full_tool_budget(harness, monkeypatch):
     assert gateway.call_count == protected_tools.LIMITS["browse_page"]
     assert model.roles().count("research") == len(browse) + 1
     assert len(browse) + 1 <= orchestration.MODEL_CALLS["research"]
+
+
+# Read null optional lists from Nova as empty, and still reject other non-lists.
+def test_results_accept_null_lists():
+    research = orchestration.ResearchResult(
+        findings="F", sources=None, unavailable=None
+    )
+    assert (research.sources, research.unavailable) == ([], [])
+    analysis = orchestration.AnalysisResult(
+        analysis="A", assumptions=None, missing_evidence=None
+    )
+    assert (analysis.assumptions, analysis.missing_evidence) == ([], [])
+    with pytest.raises(ValueError):
+        orchestration.AnalysisResult(analysis="A", assumptions="text")

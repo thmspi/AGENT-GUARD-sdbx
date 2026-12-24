@@ -186,7 +186,7 @@ async def execute(prompt, credential, conversation_id, capabilities, prompts):
             boto_client_config=Config(
                 connect_timeout=3,
                 read_timeout=20,
-                retries={"total_max_attempts": 4, "mode": "standard"},
+                retries={"total_max_attempts": 2, "mode": "standard"},
             ),
         )
         invocation = Invocation(credential, capabilities, prompts, model)

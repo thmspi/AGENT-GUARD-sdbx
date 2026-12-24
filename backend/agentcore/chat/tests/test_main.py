@@ -95,7 +95,7 @@ def test_success_and_request_isolation(
     assert config["max_tokens"] == 2048
     assert config["boto_client_config"].connect_timeout == 3
     assert config["boto_client_config"].read_timeout == 20
-    assert config["boto_client_config"].retries["total_max_attempts"] == 4
+    assert config["boto_client_config"].retries["total_max_attempts"] == 2
 
 
 # Fail closed before safety, memory or inference when the prompt set cannot be resolved.
