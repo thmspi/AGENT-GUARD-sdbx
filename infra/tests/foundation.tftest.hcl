@@ -1041,7 +1041,7 @@ run "grafana_monitoring" {
   providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
   variables {
     environment           = "dev"
-    grafana_admin_user_id = "1234567890-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    grafana_admin_user_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
   }
   override_resource {
     target          = aws_cloudwatch_log_group.chat_runtime["DEFAULT"]
@@ -1061,7 +1061,7 @@ run "grafana_monitoring" {
       aws_grafana_workspace.monitoring[0].account_access_type == "CURRENT_ACCOUNT" &&
       aws_grafana_workspace.monitoring[0].permission_type == "CUSTOMER_MANAGED" &&
       aws_grafana_role_association.admin[0].role == "ADMIN" &&
-      toset(aws_grafana_role_association.admin[0].user_ids) == toset(["1234567890-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"])
+      toset(aws_grafana_role_association.admin[0].user_ids) == toset(["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"])
     )
     error_message = "Grafana must authenticate through IAM Identity Center with the named administrator."
   }
@@ -1115,4 +1115,15 @@ run "grafana_monitoring" {
     ])
     error_message = "The dashboard must cover cost, delay, tools, timeouts, sessions, guardrail phases and alerts."
   }
+}
+
+# Verify an administrator value that is not an Identity Center user ID is rejected before planning.
+run "grafana_admin_user_id_rejects_non_ids" {
+  command   = plan
+  providers = { aws = aws.mocked, aws.grafana = aws.mocked, aws.policy = aws.policy, awscc = awscc, random = random }
+  variables {
+    environment           = "dev"
+    grafana_admin_user_id = "thomas"
+  }
+  expect_failures = [var.grafana_admin_user_id]
 }

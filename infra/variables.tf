@@ -28,7 +28,7 @@ variable "grafana_admin_user_id" {
   default     = ""
   description = "IAM Identity Center user ID of the Grafana administrator; empty keeps the monitoring workspace off."
   validation {
-    condition     = var.grafana_admin_user_id == "" || can(regex("^[0-9a-f]{10}-[0-9a-f-]{36}$", var.grafana_admin_user_id))
-    error_message = "Use the Identity Center user ID, for example 1234567890-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee."
+    condition     = var.grafana_admin_user_id == "" || can(regex("^([0-9a-f]{10}-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.grafana_admin_user_id))
+    error_message = "Use the Identity Center user ID, for example aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee."
   }
 }

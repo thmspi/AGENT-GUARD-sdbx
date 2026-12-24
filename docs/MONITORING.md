@@ -21,9 +21,11 @@ nothing by itself.
 4. Sign in at the workspace URL (Terraform output `aws_grafana_workspace.monitoring`
    `endpoint`) with IAM Identity Center.
 
-The planning and apply roles also need permission for Grafana (`grafana:*` on the
-workspace), the IAM role and the service account. Update them in AWS with explicit
-approval before the first apply.
+The planning role's `ReadOnlyAccess` does not cover the service account and token
+reads. Grant it `grafana:ListWorkspaceServiceAccounts` and
+`grafana:ListWorkspaceServiceAccountTokens` on the workspace, in AWS with explicit
+approval, before the second plan. The apply role needs Grafana, IAM and Identity
+Center write access; `AdministratorAccess` covers it.
 
 ## What the dashboard shows
 
