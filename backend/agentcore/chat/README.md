@@ -650,9 +650,9 @@ invocation keeps its original set, and rollback to the previous release.
 
 The container starts through `opentelemetry-instrument` (AWS Distro for OpenTelemetry), so
 Strands and HTTP spans reach X-Ray, and `src/telemetry.py` adds OpenTelemetry log records
-to the Runtime log group. ADOT exports them to the group's `otel-rt-logs` stream, which
-Terraform creates because AgentCore only creates it in log groups it owns; without it every
-export batch fails with HTTP 400. The records carry the active trace ID. Records never contain
+to the Runtime log group. ADOT exports them to the group's `otel-rt-logs` stream. AgentCore
+creates that stream only in log groups it owns, and the metrics exporter creates it only at
+its first flush, so Terraform creates it; until it exists every log export fails with HTTP 400. The records carry the active trace ID. Records never contain
 prompts, replies, tool payloads, JWTs or conversation IDs. `session.id` is a 16-character
 SHA-256 digest of the conversation ID, so a conversation's cost and duration can be
 grouped in CloudWatch Logs Insights without exposing the ID. Telemetry failures are

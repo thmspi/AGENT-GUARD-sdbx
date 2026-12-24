@@ -685,6 +685,24 @@ def test_tool_monitor(
         }
 
 
+# Skip structured results and alert on a denial once, at the specialist's tool.
+@pytest.mark.parametrize(
+    "name,calls,alerts",
+    [("ResearchResult", 0, 0), ("AnalysisResult", 0, 0), ("delegate_research", 1, 0)],
+)
+def test_tool_monitor_internal_tools(
+    resolved_prompts, records, logs, name, calls, alerts
+):
+    event = tool_event(cancel="Invalid tool request")
+    event.tool_use["name"] = name
+    _, hook = monitor(resolved_prompts)
+    finished(work=lambda: hook.after_tool(event))
+    assert [c["tool.outcome"] for c in records("agent_guard.tool_call")] == [
+        "denied"
+    ] * calls
+    assert len(records("agent_guard.security_alert")) == alerts
+
+
 # Register the monitor on the Strands event it reads.
 def test_tool_monitor_registration(resolved_prompts):
     _, hook = monitor(resolved_prompts)

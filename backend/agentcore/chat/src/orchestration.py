@@ -97,6 +97,7 @@ class AnalysisResult(BaseModel):
 
 
 RESULTS = {"research": ResearchResult, "analysis": AnalysisResult}
+STRUCTURED = {model.__name__ for model in RESULTS.values()}
 
 
 class RoleGuard:
@@ -140,6 +141,9 @@ class ToolMonitor:
 
     def after_tool(self, event):
         name = event.tool_use["name"]
+        # Strands returns structured results through a tool; that is not a tool call.
+        if name in STRUCTURED:
+            return
         failure = self.invocation.recorded()
         if event.cancel_message == "Invalid tool request":
             result = "denied"
@@ -157,7 +161,8 @@ class ToolMonitor:
         else:
             result = "ok"
         telemetry.tool(self.role, name, result, event.duration or 0)
-        if result == "denied":
+        # A failed delegation repeats its specialist's denial, which already raised the alert.
+        if result == "denied" and name not in DELEGATIONS:
             telemetry.alert(
                 "tool_denied",
                 json.dumps(

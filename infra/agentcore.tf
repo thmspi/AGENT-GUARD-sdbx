@@ -268,19 +268,11 @@ resource "aws_cloudwatch_log_group" "chat_runtime" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
-# Receive OpenTelemetry log records; AgentCore exports them to this stream, which only it creates in groups it owns.
+# Receive OpenTelemetry log records before the first export; AgentCore creates this stream only in groups it owns.
 resource "aws_cloudwatch_log_stream" "chat_runtime_otel" {
   for_each       = aws_cloudwatch_log_group.chat_runtime
   name           = "otel-rt-logs"
   log_group_name = each.value.name
-}
-
-# Adopt the live stream the playground Runtime created before Terraform managed it.
-# shortcut: playground only, since no other environment has a deployed Runtime; delete after this applies to playground.
-import {
-  for_each = var.environment == "playground" ? toset(["live"]) : toset([])
-  to       = aws_cloudwatch_log_stream.chat_runtime_otel[each.key]
-  id       = "${aws_cloudwatch_log_group.chat_runtime[each.key].name}:otel-rt-logs"
 }
 
 ###############################
