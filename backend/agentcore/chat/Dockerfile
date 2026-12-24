@@ -24,4 +24,4 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ping', timeout=2).close()"]
-CMD ["uvicorn", "main:app", "--app-dir", "src", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+CMD ["opentelemetry-instrument", "uvicorn", "main:app", "--app-dir", "src", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

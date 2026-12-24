@@ -27,6 +27,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from strands.models import BedrockModel
 
+import telemetry
 from archive_scope import ConversationUnavailable, valid_id
 from capabilities import active_configuration, configuration, resource
 from memory import ConversationMemory
@@ -41,6 +42,7 @@ HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
 def application_error(code):
+    telemetry.outcome(code)
     if code == "safety_unavailable":
         LOGGER.warning("Safety check failed")
     # AgentCore maps container HTTP failures to generic 424 responses.
@@ -77,9 +79,20 @@ async def invoke(request):
     except ValueError, UnicodeError, RecursionError:
         return JSONResponse({"error": "invalid_request"}, 400, headers=HEADERS)
 
+    token = telemetry.begin(prompt, conversation_id)
+    with telemetry.TRACER.start_as_current_span("agent_guard.request") as span:
+        try:
+            return await serve(request, prompt, conversation_id)
+        finally:
+            await telemetry.finish(span)
+            telemetry.current.reset(token)
+
+
+async def serve(request, prompt, conversation_id):
     try:
         credential = authorization(request.headers)
     except ValueError:
+        telemetry.outcome("authentication_required")
         return JSONResponse({"error": "authentication_required"}, 401, headers=HEADERS)
 
     try:
@@ -88,6 +101,7 @@ async def invoke(request):
         LOGGER.warning("Capability configuration unavailable")
         return application_error("configuration_unavailable")
 
+    telemetry.current.get().configuration = capabilities.version
     token = active_configuration.set(capabilities)
     try:
         try:
@@ -107,7 +121,8 @@ async def invoke(request):
 
 
 async def execute(prompt, credential, conversation_id, capabilities, prompts):
-    decision = await run_in_threadpool(check, prompt, "INPUT")
+    with telemetry.stage("prompt"):
+        decision = await run_in_threadpool(check, prompt, "INPUT")
     if decision != Decision.ALLOWED:
         return application_error(
             "input_blocked" if decision == Decision.BLOCKED else "safety_unavailable"
@@ -139,7 +154,10 @@ async def execute(prompt, credential, conversation_id, capabilities, prompts):
                     for message in messages
                     for block in message["content"]
                 ]
-                recalled = await run_in_threadpool(check, "\n".join(passages), "INPUT")
+                with telemetry.stage("memory"):
+                    recalled = await run_in_threadpool(
+                        check, "\n".join(passages), "INPUT"
+                    )
                 if recalled != Decision.ALLOWED:
                     return application_error(
                         "input_blocked"
@@ -202,10 +220,13 @@ async def execute(prompt, credential, conversation_id, capabilities, prompts):
             return application_error("input_blocked")
         if isinstance(failure, HandoffBlocked):
             return application_error("output_blocked")
+        if isinstance(failure, TimeoutError):
+            telemetry.timeout()
         LOGGER.warning("Generation failed: %s", type(failure).__name__)
         return application_error("generation_unavailable")
 
-    decision = await run_in_threadpool(check, reply, "OUTPUT")
+    with telemetry.stage("reply"):
+        decision = await run_in_threadpool(check, reply, "OUTPUT")
     if decision != Decision.ALLOWED:
         return application_error(
             "output_blocked" if decision == Decision.BLOCKED else "safety_unavailable"

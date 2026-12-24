@@ -9,12 +9,14 @@ Responsibilities:
 """
 
 import re
+import time
 from enum import Enum
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+import telemetry
 from capabilities import resource
 
 
@@ -24,7 +26,7 @@ class Decision(Enum):
     SERVICE_ERROR = "service_error"
 
 
-def check(text, source):
+def evaluate(text, source):
     try:
         identifier = resource("guardrail_id")
         version = resource("guardrail_version")
@@ -55,3 +57,10 @@ def check(text, source):
         }.get(result["action"], Decision.SERVICE_ERROR)
     except BotoCoreError, ClientError, KeyError, ValueError, TypeError:
         return Decision.SERVICE_ERROR
+
+
+def check(text, source):
+    started = time.monotonic()
+    decision = evaluate(text, source)
+    telemetry.guardrail(source, decision, text, time.monotonic() - started)
+    return decision

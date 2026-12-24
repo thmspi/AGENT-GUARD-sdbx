@@ -201,6 +201,13 @@ override_resource {
   }
 }
 
+# Give the alert log group a stable identity for Runtime policy assertions.
+override_resource {
+  target          = aws_cloudwatch_log_group.security_alerts
+  override_during = plan
+  values          = { arn = "arn:aws:logs:eu-west-3:000000000000:log-group:/agent-guard/security-alerts" }
+}
+
 # Give the rollback alarm a stable identity for plan-only monitor assertions.
 override_resource {
   target          = aws_cloudwatch_metric_alarm.chat_config_failure
@@ -254,9 +261,9 @@ run "dev_security_boundaries" {
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_APPLICATION_ID == "app1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_ENVIRONMENT_ID == "env1234" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.APPCONFIG_PROFILE_ID == "cfg1234" &&
-      toset(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables)) == toset(["APPCONFIG_APPLICATION_ID", "APPCONFIG_ENVIRONMENT_ID", "APPCONFIG_PROFILE_ID"])
+      toset(keys(aws_bedrockagentcore_agent_runtime.chat.environment_variables)) == toset(["APPCONFIG_APPLICATION_ID", "APPCONFIG_ENVIRONMENT_ID", "APPCONFIG_PROFILE_ID", "DEPLOYMENT_ENVIRONMENT", "MODEL_NAME", "MODEL_PRICE_USD_PER_MILLION_TOKENS", "OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED", "OTEL_RESOURCE_ATTRIBUTES", "SECURITY_ALERT_LOG_GROUP"])
     )
-    error_message = "Runtime must only poll the selected AppConfig profile."
+    error_message = "Runtime must only poll the selected AppConfig profile and receive only telemetry settings."
   }
 
   # Read only the selected managed prompts and their versions, without edit or publish rights.
@@ -614,6 +621,22 @@ run "dev_security_boundaries" {
       !contains(keys(aws_lambda_function.app["api"].environment[0].variables), "BEDROCK_INFERENCE_PROFILE_ARN")
     )
     error_message = "The API must use the live Runtime endpoint without direct Bedrock generation."
+  }
+
+  # Alert content goes to an encrypted group the Runtime can write but not read; telemetry labels match the chat model.
+  assert {
+    condition = (
+      aws_cloudwatch_log_group.security_alerts.kms_key_id == aws_kms_key.logs.arn &&
+      aws_cloudwatch_log_group.security_alerts.retention_in_days == 365 &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.SECURITY_ALERT_LOG_GROUP == aws_cloudwatch_log_group.security_alerts.name &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_NAME == "amazon.ergo-1.0" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_PRICE_USD_PER_MILLION_TOKENS == "1.00,3.00,0.03" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.DEPLOYMENT_ENVIRONMENT == "dev" &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && toset(statement.resources) == toset(["${aws_cloudwatch_log_group.security_alerts.arn}:*"])]) &&
+      anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : contains(statement.actions, "xray:PutTraceSegments")]) &&
+      alltrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : !contains(statement.actions, "logs:GetLogEvents") && !contains(statement.actions, "logs:FilterLogEvents")])
+    )
+    error_message = "Security alert content must stay in the encrypted restricted group, writable but not readable by the Runtime."
   }
 
   # Image publication consumes only the plan-bound archive and immutable tag.

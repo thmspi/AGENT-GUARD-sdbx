@@ -19,12 +19,18 @@ from typing import Annotated
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from strands import Agent, tool
-from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
+from strands.hooks import AfterToolCallEvent, BeforeModelCallEvent, BeforeToolCallEvent
 from strands.retry import ExponentialBackoff, ModelRetryStrategy
 from strands.tools.executors import SequentialToolExecutor
 from strands.types.tools import ToolContext
 
-from protected_tools import ProtectedTools
+import telemetry
+from protected_tools import (
+    ProtectedTools,
+    ToolDeniedError,
+    ToolSafetyError,
+    ToolTimeoutError,
+)
 from safety import Decision, check
 
 # Each request may run every specialist at most once, then synthesize.
@@ -118,7 +124,46 @@ class RoleGuard:
             self.invocation.failure = rejected(
                 f"{self.role} called a tool outside its allowlist"
             )
+            telemetry.alert("tool_outside_allowlist", event.tool_use["name"])
             event.cancel_tool = "Tool unavailable"
+
+
+class ToolMonitor:
+    """Record every tool call of one agent, whatever its result."""
+
+    def __init__(self, invocation, role):
+        self.invocation = invocation
+        self.role = role
+
+    def register_hooks(self, registry):
+        registry.add_callback(AfterToolCallEvent, self.after_tool)
+
+    def after_tool(self, event):
+        name = event.tool_use["name"]
+        failure = self.invocation.recorded()
+        if event.cancel_message == "Invalid tool request":
+            result = "denied"
+        elif event.cancel_message:
+            # A tool stopped by an earlier failure of this request.
+            result = "cancelled"
+        elif (
+            isinstance(event.result, Exception) or event.result.get("status") == "error"
+        ):
+            result = {
+                ToolDeniedError: "denied",
+                ToolSafetyError: "blocked",
+                ToolTimeoutError: "timeout",
+            }.get(type(failure), "error")
+        else:
+            result = "ok"
+        telemetry.tool(self.role, name, result, event.duration or 0)
+        if result == "denied":
+            telemetry.alert(
+                "tool_denied",
+                json.dumps(
+                    {"tool": name, "arguments": event.tool_use["input"]}, default=str
+                ),
+            )
 
 
 class Invocation:
@@ -144,7 +189,7 @@ class Invocation:
             messages=messages,
             model=self.model,
             tools=tools,
-            hooks=hooks,
+            hooks=[*hooks, ToolMonitor(self, role)],
             tool_executor=SequentialToolExecutor(),
             context_manager=False,
             callback_handler=None,
@@ -194,7 +239,8 @@ class Invocation:
             self.delegated.append(role)
             # The orchestrator wrote this task from a prompt that already passed the
             # input check; the prompt-attack filter flags task instructions as attacks.
-            decision = await run_in_threadpool(check, task, "OUTPUT")
+            with telemetry.stage("handoff_task"):
+                decision = await run_in_threadpool(check, task, "OUTPUT")
             if decision == Decision.BLOCKED:
                 raise HandoffBlocked
             if decision != Decision.ALLOWED:
@@ -211,6 +257,7 @@ class Invocation:
                 invocation_context=context.invocation_context,
                 cancel_signal=context.cancel_signal,
             )
+            telemetry.usage(role, result)
             if self.recorded() is not None:
                 raise self.recorded()
             value = result.structured_output
@@ -223,7 +270,8 @@ class Invocation:
                 # Citations must name documents this request actually read.
                 raise rejected("research cited a source it did not read")
             text = json.dumps(value.model_dump(), ensure_ascii=False)
-            decision = await run_in_threadpool(check, text, "OUTPUT")
+            with telemetry.stage("handoff_result"):
+                decision = await run_in_threadpool(check, text, "OUTPUT")
             if decision == Decision.BLOCKED:
                 raise HandoffBlocked
             if decision != Decision.ALLOWED:
@@ -261,6 +309,7 @@ class Invocation:
             [RoleGuard(self, "orchestrator", set(DELEGATIONS))],
         )
         result = await orchestrator.invoke_async(prompt, limits=REQUEST_LIMITS)
+        telemetry.usage("orchestrator", result)
         if self.failure is not None:
             raise self.failure
         # Strands raises on max_tokens, so a truncated answer never reaches this check.

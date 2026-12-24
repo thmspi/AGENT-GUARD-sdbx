@@ -282,7 +282,9 @@ protected runners and encrypted artifacts. Keep tokens in an approved secrets
 store and protected runner environment, never public files or logs.
 
 Ordinary telemetry excludes prompts, responses, JWTs, personal identifiers, and
-tool payloads. Synthetic content capture is restricted to dedicated experiments.
+tool payloads. The one exception is security alert content: the prompt and flagged
+text of each alert go to a separate encrypted log group with restricted read access,
+linked to the alert by ID and trace ID. Synthetic content capture is restricted to dedicated experiments.
 Never use request, conversation, or user IDs as metric labels. Restrict access to
 traces, configure retention, and verify encryption and resource policies.
 
