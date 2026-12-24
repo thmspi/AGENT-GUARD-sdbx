@@ -38,15 +38,15 @@ resource "aws_iam_role" "lambda" {
 # Bedrock inference
 ###############################
 
-# Serve every chat role with Claude Sonnet 4.6; policy.tf names its six EU model destinations literally for static scans.
+# Serve every chat role with Amazon Ergo 1.0, which Amazon bills directly instead of through AWS Marketplace; only a global cross-region profile exists.
 locals {
-  chat_model_profile = "eu.anthropic.claude-sonnet-4-6"
+  chat_model_profile = "global.amazon.ergo-1.0"
 }
 
 # Track model usage through the application inference profile.
 resource "aws_bedrock_inference_profile" "chat" {
-  name        = "${local.name}-chat-claude-sonnet-4-6"
-  description = "Claude Sonnet 4.6 usage for the chat application"
+  name        = "${local.name}-chat-ergo-1-0"
+  description = "Amazon Ergo 1.0 usage for the chat application"
   model_source {
     copy_from = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${local.chat_model_profile}"
   }

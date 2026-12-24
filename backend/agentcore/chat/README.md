@@ -514,9 +514,10 @@ evaluators may browse. A denial stops the request with `tool_denied`. Denials of
 the document tools log their fixed-schema arguments; denials of `execute_python`
 and `browse_page` log only the tool name, because code and URLs are free text.
 
-All roles use Claude Sonnet 4.6 through the EU application inference profile set by
-`local.chat_model_profile` in `infra/lambda.tf`. It replaced the Nova Micro placeholder,
-which followed routing instructions unreliably. Each prompt version records its
+All roles use Amazon Ergo 1.0 through the application inference profile set by
+`local.chat_model_profile` in `infra/lambda.tf`. Ergo is billed by Amazon, not through
+AWS Marketplace, so AWS credits apply. Only a global cross-region profile exists, so
+inference may run outside the EU. It replaced Claude Sonnet 4.6. Each prompt version records its
 model, so changing the model publishes a replacement version per role; the old
 profile and versions are removed only after their replacements exist.
 
