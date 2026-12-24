@@ -275,6 +275,14 @@ resource "aws_cloudwatch_log_stream" "chat_runtime_otel" {
   log_group_name = each.value.name
 }
 
+# Adopt the live stream the playground Runtime created before Terraform managed it.
+# shortcut: playground only, since no other environment has a deployed Runtime; delete after this applies to playground.
+import {
+  for_each = var.environment == "playground" ? toset(["live"]) : toset([])
+  to       = aws_cloudwatch_log_stream.chat_runtime_otel[each.key]
+  id       = "${aws_cloudwatch_log_group.chat_runtime[each.key].name}:otel-rt-logs"
+}
+
 ###############################
 # Security alert content
 # Hold the prompt and flagged content behind each alert, apart from ordinary telemetry.

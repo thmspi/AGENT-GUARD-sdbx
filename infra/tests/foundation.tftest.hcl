@@ -984,6 +984,11 @@ run "playground_isolation" {
     environment = "playground"
   }
 
+  # Stand in for the Runtime-created log stream that playground adopts by import.
+  override_resource {
+    target = aws_cloudwatch_log_stream.chat_runtime_otel
+  }
+
   # Keep resource names and stage separate from existing environments.
   assert {
     condition     = local.name == "agent-guard-playground" && aws_api_gateway_stage.api.stage_name == "playground" && length(aws_s3_bucket.lambda_packages.bucket_prefix) <= 37
