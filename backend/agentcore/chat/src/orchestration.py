@@ -150,8 +150,7 @@ class Invocation:
             callback_handler=None,
             # Back off from throttling with jitter; worst case stays inside the request timeout.
             retry_strategy=ModelRetryStrategy(
-                max_attempts=6,
-                backoff=ExponentialBackoff(base_delay=2, max_delay=16),
+                backoff=ExponentialBackoff(base_delay=2, max_delay=16)
             ),
             # Identifiers only; prompt content and variables stay out of traces.
             trace_attributes={
