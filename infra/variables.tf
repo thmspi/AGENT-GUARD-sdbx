@@ -2,10 +2,11 @@
  * Infrastructure input variables.
  *
  * Purpose:
- *   Declare environment and AWS region inputs.
+ *   Declare environment, AWS region and monitoring access inputs.
  *
  * Responsibilities:
  *   - Declare the environment and AWS region inputs.
+ *   - Declare the optional Grafana administrator that switches the monitoring workspace on.
  *   - Validate supported environments and preserve deployment defaults.
  */
 
@@ -20,4 +21,14 @@ variable "environment" {
 variable "region" {
   type    = string
   default = "eu-west-3"
+}
+
+variable "grafana_admin_user_id" {
+  type        = string
+  default     = ""
+  description = "IAM Identity Center user ID of the Grafana administrator; empty keeps the monitoring workspace off."
+  validation {
+    condition     = var.grafana_admin_user_id == "" || can(regex("^[0-9a-f]{10}-[0-9a-f-]{36}$", var.grafana_admin_user_id))
+    error_message = "Use the Identity Center user ID, for example 1234567890-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee."
+  }
 }

@@ -183,6 +183,8 @@ jobs:
           SHA: ${{ github.sha }}
           TF_PLAN_PASSPHRASE: ${{ secrets.PLAN_BUNDLE_PASSPHRASE }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          # An empty value keeps the monitoring workspace off.
+          TF_VAR_grafana_admin_user_id: ${{ vars.GRAFANA_ADMIN_USER_ID }}
         run: |
           source "$GITHUB_WORKSPACE/.github/ci/report.sh"
           plan_dir=$(mktemp -d)
