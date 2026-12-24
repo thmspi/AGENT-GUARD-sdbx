@@ -268,6 +268,13 @@ resource "aws_cloudwatch_log_group" "chat_runtime" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
+# Receive OpenTelemetry log records; AgentCore exports them to this stream, which only it creates in groups it owns.
+resource "aws_cloudwatch_log_stream" "chat_runtime_otel" {
+  for_each       = aws_cloudwatch_log_group.chat_runtime
+  name           = "otel-rt-logs"
+  log_group_name = each.value.name
+}
+
 ###############################
 # Security alert content
 # Hold the prompt and flagged content behind each alert, apart from ordinary telemetry.
@@ -285,5 +292,5 @@ resource "aws_bedrockagentcore_agent_runtime_endpoint" "chat" {
   name                  = "live"
   agent_runtime_id      = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_id
   agent_runtime_version = aws_bedrockagentcore_agent_runtime.chat.agent_runtime_version
-  depends_on            = [aws_cloudwatch_log_group.chat_runtime, terraform_data.chat_config_ready]
+  depends_on            = [aws_cloudwatch_log_group.chat_runtime, aws_cloudwatch_log_stream.chat_runtime_otel, terraform_data.chat_config_ready]
 }

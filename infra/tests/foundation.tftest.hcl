@@ -623,11 +623,12 @@ run "dev_security_boundaries" {
     error_message = "The API must use the live Runtime endpoint without direct Bedrock generation."
   }
 
-  # Alert content goes to an encrypted group the Runtime can write but not read; telemetry labels match the chat model.
+  # Telemetry records have their export stream, alert content goes to an encrypted group the Runtime can write but not read, and labels match the chat model.
   assert {
     condition = (
       aws_cloudwatch_log_group.security_alerts.kms_key_id == aws_kms_key.logs.arn &&
       aws_cloudwatch_log_group.security_alerts.retention_in_days == 365 &&
+      alltrue([for key, group in aws_cloudwatch_log_group.chat_runtime : aws_cloudwatch_log_stream.chat_runtime_otel[key].name == "otel-rt-logs" && aws_cloudwatch_log_stream.chat_runtime_otel[key].log_group_name == group.name]) &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.SECURITY_ALERT_LOG_GROUP == aws_cloudwatch_log_group.security_alerts.name &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_NAME == "amazon.nova-2-lite-v1:0" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_PRICE_USD_PER_MILLION_TOKENS == "0.484,4.059,0.121" &&
