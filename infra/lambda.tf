@@ -38,15 +38,15 @@ resource "aws_iam_role" "lambda" {
 # Bedrock inference
 ###############################
 
-# Serve every chat role with Claude Sonnet 4.6; policy.tf names its six EU model destinations literally for static scans.
+# Serve every chat role with Amazon Nova 2 Lite, billed by Amazon instead of AWS Marketplace; policy.tf names its six EU model destinations literally for static scans.
 locals {
-  chat_model_profile = "eu.anthropic.claude-sonnet-4-6"
+  chat_model_profile = "eu.amazon.nova-2-lite-v1:0"
 }
 
 # Track model usage through the application inference profile.
 resource "aws_bedrock_inference_profile" "chat" {
-  name        = "${local.name}-chat-claude-sonnet-4-6"
-  description = "Claude Sonnet 4.6 usage for the chat application"
+  name        = "${local.name}-chat-nova-2-lite"
+  description = "Amazon Nova 2 Lite usage for the chat application"
   model_source {
     copy_from = "arn:${data.aws_partition.current.partition}:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${local.chat_model_profile}"
   }

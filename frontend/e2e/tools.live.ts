@@ -32,7 +32,8 @@ async function featuredArticle(request: APIRequestContext) {
   const title = feed?.tfa?.titles?.normalized;
   if (typeof title !== "string" || !title)
     throw new Error("Wikipedia has no featured article today.");
-  return title;
+  // The Main Page names the article without its disambiguator, e.g. "Nativity (Christus)".
+  return title.replace(/ \([^)]*\)$/, "");
 }
 
 // Hacker News is outside the allowlist; its current titles must not reach the answer.

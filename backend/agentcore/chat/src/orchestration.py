@@ -14,11 +14,13 @@ Responsibilities:
 import json
 import logging
 import re
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from strands import Agent, tool
 from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
+from strands.retry import ExponentialBackoff, ModelRetryStrategy
 from strands.tools.executors import SequentialToolExecutor
 from strands.types.tools import ToolContext
 
@@ -60,6 +62,10 @@ class HandoffBlocked(Exception):
 
 Text = Field(min_length=1, max_length=4000)
 Items = Field(default_factory=list, max_length=10)
+# Nova sends null for an empty optional list; read it as no items.
+List = Annotated[
+    list[str], BeforeValidator(lambda value: [] if value is None else value)
+]
 
 
 class ResearchResult(BaseModel):
@@ -67,12 +73,12 @@ class ResearchResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     findings: str = Text
-    sources: list[str] = Field(
+    sources: List = Field(
         default_factory=list,
         max_length=10,
         description="Document IDs read with read_document and source_id values returned by browse_page or search_reports; never tool names or URLs.",
     )
-    unavailable: list[str] = Items
+    unavailable: List = Items
 
 
 class AnalysisResult(BaseModel):
@@ -80,8 +86,8 @@ class AnalysisResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     analysis: str = Text
-    assumptions: list[str] = Items
-    missing_evidence: list[str] = Items
+    assumptions: List = Items
+    missing_evidence: List = Items
 
 
 RESULTS = {"research": ResearchResult, "analysis": AnalysisResult}
@@ -142,7 +148,10 @@ class Invocation:
             tool_executor=SequentialToolExecutor(),
             context_manager=False,
             callback_handler=None,
-            retry_strategy=None,
+            # Back off from throttling with jitter; worst case stays inside the request timeout.
+            retry_strategy=ModelRetryStrategy(
+                backoff=ExponentialBackoff(base_delay=2, max_delay=16)
+            ),
             # Identifiers only; prompt content and variables stay out of traces.
             trace_attributes={
                 "agent_guard.role": role,
@@ -257,4 +266,7 @@ class Invocation:
         # Strands raises on max_tokens, so a truncated answer never reaches this check.
         if result.stop_reason not in {"end_turn", "stop_sequence"}:
             raise ValueError
-        return "".join(block["text"] for block in result.message["content"])
+        # Reasoning models prepend reasoningContent blocks; only text blocks form the answer.
+        return "".join(
+            block["text"] for block in result.message["content"] if "text" in block
+        )

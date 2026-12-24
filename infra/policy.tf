@@ -85,7 +85,7 @@ data "aws_iam_policy_document" "stream_bedrock" {
     actions = ["bedrock:InvokeModelWithResponseStream"]
     resources = [
       for region in ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"] :
-      "arn:${data.aws_partition.current.partition}:bedrock:${region}::foundation-model/anthropic.claude-sonnet-4-6"
+      "arn:${data.aws_partition.current.partition}:bedrock:${region}::foundation-model/amazon.nova-2-lite-v1:0"
     ]
     condition {
       test     = "StringEquals"
