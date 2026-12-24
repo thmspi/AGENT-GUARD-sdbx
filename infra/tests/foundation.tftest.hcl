@@ -629,8 +629,8 @@ run "dev_security_boundaries" {
       aws_cloudwatch_log_group.security_alerts.kms_key_id == aws_kms_key.logs.arn &&
       aws_cloudwatch_log_group.security_alerts.retention_in_days == 365 &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.SECURITY_ALERT_LOG_GROUP == aws_cloudwatch_log_group.security_alerts.name &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_NAME == "amazon.ergo-1.0" &&
-      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_PRICE_USD_PER_MILLION_TOKENS == "1.00,3.00,0.03" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_NAME == "amazon.nova-2-lite-v1:0" &&
+      aws_bedrockagentcore_agent_runtime.chat.environment_variables.MODEL_PRICE_USD_PER_MILLION_TOKENS == "0.484,4.059,0.121" &&
       aws_bedrockagentcore_agent_runtime.chat.environment_variables.DEPLOYMENT_ENVIRONMENT == "dev" &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : toset(statement.actions) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && toset(statement.resources) == toset(["${aws_cloudwatch_log_group.security_alerts.arn}:*"])]) &&
       anytrue([for statement in data.aws_iam_policy_document.chat_runtime.statement : contains(statement.actions, "xray:PutTraceSegments")]) &&

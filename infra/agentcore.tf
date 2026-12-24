@@ -19,9 +19,9 @@ locals {
   chat_image        = jsondecode(file("${path.module}/../artifacts/agentcore/chat/image.json"))
   chat_runtime_name = replace("${local.name}_chat", "-", "_")
   chat_logs_arn     = "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/bedrock-agentcore/runtimes/${local.chat_runtime_name}-*"
-  # Label and USD price per million input, output and cached-input tokens of the chat model; change with chat_model_profile.
-  chat_model_name  = "amazon.ergo-1.0"
-  chat_model_price = "1.00,3.00,0.03"
+  # Label and EU on-demand USD price per million input, output and cached-input tokens of the chat model; change with chat_model_profile.
+  chat_model_name  = "amazon.nova-2-lite-v1:0"
+  chat_model_price = "0.484,4.059,0.121"
 }
 
 # Encrypt Runtime images and the safety policy with a rotating customer-managed key.
