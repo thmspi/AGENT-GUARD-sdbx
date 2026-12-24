@@ -146,7 +146,7 @@ def usage(role, result):
     if request is None or not isinstance(reported, dict):
         return
     tokens = {
-        name: value if type(value := reported.get(key, 0)) is int else 0
+        name: value if type(value := reported.get(key)) is int else 0
         for name, key in USAGE_KEYS.items()
     }
     latency = getattr(metrics, "accumulated_metrics", None)

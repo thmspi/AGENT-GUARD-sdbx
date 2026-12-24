@@ -228,17 +228,17 @@ EQUIVALENT_API_MUTATIONS = {
     ),
 }
 EQUIVALENT_CHAT_MUTATIONS = {
-    "main.x_execute__mutmut_107": (
+    "main.x_execute__mutmut_113": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "main.x_execute__mutmut_143": (
+    "main.x_execute__mutmut_149": (
         "-    invocation = None",
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate__mutmut_69": (
+    "orchestration.xǁInvocationǁdelegate__mutmut_76": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -252,6 +252,16 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '-    hooks = [self.protected] if role == "research" else []',
         '+    hooks = [self.protected] if (role == "research") or True else []',
         "The hook inspects only research tools, and RoleGuard already stops analysis after a recorded failure.",
+    ),
+    "telemetry.x_usage__mutmut_71": (
+        "-        request.cost_known = False",
+        "+        request.cost_known = None",
+        "Both falsey values mark the request cost as unknown.",
+    ),
+    "telemetry.x_write_alerts__mutmut_22": (
+        "-                ensure_ascii=False,",
+        "+                ensure_ascii=None,",
+        "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
     "archive_scope.x_resolve__mutmut_8": (
         "-    retained = False",
