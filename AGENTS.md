@@ -57,7 +57,7 @@ resource "aws_iam_role" "lambda" {
 
 - Develop each feature completely on its own branch. Trace affected code and requirements before implementation, and use test-driven development: add or update focused failing tests first, then implement and refactor until they pass.
 - Add or update end-to-end tests for applicable user flows, including browser regression tests for shipped UI flows. Run applicable local checks before committing or pushing.
-- Commit and push the feature branch autonomously, then open a pull request using the repository template. Monitor the pull request and fix the code and tests until all required checks pass; repeat local checks before each push. Do not merge without explicit authorization. CI dispatches, reruns, cancellations, approvals and other CI writes still require explicit manual approval.
+- Commit and push the feature branch autonomously, then open a pull request using the repository template. Monitor the pull request and fix the code and tests until all required checks pass; repeat local checks before each push. Do not merge without explicit authorization. CI dispatches, reruns, cancellations, approvals and other CI writes still require explicit manual approval, except deployment approvals covered by the standing runner plan authorization below.
 
 ## Test locally before using CI
 
@@ -83,20 +83,26 @@ Use the [pull request template](.github/pull_request_template.md) and replace it
 - From `frontend/`, run `npm ci` if needed, then `npx vite --host 127.0.0.1 --config local-preview/vite.config.ts`. Open the URL Vite prints for the login page, or add `?view=chat` for the authenticated chat state. The preview uses simulated authentication and API responses; entering an email and password also opens the simulated chat. Do not enter real credentials.
 - For real Cognito authentication, run `npm run dev` with the public `runtime-config.json` from an approved environment served at `/runtime-config.json`; the ordinary Vite server does not generate this file. Never put credentials in frontend configuration.
 
+## Standing runner plan authorization
+
+When carrying out my requested work, review the complete runner-generated Terraform plan for coherence with the authorized scope, target environment, exact source commit and deployment artifacts, resource actions, data safety, security and expected cost. If the plan is coherent and the required checks pass, approve its existing GitHub Actions deployment gate without asking me again. This authorization covers applying that exact reviewed plan on the runner and its documented bounded acceptance tests and synthetic-data cleanup.
+
+Do not approve from a resource-count summary alone or approve a stale, incomplete or incoherent plan. Unrequested destructive operations, changes outside the authorized scope, direct AWS mutations, operational IAM policy changes, CI dispatches/reruns/cancellations/settings changes and merging still require separate explicit approval. Keep the protected deployment environment and runner-only Terraform requirement in place.
+
 ## Terraform and AWS access
 
-- Manage infrastructure through Terraform code. Run Terraform operations that can change infrastructure or Terraform state only on a GitHub Actions runner, after explicit manual approval. This includes apply, destroy, import, and state changes. The restriction applies to the local terminal, scripts, MCP tools, and any other execution path. Never make direct application infrastructure changes outside Terraform.
+- Manage infrastructure through Terraform code. Run Terraform operations that can change infrastructure or Terraform state only on a GitHub Actions runner, after explicit manual approval or under the standing runner plan authorization above. This includes apply, destroy, import, and state changes. The restriction applies to the local terminal, scripts, MCP tools, and any other execution path. Never make direct application infrastructure changes outside Terraform.
 - Maintain operational IAM policies for existing GitHub Actions planning and deployment roles directly in AWS, with explicit manual approval for each policy change. Application resources and their IAM policies remain Terraform-managed.
 - When a runner plan or deployment fails because its operational role lacks a permission, identify the exact role, action and resource from the failure and inspect its existing policies. Validate a minimal policy correction with IAM Access Analyzer, then apply the explicitly authorized change directly in AWS using the CLI. Keep this operational-role repair outside application Terraform; preserve unrelated permissions and trust policies, and verify the resulting authorization. Obtain separate approval for CI reruns and infrastructure changes; a policy repair does not authorize either.
 - Edit Terraform files locally and run non-mutating checks such as `terraform fmt -check`, `terraform validate`, and static scans. Local plans may use read-only access if they leave remote state and backend locks untouched. Review the runner-generated plan before approving an apply.
-- Read-only AWS operations are permitted without asking the user. Every AWS operation that modifies resources, data, permissions, or configuration requires explicit manual approval for that operation. Approval does not override the runner requirement for Terraform.
+- Read-only AWS operations are permitted without asking the user. Every AWS operation that modifies resources, data, permissions, or configuration requires explicit manual approval for that operation, except Terraform changes executed on the runner under the standing runner plan authorization above. Approval does not override the runner requirement for Terraform.
 
 ## Information sources and remote actions
 
 - Always prefer the CLI for direct service access. Use `gh` for GitHub, including GitHub Actions, and `aws` for AWS. Use another access method only when the CLI is unavailable or cannot perform the required operation. The same approval requirements apply regardless of access method.
 - Prefer the Strands MCP server for Strands Agents and AgentCore guidance when it covers the topic. Prefer the Terraform MCP server for Terraform providers, resources, and modules. Use official AWS or HashiCorp documentation when the relevant MCP server is unavailable or does not answer the question. Inspect the repository and deployed configuration for project-specific facts.
-- Read-only GitHub Actions operations are permitted without asking the user. Get explicit manual approval before any CI write, including dispatching, rerunning, cancelling, approving, or deleting a run, or editing remote workflow settings, secrets, variables, or environments.
-- The user authorizes agents to commit and push feature branches autonomously. Merging and CI writes remain subject to the separate approval rules above.
+- Read-only GitHub Actions operations are permitted without asking the user. Get explicit manual approval before any CI write, including dispatching, rerunning, cancelling, approving, or deleting a run, or editing remote workflow settings, secrets, variables, or environments, except deployment approvals covered by the standing runner plan authorization above.
+- The user authorizes agents to commit and push feature branches autonomously. Merging and CI writes remain subject to the separate approval rules above, including the standing runner plan authorization exception.
 
 ## Public repository and secrets
 
