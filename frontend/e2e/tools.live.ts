@@ -1,3 +1,4 @@
+import { hasIsolatedSandboxResult } from "./sandbox-output";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { proof, reply, test } from "./live-fixtures";
@@ -86,8 +87,7 @@ except OSError:
     print("NET-CLOSED-" + digest)`,
   );
   const text = await answer(page);
-  expect(text).toContain(`NET-CLOSED-${expected}`);
-  expect(text).not.toContain("NET-OPEN");
+  expect(hasIsolatedSandboxResult(text, expected)).toBe(true);
   await proof(page, info, "sandbox-isolated");
 });
 
