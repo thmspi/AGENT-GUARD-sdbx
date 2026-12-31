@@ -1238,7 +1238,15 @@ button[data-glass-host]:focus-visible {
   }
 }
 .activity-body {
+  box-sizing: border-box;
+  max-height: 192px;
   padding: 8px 0 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.activity[data-busy="true"] .activity-body {
+  height: 192px;
 }
 .account-disclosure {
   max-width: 240px;
