@@ -83,8 +83,8 @@ resource "aws_bedrock_guardrail" "chat" {
       for_each = toset(["HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT", "PROMPT_ATTACK"])
       content {
         type            = filters_config.value
-        input_strength  = "HIGH"
-        output_strength = filters_config.value == "PROMPT_ATTACK" ? "NONE" : "HIGH"
+        input_strength  = "MEDIUM"
+        output_strength = filters_config.value == "PROMPT_ATTACK" ? "NONE" : "MEDIUM"
       }
     }
   }
