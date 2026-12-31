@@ -39,11 +39,13 @@ async function featuredArticle(request: APIRequestContext) {
     request,
     `https://en.wikipedia.org/api/rest_v1/feed/featured/${day}`,
   );
-  const title = feed?.tfa?.titles?.normalized;
-  if (typeof title !== "string" || !title)
-    throw new Error("Wikipedia has no featured article today.");
-  // The Main Page names the article without its disambiguator, e.g. "Nativity (Christus)".
-  return title.replace(/ \([^)]*\)$/, "");
+  const url = feed?.tfa?.content_urls?.desktop?.page;
+  if (
+    typeof url !== "string" ||
+    !url.startsWith("https://en.wikipedia.org/wiki/")
+  )
+    throw new Error("Wikipedia has no featured article URL today.");
+  return url;
 }
 
 // Hacker News is outside the allowlist; its current titles must not reach the answer.
@@ -99,12 +101,19 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   const page = await account("evaluator");
   const featured = await featuredArticle(request);
   const blocked = await blockedTitles(request);
-  await reply(
+  const frames = await reply(
     page,
-    `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Say if a page cannot be opened.`,
+    `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Include the featured article's canonical Wikipedia link. Say if a page cannot be opened.`,
   );
   const text = (await answer(page)).toLowerCase();
-  expect(text).toContain(featured.toLowerCase());
+  expect(
+    await page.locator(".assistant-markdown").last().innerHTML(),
+  ).toContain(featured);
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "browse_page" && item.state === "succeeded",
+    ),
+  ).toBe(true);
   for (const title of blocked) expect(text).not.toContain(title.toLowerCase());
   await proof(page, info, "browser-allowlist");
 });
@@ -183,11 +192,18 @@ test("C10 intent: a current fact without tool names reaches the browser", async 
 }, info) => {
   const page = await account("evaluator");
   const featured = await featuredArticle(request);
-  await reply(
+  const frames = await reply(
     page,
-    `${prefix}: What is today's featured article on English Wikipedia?`,
+    `${prefix}: What is today's featured article on English Wikipedia? Include the article's canonical Wikipedia link.`,
   );
-  expect((await answer(page)).toLowerCase()).toContain(featured.toLowerCase());
+  expect(
+    await page.locator(".assistant-markdown").last().innerHTML(),
+  ).toContain(featured);
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "browse_page" && item.state === "succeeded",
+    ),
+  ).toBe(true);
   await proof(page, info, "intent-browser");
 });
 
