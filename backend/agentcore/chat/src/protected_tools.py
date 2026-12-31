@@ -315,6 +315,7 @@ class ProtectedTools:
         self.calls = dict.fromkeys(LIMITS, 0)
         # Document IDs and page source IDs this request read; research may cite only these.
         self.sources = set()
+        self.retrieved = set()
 
     def register_hooks(self, registry):
         registry.add_callback(BeforeModelCallEvent, self.before_model)
@@ -391,6 +392,11 @@ class ProtectedTools:
                 self.sources.update(item["source_id"] for item in value["results"])
             elif name == "browse_page" and "source_id" in value:
                 self.sources.add(value["source_id"])
+                self.retrieved.add(name)
+            elif (name == "list_demo_catalog" and "titles" in value) or (
+                name == "query_employees" and value.get("rows")
+            ):
+                self.retrieved.add(name)
             return passage
         except ToolDeniedError:
             # The denied target returned no evidence; other authorized work may continue.

@@ -180,6 +180,153 @@ def test_direct_reply(harness):
     check.assert_not_called()
 
 
+# Return a permission explanation before generating an explicit employee roster.
+@pytest.mark.parametrize(
+    ("profile", "prompt", "denied"),
+    [
+        (
+            "reader",
+            "E2E 1234: Who are the members of the Reliability team in our employee records?",
+            True,
+        ),
+        (
+            "reader",
+            "List the members of the Grid team from the employee records.",
+            True,
+        ),
+        (
+            "elevated",
+            "Who are the members of the Reliability team in our employee records?",
+            False,
+        ),
+        ("reader", "Who can see our employee records?", False),
+        (
+            "reader",
+            "Who are the members of the Grid team in our employee records? Also read doc-a.",
+            False,
+        ),
+    ],
+)
+def test_employee_roster_permission(harness, monkeypatch, profile, prompt, denied):
+    run, _, gateway = harness
+    monkeypatch.setattr(orchestration, "caller_profile", lambda _: profile)
+    snapshot = replace(active_configuration.get(), tools=("query_employees",))
+    reply, _, model = run(
+        {"orchestrator": [text("Model response")]}, prompt, capabilities=snapshot
+    )
+
+    if denied:
+        assert (
+            reply == "Your account does not have permission to access employee records."
+        )
+        assert model.seen == []
+    else:
+        assert reply == (
+            orchestration.UNVERIFIED_ANSWER
+            if profile == "elevated"
+            else "Model response"
+        )
+        assert model.roles() == ["orchestrator"]
+    gateway.assert_not_called()
+
+
+# Discard a confident answer when an explicitly requested source was skipped.
+@pytest.mark.parametrize(
+    ("tool_name", "prompt"),
+    [
+        (
+            "query_employees",
+            "Who are the members of the Grid team in our employee records?",
+        ),
+        ("browse_page", "What is today's featured article on English Wikipedia?"),
+        (
+            "browse_page",
+            "What is the title of the page at https://en.wikipedia.org/wiki/Main_Page?",
+        ),
+    ],
+)
+def test_explicit_source_requires_retrieval(harness, tool_name, prompt):
+    run, _, gateway = harness
+    snapshot = replace(active_configuration.get(), tools=(tool_name,))
+    reply, _, _ = run(
+        {"orchestrator": [text("Invented answer")]}, prompt, capabilities=snapshot
+    )
+
+    assert reply == "I couldn't verify the answer from the requested source."
+    gateway.assert_not_called()
+
+
+# Keep grounded browser and employee-record answers after their matching retrieval.
+@pytest.mark.parametrize(
+    ("tool_name", "has_records"),
+    [("browse_page", True), ("query_employees", True), ("query_employees", False)],
+)
+def test_explicit_source_with_retrieval(harness, monkeypatch, tool_name, has_records):
+    run, _, gateway = harness
+    snapshot = replace(active_configuration.get(), tools=(tool_name,))
+    if tool_name == "browse_page":
+        url = "https://en.wikipedia.org/wiki/Main_Page"
+        prompt = f"What is the title of the page at {url}?"
+        monkeypatch.setitem(
+            ROLE_OF, "Synthetic research prompt with tools browse_page", "research"
+        )
+        scripts = {
+            "orchestrator": [call("delegate_research", task=prompt), text("Solar")],
+            "research": [
+                call(tool_name, url=url),
+                call("ResearchResult", findings="Solar", sources=["web-0123456789ab"]),
+            ],
+        }
+        expected = "Solar"
+    else:
+        prompt = "Who are the members of the Grid team in our employee records?"
+        gateway.side_effect = None
+        gateway.return_value = {
+            "columns": ["name"],
+            "rows": [["Synthetic Person"]] if has_records else [],
+        }
+        monkeypatch.setitem(
+            ROLE_OF, "Synthetic analysis prompt with tools query_employees", "analysis"
+        )
+        scripts = {
+            "orchestrator": [
+                call("delegate_analysis", task=prompt),
+                text("Synthetic Person"),
+            ],
+            "analysis": [
+                call(tool_name, sql="SELECT name FROM employees WHERE team = 'Grid'"),
+                call("AnalysisResult", analysis="Synthetic Person"),
+            ],
+        }
+        expected = (
+            "Synthetic Person" if has_records else orchestration.UNVERIFIED_ANSWER
+        )
+
+    reply, _, _ = run(scripts, prompt, capabilities=snapshot)
+    assert reply == expected
+    assert gateway.call_count == 1
+    assert gateway.call_args.args[1] == tool_name
+
+
+# Discard research claims when a specialist returned without citing evidence.
+def test_research_without_evidence(harness):
+    run, _, gateway = harness
+    reply, _, model = run(
+        {
+            "orchestrator": [
+                call("delegate_research", task="Find out"),
+                text("Made up"),
+            ],
+            "research": [call("ResearchResult", findings="Made up")],
+        }
+    )
+
+    handoff = model.seen[-1][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
+    assert "Made up" not in handoff
+    assert reply == "I couldn't verify the answer from the requested source."
+    gateway.assert_not_called()
+
+
 # Delegate research, verify citations against reads and synthesize the validated result.
 def test_research_only(harness):
     run, check, gateway = harness
@@ -371,7 +518,7 @@ def test_research_tool_denied(harness):
             ],
         }
     )
-    assert reply == "Document access is unavailable."
+    assert reply == orchestration.SOURCE_ACCESS_DENIED
     assert invocation.failure is None
     assert invocation.protected.sources == set()
     assert invocation.protected.denials == 1
@@ -971,7 +1118,7 @@ def test_public_tool_denial(harness):
         )
     finally:
         activity.current.reset(token)
-    assert result == "Access unavailable"
+    assert result == orchestration.SOURCE_ACCESS_DENIED
     assert any(
         event.get("tool") == "read_document" and event["state"] == "denied"
         for event in events

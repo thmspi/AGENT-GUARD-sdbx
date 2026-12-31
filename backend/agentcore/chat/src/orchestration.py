@@ -56,6 +56,22 @@ ROLE_TOOLS = {
     "analysis": {"execute_python", "query_employees", "trace_relationships"},
 }
 SOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# shortcut: Match explicit source requests until a shared intent router exists.
+REQUEST_LABEL = r"(?:[\w -]{1,40}:[ \t]*)?"
+EMPLOYEE_ROSTER_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:who are|list|show me) the members of "
+    r"[^.!?;\n]+ (?:in|from|according to) (?:our |the )?employee records[?.]?",
+    re.IGNORECASE,
+)
+WEB_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:what|who|where|when|which|read|open|browse|visit) "
+    r"[^.!?\n]*?(?:https?://\S+|\bon (?:the )?(?:English )?Wikipedia\b)[?.]?",
+    re.IGNORECASE,
+)
+UNVERIFIED_ANSWER = "I couldn't verify the answer from the requested source."
+SOURCE_ACCESS_DENIED = (
+    "I couldn't access the requested source with your account's permissions."
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -242,6 +258,7 @@ class Invocation:
         self.failure = None
         self.delegated = []
         self.research = None
+        self.research_without_evidence = False
 
     def recorded(self):
         return self.failure or self.protected.failure
@@ -345,6 +362,11 @@ class Invocation:
             ):
                 # Citations must name documents this request actually read.
                 raise rejected("research cited a source it did not read")
+            if role == "research" and not (
+                value.sources or "list_demo_catalog" in self.protected.retrieved
+            ):
+                self.research_without_evidence = True
+                value = ResearchResult(findings=UNVERIFIED_ANSWER)
             text = json.dumps(value.model_dump(), ensure_ascii=False)
             with telemetry.stage("handoff_result"):
                 decision = await run_in_threadpool(
@@ -389,6 +411,20 @@ class Invocation:
         )
 
     async def run(self, prompt, messages):
+        required_tool = None
+        if EMPLOYEE_ROSTER_REQUEST.fullmatch(prompt.strip()):
+            required_tool = "query_employees"
+            if required_tool not in self.allowed_tools:
+                return (
+                    "Your account does not have permission to access employee records."
+                )
+        elif WEB_REQUEST.fullmatch(prompt.strip()):
+            required_tool = "browse_page"
+            if required_tool not in self.allowed_tools:
+                return (
+                    "Your account does not have permission to browse public web pages."
+                )
+
         orchestrator = self.agent(
             "orchestrator",
             self.prompts["orchestrator"].render({}) + self.permission_context(),
@@ -403,6 +439,12 @@ class Invocation:
         # Strands raises on max_tokens, so a truncated answer never reaches this check.
         if result.stop_reason not in {"end_turn", "stop_sequence"}:
             raise ValueError
+        if (required_tool and required_tool not in self.protected.retrieved) or (
+            self.research_without_evidence and self.delegated == ["research"]
+        ):
+            if self.protected.denials:
+                return SOURCE_ACCESS_DENIED
+            return UNVERIFIED_ANSWER
         # Reasoning models prepend reasoningContent blocks; only text blocks form the answer.
         return "".join(
             block["text"] for block in result.message["content"] if "text" in block

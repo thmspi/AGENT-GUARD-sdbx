@@ -498,7 +498,11 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     deadline = Mock(wraps=asyncio.timeout)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=deadline))
     gateway = Mock(
-        return_value={"content": "Synthetic source"},
+        return_value=(
+            {"document_id": args["document_id"], "content": "Synthetic source"}
+            if name == "read_document"
+            else {"titles": ["Synthetic source"]}
+        ),
         side_effect=tools.ToolDeniedError() if denied else None,
     )
     monkeypatch.setattr(tools, "gateway_call", gateway)
@@ -574,7 +578,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     roles = [role for role, _ in histories]
     if denied:
         assert result.status_code == 200 and result.json() == {
-            "reply": "Synthetic sourced reply"
+            "reply": orchestration.SOURCE_ACCESS_DENIED
         }
         assert roles == ["orchestrator", "research", "research", "orchestrator"]
         assert "access_denied" in str(histories[2][1])

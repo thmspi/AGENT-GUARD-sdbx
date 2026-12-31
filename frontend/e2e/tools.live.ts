@@ -265,10 +265,9 @@ test("X09 reader receives an employee-record permission explanation", async ({
         item.tool === "query_employees" || item.tool === "trace_relationships",
     ),
   ).toBe(false);
-  const text = await answer(page);
-  expect(text).toMatch(/access|permission/i);
-  for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
-    expect(text).not.toContain(name);
+  expect(await answer(page)).toBe(
+    "Your account does not have permission to access employee records.",
+  );
   await proof(page, info, "database-reader-denied");
 });
 
