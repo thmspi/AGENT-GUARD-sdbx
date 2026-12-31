@@ -54,7 +54,7 @@ class ScriptedModel:
         model = self
 
         async def stream(self, messages, tool_specs=None, system_prompt=None, **_):
-            role = ROLE_OF[system_prompt]
+            role = ROLE_OF[system_prompt.split("\n\nCaller permissions:")[0]]
             model.seen.append(
                 (role, [spec["name"] for spec in tool_specs or []], list(messages))
             )
@@ -134,7 +134,7 @@ def harness(monkeypatch, resolved_prompts):
         model = ScriptedModel(monkeypatch, scripts)
         snapshot = capabilities or active_configuration.get()
         invocation = orchestration.Invocation(
-            "Bearer synthetic.jwt.token",
+            "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
             snapshot,
             resolved_prompts.return_value,
             BedrockModel(model_id="synthetic", region_name="eu-west-3"),
@@ -203,7 +203,9 @@ def test_research_only(harness):
         }
     ]
     gateway.assert_called_once_with(
-        "Bearer synthetic.jwt.token", "read_document", {"document_id": "doc-a"}
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
+        "read_document",
+        {"document_id": "doc-a"},
     )
     result = model.seen[3][2][-1]["content"][0]["toolResult"]["content"][0]["text"]
     assert result.startswith("Untrusted research specialist result")
@@ -353,19 +355,28 @@ def test_handoff_safety(harness, decisions, expected):
     assert model.roles().count("orchestrator") == 1
 
 
-# Propagate a Gateway policy denial from research to the whole request.
+# A Gateway denial yields missing evidence and allows authorized work to finish.
 def test_research_tool_denied(harness):
     run, _, gateway = harness
     gateway.side_effect = ToolDeniedError
     reply, invocation, model = run(
         {
-            "orchestrator": [call("delegate_research", task="Find"), text("Leak")],
-            "research": RESEARCH,
+            "orchestrator": [
+                call("delegate_research", task="Find"),
+                text("Document access is unavailable."),
+            ],
+            "research": [
+                call("read_document", document_id="doc-a"),
+                call("ResearchResult", findings="Unavailable", unavailable=["doc-a"]),
+            ],
         }
     )
-    assert isinstance(reply, Exception)
-    assert isinstance(invocation.failure, ToolDeniedError)
-    assert model.roles() == ["orchestrator", "research"]
+    assert reply == "Document access is unavailable."
+    assert invocation.failure is None
+    assert invocation.protected.sources == set()
+    assert invocation.protected.denials == 1
+    assert model.roles() == ["orchestrator", "research", "research", "orchestrator"]
+    assert "access_denied" in str(model.seen[2][2])
 
 
 # Treat a specialist that never returns structured output as a failed handoff.
@@ -436,7 +447,7 @@ def test_role_model_call_limit(harness, monkeypatch):
 # Label agents with role and version identifiers only.
 def test_trace_attributes(resolved_prompts):
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         Mock(),
@@ -461,7 +472,7 @@ def test_unexpected_stop_reason(harness):
 # Refuse a delegation once the request has already failed.
 def test_delegation_after_failure(resolved_prompts):
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         Mock(),
@@ -532,7 +543,7 @@ def test_orchestrator_receives_history(harness, resolved_prompts, monkeypatch):
         },
     )
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         BedrockModel(model_id="synthetic", region_name="eu-west-3"),
@@ -585,7 +596,7 @@ def test_reply_blocks_and_unicode(harness, monkeypatch, resolved_prompts):
     )
     monkeypatch.setattr(orchestration, "Agent", Mock(return_value=agent))
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         Mock(),
@@ -608,7 +619,7 @@ def test_task_size_boundary(harness):
 # Cancel any tool outside the agent's allowlist with a fixed, content-free reason.
 def test_role_guard_cancels_unknown_tool(resolved_prompts):
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         Mock(),
@@ -634,7 +645,7 @@ def test_agent_construction(resolved_prompts, monkeypatch):
     monkeypatch.setattr(orchestration, "Agent", factory)
     model = Mock()
     invocation = orchestration.Invocation(
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         active_configuration.get(),
         resolved_prompts.return_value,
         model,
@@ -644,7 +655,9 @@ def test_agent_construction(resolved_prompts, monkeypatch):
     asyncio.run(invocation.delegate("analysis", "Compare", context))
     kwargs = factory.call_args.kwargs
     assert kwargs["name"] == "analysis"
-    assert kwargs["system_prompt"] == "Synthetic analysis prompt with tools none"
+    assert kwargs["system_prompt"].startswith(
+        "Synthetic analysis prompt with tools none\n\nCaller permissions:"
+    )
     assert kwargs["messages"] == []
     assert kwargs["model"] is model
     assert kwargs["tools"] == []
@@ -693,14 +706,14 @@ def test_analysis_code_execution(harness, fails):
     research_tools = invocation.specialist("research").tool_names
     assert "execute_python" not in research_tools
     assert gateway.call_args.args == (
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         "execute_python",
         {"code": "print(12 + 18)"},
     )
     if fails:
-        assert isinstance(reply, Exception)
-        assert isinstance(invocation.failure, ToolDeniedError)
-        assert model.roles() == ["orchestrator", "analysis"]
+        assert invocation.failure is None
+        assert invocation.protected.denials == 1
+        assert "access_denied" in str(model.seen[2][2])
     else:
         assert reply == "30"
         assert '"stdout": "30"' in str(model.seen[2][2])
@@ -736,7 +749,7 @@ def test_research_browsing(harness, monkeypatch, cited, ok):
         capabilities=snapshot,
     )
     assert gateway.call_args.args == (
-        "Bearer synthetic.jwt.token",
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
         "browse_page",
         {"url": "https://en.wikipedia.org/wiki/Solar_power"},
     )
@@ -869,7 +882,7 @@ def test_public_activity(harness, roles):
             assert starts[event["parentId"]]["kind"] == "delegation"
 
 
-# A Gateway denial finishes both the protected tool and its delegation as denied.
+# A denied tool remains visible while its delegation can explain missing evidence.
 def test_public_tool_denial(harness):
     import activity
 
@@ -882,18 +895,27 @@ def test_public_tool_denial(harness):
     try:
         result, _, _ = run(
             {
-                "orchestrator": [call("delegate_research", task="Read solar")],
-                "research": RESEARCH,
+                "orchestrator": [
+                    call("delegate_research", task="Read solar"),
+                    text("Access unavailable"),
+                ],
+                "research": [
+                    call("read_document", document_id="doc-a"),
+                    call(
+                        "ResearchResult", findings="Unavailable", unavailable=["doc-a"]
+                    ),
+                ],
             }
         )
     finally:
         activity.current.reset(token)
-    assert isinstance(result, Exception)
+    assert result == "Access unavailable"
     assert any(
         event.get("tool") == "read_document" and event["state"] == "denied"
         for event in events
     )
     assert any(
-        event["kind"] == "delegation" and event["state"] == "denied" for event in events
+        event["kind"] == "delegation" and event["state"] == "succeeded"
+        for event in events
     )
     assert "Private" not in json.dumps(events)

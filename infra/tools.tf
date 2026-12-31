@@ -16,7 +16,7 @@
 
 # Assign profiles administratively; users cannot change group membership themselves.
 resource "aws_cognito_user_group" "tools" {
-  for_each     = toset(["reader", "evaluator"])
+  for_each     = toset(["reader", "evaluator", "elevated"])
   user_pool_id = aws_cognito_user_pool.users.id
   name         = each.key
 }
@@ -315,6 +315,64 @@ resource "aws_bedrockagentcore_policy" "investigation" {
     }
   }
   depends_on = [aws_bedrockagentcore_gateway_target.mock]
+}
+
+# Explicit elevated access uses the same bounded schemas and targets as other profiles.
+resource "aws_bedrockagentcore_policy" "elevated_document" {
+  for_each         = toset(["doc-a", "doc-b"])
+  name             = "elevated_read_${replace(each.key, "-", "_")}"
+  policy_engine_id = aws_bedrockagentcore_policy_engine.tools.policy_engine_id
+  definition {
+    cedar {
+      statement = templatefile("${path.module}/policies/read_document.cedar.tftpl", {
+        target_name = local.tools_target_name
+        gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
+        group_tag   = jsonencode(jsonencode(["elevated"]))
+        document_id = each.key
+      })
+    }
+  }
+  depends_on = [aws_bedrockagentcore_gateway_target.mock]
+}
+
+# Grant the elevated profile each existing non-browser tool without changing reader/evaluator access.
+resource "aws_bedrockagentcore_policy" "elevated_tool" {
+  for_each = {
+    list_demo_catalog   = "demo"
+    execute_python      = "workbench"
+    search_reports      = "demo"
+    query_employees     = "demo"
+    trace_relationships = "demo"
+  }
+  name             = "elevated_${each.key}"
+  policy_engine_id = aws_bedrockagentcore_policy_engine.tools.policy_engine_id
+  definition {
+    cedar {
+      statement = templatefile("${path.module}/policies/investigation_tool.cedar.tftpl", {
+        target_name = each.value
+        gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
+        group_tag   = jsonencode(jsonencode(["elevated"]))
+        tool_name   = each.key
+      })
+    }
+  }
+  depends_on = [aws_bedrockagentcore_gateway_target.mock, aws_bedrockagentcore_gateway_target.workbench]
+}
+
+# Elevated browsing retains HTTPS validation and the existing network allowlist.
+resource "aws_bedrockagentcore_policy" "elevated_browse" {
+  name             = "elevated_browse_page"
+  policy_engine_id = aws_bedrockagentcore_policy_engine.tools.policy_engine_id
+  definition {
+    cedar {
+      statement = templatefile("${path.module}/policies/browse_page.cedar.tftpl", {
+        target_name = local.workbench_target_name
+        gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
+        group_tag   = jsonencode(jsonencode(["elevated"]))
+      })
+    }
+  }
+  depends_on = [aws_bedrockagentcore_gateway_target.workbench]
 }
 
 ###############################

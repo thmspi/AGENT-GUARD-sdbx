@@ -202,12 +202,12 @@ async def execute(prompt, credential, conversation_id, capabilities, prompts):
                         "INPUT",
                         "safety_input",
                     )
-                if recalled != Decision.ALLOWED:
-                    return application_error(
-                        "input_blocked"
-                        if recalled == Decision.BLOCKED
-                        else "safety_unavailable"
-                    )
+                if recalled == Decision.BLOCKED:
+                    # Reject the context, preserving the already-approved current request.
+                    messages = []
+                    records = []
+                elif recalled != Decision.ALLOWED:
+                    return application_error("safety_unavailable")
             if records:
                 messages.insert(
                     0,

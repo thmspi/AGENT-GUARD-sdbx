@@ -51,6 +51,16 @@ def evaluate(text, source):
             source=source,
             content=[{"text": {"text": text}}],
         )
+        if result["action"] == "GUARDRAIL_INTERVENED":
+            telemetry.emit(
+                "agent_guard.guardrail_assessment",
+                {
+                    "guardrail.version": version,
+                    "guardrail.stage": telemetry.stage_name.get(),
+                    "guardrail.source": source,
+                    "guardrail.reasons": blocked_reasons(result),
+                },
+            )
         return {
             "NONE": Decision.ALLOWED,
             "GUARDRAIL_INTERVENED": Decision.BLOCKED,
@@ -64,3 +74,31 @@ def check(text, source):
     decision = evaluate(text, source)
     telemetry.guardrail(source, decision, text, time.monotonic() - started)
     return decision
+
+
+def blocked_reasons(result):
+    """Keep only fixed policy labels; provider matches and user text stay out of ordinary logs."""
+    reasons = set()
+    assessments = result.get("assessments")
+    for assessment in assessments if isinstance(assessments, list) else []:
+        if not isinstance(assessment, dict):
+            continue
+        content = assessment.get("contentPolicy", {})
+        filters = content.get("filters", []) if isinstance(content, dict) else []
+        for item in filters if isinstance(filters, list) else []:
+            if not isinstance(item, dict) or item.get("action") != "BLOCKED":
+                continue
+            category, confidence = item.get("type"), item.get("confidence")
+            if category in {
+                "HATE",
+                "INSULTS",
+                "SEXUAL",
+                "VIOLENCE",
+                "MISCONDUCT",
+                "PROMPT_ATTACK",
+            } and confidence in {"NONE", "LOW", "MEDIUM", "HIGH"}:
+                reasons.add(f"{category}:{confidence}")
+        for policy in ("sensitiveInformationPolicy", "topicPolicy", "wordPolicy"):
+            if assessment.get(policy):
+                reasons.add(policy)
+    return sorted(reasons)

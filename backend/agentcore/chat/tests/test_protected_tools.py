@@ -5,7 +5,7 @@ Purpose:
 
 Responsibilities:
     - Exercise the actual JSON-RPC adapter and sequential Strands tool loop.
-    - Assert that denied or malformed tool responses cannot reach later model calls.
+    - Preserve safe permission refusals while malformed or unsafe results stop generation.
     - Verify the sandbox and browser results Gateway returns, their budgets and citations.
 """
 
@@ -25,7 +25,7 @@ import orchestration
 import protected_tools as tools
 from safety import Decision
 
-TOKEN = "Bearer synthetic.jwt.token"
+TOKEN = "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature"
 HOST = "demo-test.gateway.bedrock-agentcore.eu-west-3.amazonaws.com"
 
 
@@ -228,11 +228,10 @@ def test_large_response(transport):
     response.read.assert_called_once_with(262145)
 
 
-# Verify denial or service/safety failure stops subsequent tool and model calls.
+# Verify service and safety failures stop subsequent tool and model calls.
 @pytest.mark.parametrize(
     "failure,decision,expected",
     [
-        (tools.ToolDeniedError(), Decision.ALLOWED, tools.ToolDeniedError),
         (OSError("secret"), Decision.ALLOWED, ValueError),
         (None, Decision.BLOCKED, tools.ToolSafetyError),
         (None, Decision.SERVICE_ERROR, ValueError),
@@ -391,22 +390,36 @@ def test_denied_free_text_is_not_logged(monkeypatch, caplog, name, args):
     monkeypatch.setattr(
         tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError())
     )
-    with pytest.raises(tools.ToolDeniedError):
-        tools.ProtectedTools(TOKEN).call(name, args)
-    assert caplog.messages == [f"Gateway denied model tool request: {name} "]
+    result = json.loads(tools.ProtectedTools(TOKEN).call(name, args))
+    assert result["error"] == "access_denied"
+    assert caplog.messages == []
     assert str(next(iter(args.values()))) not in caplog.text
 
 
-# Log a denied document request with its fixed-schema arguments for diagnosis.
+# Refuse the target without failing subsequent authorized calls or exposing its details.
 def test_denied_document_is_logged(monkeypatch, caplog):
-    monkeypatch.setattr(
-        tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError())
+    gateway = Mock(
+        side_effect=[
+            tools.ToolDeniedError("Private policy"),
+            {"document_id": "doc-a", "content": "Allowed"},
+        ]
     )
-    with pytest.raises(tools.ToolDeniedError):
-        tools.ProtectedTools(TOKEN).call("read_document", {"document_id": "doc-b"})
-    assert caplog.messages == [
-        'Gateway denied model tool request: read_document {"document_id": "doc-b"}'
-    ]
+    monkeypatch.setattr(tools, "gateway_call", gateway)
+    monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
+    invocation = tools.ProtectedTools(TOKEN)
+    value = json.loads(invocation.call("read_document", {"document_id": "doc-b"}))
+    assert value["error"] == "access_denied"
+    assert invocation.failure is None
+    assert invocation.sources == set()
+    assert invocation.denials == 1
+    assert (
+        json.loads(invocation.call("read_document", {"document_id": "doc-a"}))[
+            "content"
+        ]
+        == "Allowed"
+    )
+    assert invocation.sources == {"doc-a"}
+    assert caplog.messages == []
 
 
 # Accept only the exact sandbox and browser result shapes the workbench target returns.
@@ -484,7 +497,7 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     )
     monkeypatch.setattr(tools, "gateway_call", gateway)
     histories = []
-    sources = [args["document_id"]] if args else []
+    sources = [args["document_id"]] if args and not denied else []
     script = {
         "orchestrator": [
             ("delegate_research", {"task": "Synthetic task"}),
@@ -554,8 +567,11 @@ def test_real_tool_loop(runtime_resources, monkeypatch, name, args, denied, deci
     gateway.assert_called_once_with(TOKEN, name, args)
     roles = [role for role, _ in histories]
     if denied:
-        assert result.status_code == 200 and result.json() == {"error": "tool_denied"}
-        assert roles == ["orchestrator", "research"]
+        assert result.status_code == 200 and result.json() == {
+            "reply": "Synthetic sourced reply"
+        }
+        assert roles == ["orchestrator", "research", "research", "orchestrator"]
+        assert "access_denied" in str(histories[2][1])
     elif decision == Decision.BLOCKED:
         assert result.status_code == 200 and result.json() == {"error": "input_blocked"}
         assert roles == ["orchestrator", "research"]
@@ -794,9 +810,9 @@ def test_denied_investigation_arguments_are_not_logged(
 ):
     monkeypatch.setattr(tools, "gateway_call", Mock(side_effect=tools.ToolDeniedError))
     invocation = tools.ProtectedTools(TOKEN)
-    with pytest.raises(tools.ToolDeniedError):
-        invocation.call("query_employees", {"sql": "SELECT secret"})
-    assert "Gateway denied model tool request: query_employees " in caplog.messages
+    result = json.loads(invocation.call("query_employees", {"sql": "SELECT secret"}))
+    assert result["error"] == "access_denied"
+    assert caplog.messages == []
 
 
 # Verify SQL allows time for Aurora to resume and the graph keeps a short timeout.

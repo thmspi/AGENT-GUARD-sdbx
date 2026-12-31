@@ -282,7 +282,9 @@ def test_real_agent_round_trip(monkeypatch, capsys, caplog):
     histories = []
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        assert system_prompt == "Synthetic orchestrator prompt"
+        assert system_prompt.startswith(
+            "Synthetic orchestrator prompt\n\nCaller permissions:"
+        )
         assert {spec["name"] for spec in tool_specs} == {
             "delegate_research",
             "delegate_analysis",
@@ -480,7 +482,7 @@ def test_memory_read_failure(runtime, monkeypatch, caplog, method, stage):
     memory.save.assert_not_called()
 
 
-# Verify unsafe recall and failed safety checks neither generate nor save messages.
+# Omit blocked history, but stop generation when the safety service cannot decide.
 @pytest.mark.parametrize("decision", [Decision.BLOCKED, Decision.SERVICE_ERROR])
 @pytest.mark.parametrize("source", ["restore", "recall"])
 def test_unsafe_recall(runtime, monkeypatch, decision, source):
@@ -494,7 +496,7 @@ def test_unsafe_recall(runtime, monkeypatch, decision, source):
         else {"kind": "facts", "text": "Unsafe recalled content"}
     ]
     monkeypatch.setattr(main, "ConversationMemory", Mock(return_value=memory))
-    check.side_effect = [Decision.ALLOWED, decision]
+    check.side_effect = [Decision.ALLOWED, decision, Decision.ALLOWED]
     response = client.post(
         "/invocations",
         json={
@@ -504,13 +506,14 @@ def test_unsafe_recall(runtime, monkeypatch, decision, source):
     )
     assert response.status_code == 200
     assert_private_headers(response)
-    assert response.json() == {
-        "error": "input_blocked"
-        if decision == Decision.BLOCKED
-        else "safety_unavailable"
-    }
-    factory.assert_not_called()
-    memory.save.assert_not_called()
+    if decision == Decision.BLOCKED:
+        assert response.json() == {"reply": "Synthetic reply"}
+        assert factory.return_value.run.call_args.args[1] == []
+        memory.save.assert_called_once_with("Recall", "Synthetic reply")
+    else:
+        assert response.json() == {"error": "safety_unavailable"}
+        factory.assert_not_called()
+        memory.save.assert_not_called()
     assert check.call_args_list[1].args == ("Unsafe recalled content", "INPUT")
 
 

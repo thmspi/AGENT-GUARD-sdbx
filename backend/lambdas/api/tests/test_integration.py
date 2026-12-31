@@ -575,7 +575,7 @@ def test_stream_application_error():
         status, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
         assert status == 200
         assert list(chunks) == [
-            b'event: error\ndata: {"message": "Response interrupted. Please try again.", "code": "input_blocked"}\n\n'
+            b'event: error\ndata: {"message": "This message was blocked by the content safety policy. Try rephrasing it.", "code": "input_blocked"}\n\n'
         ]
 
 

@@ -137,3 +137,44 @@ it.each([
 ])("rejects malformed or oversized streams", async (input) => {
   await expect(readEvents(body([input]), () => {})).rejects.toThrow();
 });
+
+it.each([
+  [
+    "tool_denied",
+    "Tool access denied. Ask an administrator to check your account permissions.",
+  ],
+  [
+    "input_blocked",
+    "This message was blocked by the content safety policy. Try rephrasing it.",
+  ],
+  [
+    "output_blocked",
+    "The answer was blocked by the content safety policy. Try a narrower question.",
+  ],
+  [
+    "safety_unavailable",
+    "The safety service is unavailable. Please try again shortly.",
+  ],
+  [
+    "configuration_unavailable",
+    "The assistant configuration is unavailable. Please try again shortly.",
+  ],
+  [
+    "memory_unavailable",
+    "Conversation memory is unavailable. Please try again shortly.",
+  ],
+  [
+    "conversation_unavailable",
+    "This conversation is unavailable. Start a new conversation.",
+  ],
+  ["toString", "Response interrupted. Please try again."],
+])("shows a fixed safe explanation for %s", async (code, message) => {
+  await expect(
+    readEvents(
+      body([
+        `event: error\ndata: ${JSON.stringify({ code, message: "Private provider details" })}\n\n`,
+      ]),
+      () => {},
+    ),
+  ).rejects.toThrow(message);
+});

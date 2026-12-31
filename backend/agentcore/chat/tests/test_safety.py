@@ -114,3 +114,70 @@ def test_invalid_source(provider):
     _, client = provider
     assert safety.check("Synthetic passage", "UNKNOWN") == Decision.SERVICE_ERROR
     client.apply_guardrail.assert_not_called()
+
+
+# Retain fixed diagnostic categories without exporting matched content or arbitrary labels.
+def test_blocked_assessment_is_redacted(provider, monkeypatch):
+    _, client = provider
+    client.apply_guardrail.return_value = {
+        "action": "GUARDRAIL_INTERVENED",
+        "assessments": [
+            None,
+            {
+                "contentPolicy": {
+                    "filters": [
+                        {
+                            "type": "PROMPT_ATTACK",
+                            "confidence": "HIGH",
+                            "action": "BLOCKED",
+                            "match": "Private text",
+                        },
+                        {
+                            "type": "Private type",
+                            "confidence": "HIGH",
+                            "action": "BLOCKED",
+                        },
+                        {
+                            "type": "VIOLENCE",
+                            "confidence": "Private confidence",
+                            "action": "BLOCKED",
+                        },
+                        {"type": "HATE", "confidence": "HIGH", "action": "NONE"},
+                        None,
+                    ]
+                },
+                "sensitiveInformationPolicy": {
+                    "piiEntities": [{"match": "Private secret"}]
+                },
+            },
+        ],
+    }
+    emit = Mock()
+    monkeypatch.setattr(safety.telemetry, "emit", emit)
+    assert safety.check("Private prompt", "INPUT") == Decision.BLOCKED
+    details = next(
+        call.args[1]
+        for call in emit.call_args_list
+        if call.args[0] == "agent_guard.guardrail_assessment"
+    )
+    assert details["guardrail.reasons"] == [
+        "PROMPT_ATTACK:HIGH",
+        "sensitiveInformationPolicy",
+    ]
+    assert details["guardrail.version"] == "1"
+    assert "Private" not in str(details)
+
+
+# Optional or malformed diagnostic details cannot change an explicit block decision.
+@pytest.mark.parametrize(
+    "assessments",
+    [
+        None,
+        {},
+        ["bad"],
+        [{"contentPolicy": None}],
+        [{"contentPolicy": {"filters": None}}],
+    ],
+)
+def test_optional_assessments(assessments):
+    assert safety.blocked_reasons({"assessments": assessments}) == []

@@ -23,7 +23,7 @@ import { Avatar, Style } from "@dicebear/core";
 import glyphs from "@dicebear/styles/glyphs.json";
 import Markdown from "react-markdown";
 import { Auth, SessionExpired } from "./auth";
-import { RateLimited, readEvents } from "./stream";
+import { RateLimited, ResponseError, readEvents } from "./stream";
 import {
   loadHistory,
   writeHistory,
@@ -532,6 +532,7 @@ export default function Chat({
       if (error instanceof SessionExpired) onLogout(true);
       else if (error instanceof RateLimited)
         setStatus("Too many requests. Please try again later.");
+      else if (error instanceof ResponseError) setStatus(error.message);
       else setStatus("Response interrupted. Please try again.");
     } finally {
       if (id === generation.current) {

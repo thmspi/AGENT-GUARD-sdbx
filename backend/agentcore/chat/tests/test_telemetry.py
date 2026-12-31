@@ -635,6 +635,7 @@ def tool_event(result=None, cancel=None, duration=0.5):
     return SimpleNamespace(
         # A non-JSON value checks that alert content still serializes every argument.
         tool_use={
+            "toolUseId": "synthetic",
             "name": "execute_python",
             "input": {"code": "print(1)", "limit": Decimal("1.5")},
         },
@@ -644,14 +645,14 @@ def tool_event(result=None, cancel=None, duration=0.5):
     )
 
 
-# Classify each tool result and alert only on a denial.
+# Classify tool outcomes without treating a permission refusal as an attack.
 @pytest.mark.parametrize(
     "event,failure,expected,alerts",
     [
         (tool_event(), None, "ok", 0),
-        (tool_event(cancel="Invalid tool request", duration=None), None, "denied", 1),
+        (tool_event(cancel="Invalid tool request", duration=None), None, "denied", 0),
         (tool_event(cancel="Tool unavailable"), None, "cancelled", 0),
-        ({"status": "error"}, tools.ToolDeniedError(), "denied", 1),
+        ({"status": "error"}, tools.ToolDeniedError(), "denied", 0),
         ({"status": "error"}, tools.ToolSafetyError(), "blocked", 0),
         ({"status": "error"}, tools.ToolTimeoutError("x"), "timeout", 0),
         ({"status": "error"}, ValueError("x"), "error", 0),
@@ -814,3 +815,15 @@ def test_span_failure_is_contained(records, logs, caplog):
     asyncio.run(scenario())
     assert "Telemetry span annotation failed" in caplog.messages
     assert len(records("agent_guard.request")) == 1
+
+
+# Rejected context remains measurable while safe omission avoids repeated security alerts.
+def test_omitted_memory_is_not_an_attack(records, logs):
+    def work():
+        with telemetry.stage("memory"):
+            telemetry.guardrail("INPUT", Decision.BLOCKED, "Rejected history", 0.1)
+
+    finished(work=work)
+    assert records("agent_guard.guardrail")[0]["guardrail.decision"] == "blocked"
+    assert records("agent_guard.security_alert") == []
+    logs.put_log_events.assert_not_called()

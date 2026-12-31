@@ -3,7 +3,6 @@ import {
   accountAction,
   delta,
   done,
-  error,
   login,
   observeStream,
   streamFrames,
@@ -143,14 +142,27 @@ test("C01/C04: authenticated streaming sends owned conversation and restores ord
   });
 });
 
-for (const [label, event] of [
-  ["C02: tool denial", error("Tool access denied.")],
-  ["C03: safety block", error("Response interrupted. Please try again.")],
+for (const [label, event, message] of [
+  [
+    "C02: tool denial",
+    'event: error\ndata: {"code":"tool_denied"}\n\n',
+    "Tool access denied. Ask an administrator to check your account permissions.",
+  ],
+  [
+    "C03: safety block",
+    'event: error\ndata: {"code":"input_blocked"}\n\n',
+    "This message was blocked by the content safety policy. Try rephrasing it.",
+  ],
   [
     "C07: configuration unavailable",
-    'event: error\ndata: {"message":"Response interrupted. Please try again.","code":"configuration_unavailable"}\n\n',
+    'event: error\ndata: {"code":"configuration_unavailable"}\n\n',
+    "The assistant configuration is unavailable. Please try again shortly.",
   ],
-  ["stream ends without done", delta("Partial response")],
+  [
+    "stream ends without done",
+    delta("Partial response"),
+    "Response interrupted. Please try again.",
+  ],
 ] as const) {
   test(`${label} displays interruption and persists failed state`, async ({
     page,
@@ -160,11 +172,7 @@ for (const [label, event] of [
       route.fulfill({ contentType: "text/event-stream", body: event });
     await login(page);
     await send(page, label);
-    await expect(
-      page.getByText("Response interrupted. Please try again.", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
     await expect.poll(() => api.history[0]?.turns[0]?.state).toBe("failed");
     expect(api.history[0].turns[0].reply).toBe(
       event.startsWith("event: delta") ? "Partial response" : "",
