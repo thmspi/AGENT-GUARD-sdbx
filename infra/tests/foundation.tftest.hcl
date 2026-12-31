@@ -760,7 +760,7 @@ run "dev_security_boundaries" {
       one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).mode == "ENFORCE" &&
       one(aws_bedrockagentcore_gateway.tools.policy_engine_configuration).arn == aws_bedrockagentcore_policy_engine.tools.policy_engine_arn &&
       local.chat_capabilities.resources.tools_url == aws_bedrockagentcore_gateway.tools.gateway_url &&
-      toset(keys(aws_cognito_user_group.tools)) == toset(["reader", "evaluator"])
+      toset(keys(aws_cognito_user_group.tools)) == toset(["reader", "evaluator", "elevated"])
     )
     error_message = "The original Cognito credential must be checked by the enforcing Gateway."
   }
@@ -837,6 +837,28 @@ run "dev_security_boundaries" {
       })
     )
     error_message = "Cedar permissions must implement the specified reader/evaluator matrix."
+  }
+
+  # Elevated users receive the existing tool permits with document and browsing restrictions intact.
+  assert {
+    condition = (
+      toset(keys(aws_bedrockagentcore_policy.elevated_document)) == toset(["doc-a", "doc-b"]) &&
+      alltrue([for document, policy in aws_bedrockagentcore_policy.elevated_document :
+        one(one(policy.definition).cedar).statement == templatefile("${path.module}/policies/read_document.cedar.tftpl", {
+          target_name = "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["elevated"])), document_id = document
+        })
+      ]) &&
+      toset(keys(aws_bedrockagentcore_policy.elevated_tool)) == toset(["list_demo_catalog", "execute_python", "search_reports", "query_employees", "trace_relationships"]) &&
+      alltrue([for tool, policy in aws_bedrockagentcore_policy.elevated_tool :
+        one(one(policy.definition).cedar).statement == templatefile("${path.module}/policies/investigation_tool.cedar.tftpl", {
+          target_name = tool == "execute_python" ? "workbench" : "demo", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["elevated"])), tool_name = tool
+        })
+      ]) &&
+      one(one(aws_bedrockagentcore_policy.elevated_browse.definition).cedar).statement == templatefile("${path.module}/policies/browse_page.cedar.tftpl", {
+        target_name = "workbench", gateway_arn = aws_bedrockagentcore_gateway.tools.gateway_arn, group_tag = jsonencode(jsonencode(["elevated"]))
+      })
+    )
+    error_message = "Elevated access must retain exact groups, known document IDs, HTTPS and fixed targets."
   }
 
   # Investigation tools use one shared template with exactly one permit per allowed profile.
@@ -1206,11 +1228,11 @@ run "playground_isolation" {
     condition = toset(keys(aws_cognito_user.e2e)) == toset(["reader", "evaluator", "reader-2", "evaluator-2", "reader-3", "evaluator-3", "reader-4", "evaluator-4"]) && alltrue([
       for profile, user in aws_cognito_user.e2e : user.message_action == "SUPPRESS" &&
       user.username == "e2e-${profile}@example.invalid" &&
-      aws_cognito_user_in_group.e2e[profile].group_name == split("-", profile)[0] &&
+      aws_cognito_user_in_group.e2e[profile].group_name == (profile == "evaluator-4" ? "elevated" : split("-", profile)[0]) &&
       aws_ssm_parameter.e2e[profile].type == "SecureString" &&
       random_password.e2e[profile].length == 32
     ])
-    error_message = "Playground needs four separate synthetic reader/evaluator pairs with generated, encrypted credentials."
+    error_message = "Playground needs four isolated account pairs with elevated access for the existing shard-four analysis account with encrypted generated credentials."
   }
 
   # Preserve the existing account-level logging owner.

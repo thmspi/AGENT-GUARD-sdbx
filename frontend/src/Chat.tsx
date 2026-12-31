@@ -23,8 +23,7 @@ import { Avatar, Style } from "@dicebear/core";
 import glyphs from "@dicebear/styles/glyphs.json";
 import Markdown from "react-markdown";
 import { Auth, SessionExpired } from "./auth";
-import { RateLimited, readEvents } from "./stream";
-import type { Activity } from "./activity";
+import { RateLimited, ResponseError, readEvents } from "./stream";
 import {
   loadHistory,
   writeHistory,
@@ -87,22 +86,16 @@ export default function Chat({
   const conversationsRef = useRef<Conversation[]>([]);
   const historyQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [timelines, setTimelines] = useState<
-    Record<string, Record<string, Activity[]>>
-  >({});
   function finishActivities(
     conversation: string,
     turn: string,
     state: "cancelled" | "failed",
   ) {
-    setTimelines((items) => ({
-      ...items,
-      [conversation]: {
-        ...items[conversation],
-        [turn]: (items[conversation]?.[turn] ?? []).map((item) =>
-          item.state === "running" ? { ...item, state } : item,
-        ),
-      },
+    changeTurn(conversation, turn, (item) => ({
+      ...item,
+      activity: item.activity?.map((entry) =>
+        entry.state === "running" ? { ...entry, state } : entry,
+      ),
     }));
   }
   const [historyReady, setHistoryReady] = useState(false);
@@ -442,6 +435,7 @@ export default function Chat({
       state: "pending",
       stage: 0,
       createdAt: Date.now(),
+      activity: [],
     };
     const id = ++generation.current;
     const abort = new AbortController();
@@ -468,10 +462,6 @@ export default function Chat({
     setInput("");
     setBusy(true);
     setStatus("");
-    setTimelines((items) => ({
-      ...items,
-      [conversation.id]: { ...items[conversation.id], [turnId]: [] },
-    }));
     const setState = (state: RunState) =>
       changeTurn(conversation.id, turnId, (entry) => ({
         ...entry,
@@ -518,14 +508,13 @@ export default function Chat({
         },
         (value) => {
           if (id !== generation.current) return;
-          setTimelines((items) => {
-            const entries = items[conversation.id]?.[turnId] ?? [];
-            const next = entries.some((entry) => entry.id === value.id)
-              ? entries.map((entry) => (entry.id === value.id ? value : entry))
-              : [...entries, value];
+          changeTurn(conversation.id, turnId, (entry) => {
+            const entries = entry.activity ?? [];
             return {
-              ...items,
-              [conversation.id]: { ...items[conversation.id], [turnId]: next },
+              ...entry,
+              activity: entries.some((item) => item.id === value.id)
+                ? entries.map((item) => (item.id === value.id ? value : item))
+                : [...entries, value],
             };
           });
         },
@@ -543,6 +532,7 @@ export default function Chat({
       if (error instanceof SessionExpired) onLogout(true);
       else if (error instanceof RateLimited)
         setStatus("Too many requests. Please try again later.");
+      else if (error instanceof ResponseError) setStatus(error.message);
       else setStatus("Response interrupted. Please try again.");
     } finally {
       if (id === generation.current) {
@@ -675,11 +665,6 @@ export default function Chat({
                                   id: entry.id,
                                 }).then((saved) => {
                                   if (!saved) return;
-                                  setTimelines((items) => {
-                                    const next = { ...items };
-                                    delete next[entry.id];
-                                    return next;
-                                  });
                                   update((items) =>
                                     items.filter((c) => c.id !== entry.id),
                                   );
@@ -832,9 +817,7 @@ export default function Chat({
                 <article className="message assistant">
                   <h2 className="response-label">Response</h2>
                   <ActivitySteps
-                    activities={
-                      current ? timelines[current.id]?.[entry.id] : undefined
-                    }
+                    activities={entry.activity}
                     busy={busy && active.current?.turn === entry.id}
                     visible={visible}
                     state={entry.state}

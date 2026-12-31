@@ -191,3 +191,12 @@ L’équipe valide la clôture avec les preuves de recette, la procédure de rep
 - Confirmer la région, l’accès au modèle et la prise en charge des ressources par le fournisseur Terraform avant le déploiement. Les contrôles Terraform locaux sont non modifiants. Un plan local emploie uniquement un accès en lecture sans modifier l’état ni acquérir de verrou distant. Un runner GitHub Actions réalise les opérations modifiant l’infrastructure ou l’état Terraform après approbation manuelle explicite. Examiner le plan du runner avant l’apply.
 - Obtenir l’autorisation manuelle explicite pour chaque écriture CI et chaque opération AWS modificatrice, conformément à `AGENTS.md`. Les opérations Git de commit et de push exigent chacune une autorisation explicite.
 - Utiliser un compte de démonstration autorisé et des données synthétiques. Le dépôt et les sorties CI sont publics. Stocker les secrets dans GitHub Actions Secrets ou un gestionnaire adapté et conserver l’état Terraform hors du dépôt. Signaler un blocage AWS dans le suivi du jalon et continuer les recettes locales indépendantes.
+
+
+### Permission and safety recovery
+
+Administrators may assign the exclusive `elevated` Cognito profile to grant all seven existing tools and both demonstration documents. Reader and evaluator permissions remain unchanged; missing or multiple profiles deny tool access. This profile grants application access only, retaining the Gateway, HTTPS, browser domain, SQL, sandbox and quota boundaries.
+
+Specialists receive the intersection of deployed tools and the authenticated caller profile. A Gateway refusal returns missing evidence and a denied tool activity without terminating other authorized work or generating a security alert. Rejected recalled context is omitted before generation; ownership checks and current input/output safety checks still run, and a safety-service outage fails closed. Public errors distinguish policy blocks from service and conversation failures. Guardrail diagnostics retain only fixed policy category labels, never matched text.
+
+Shard four verifies elevated access using its existing `evaluator-4` synthetic account, assigned the elevated group, and cleans it with the other shard accounts. Shards one to three retain their ordinary evaluator coverage. Browser extraction prioritizes main-page content so article links reach research, which must copy URLs from evidence rather than construct them.

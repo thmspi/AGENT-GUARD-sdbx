@@ -1,4 +1,5 @@
 import { SessionExpired } from "./auth";
+import { activity, type Activity } from "./activity";
 
 export type RunState =
   | "pending"
@@ -14,6 +15,7 @@ export type Turn = {
   state: RunState;
   stage: number;
   createdAt?: number;
+  activity?: Activity[];
 };
 export type Conversation = { id: string; title: string; turns: Turn[] };
 
@@ -59,10 +61,35 @@ export async function loadHistory(
   ) {
     throw new Error("Invalid saved history");
   }
+  try {
+    for (const conversation of data as Conversation[]) {
+      for (const turn of conversation.turns) {
+        if (turn.activity !== undefined) {
+          if (!Array.isArray(turn.activity) || turn.activity.length > 1000)
+            throw new Error();
+          const seen = new Set<string>();
+          for (const item of turn.activity) {
+            activity(item);
+            if (
+              seen.has(item.id) ||
+              (item.parentId && !seen.has(item.parentId))
+            )
+              throw new Error();
+            seen.add(item.id);
+          }
+        }
+      }
+    }
+  } catch {
+    throw new Error("Invalid saved history");
+  }
   return data.map((conversation: Conversation) => ({
     ...conversation,
     turns: conversation.turns.map((turn) => ({
       ...turn,
+      activity: turn.activity?.map((item) =>
+        item.state === "running" ? { ...item, state: "cancelled" } : item,
+      ),
       state: ["pending", "checking", "generating"].includes(turn.state)
         ? "stopped"
         : turn.state,

@@ -175,9 +175,7 @@ export default function ActivitySteps({
                 {activities === undefined ? (
                   <>
                     <strong>Activity unavailable</strong>
-                    <span>
-                      Activity is available for messages sent in this session.
-                    </span>
+                    <span>Activity is unavailable for this message.</span>
                   </>
                 ) : busy ? (
                   "The assistant is getting started."

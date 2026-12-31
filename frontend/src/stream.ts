@@ -1,6 +1,24 @@
 import { activity, updateActivity, type Activity } from "./activity";
 
+const errors: Record<string, string> = {
+  tool_denied:
+    "Tool access denied. Ask an administrator to check your account permissions.",
+  input_blocked:
+    "This message was blocked by the content safety policy. Try rephrasing it.",
+  output_blocked:
+    "The answer was blocked by the content safety policy. Try a narrower question.",
+  safety_unavailable:
+    "The safety service is unavailable. Please try again shortly.",
+  configuration_unavailable:
+    "The assistant configuration is unavailable. Please try again shortly.",
+  memory_unavailable:
+    "Conversation memory is unavailable. Please try again shortly.",
+  conversation_unavailable:
+    "This conversation is unavailable. Start a new conversation.",
+};
+
 export class RateLimited extends Error {}
+export class ResponseError extends Error {}
 
 export async function readEvents(
   body: ReadableStream<Uint8Array>,
@@ -37,8 +55,11 @@ export async function readEvents(
       const data = JSON.parse(value);
       if (name === "error" && data?.code === "rate_limited")
         throw new RateLimited();
-      if (name === "error")
+      if (name === "error") {
+        if (typeof data?.code === "string" && Object.hasOwn(errors, data.code))
+          throw new ResponseError(errors[data.code]);
         throw new Error("Response interrupted. Please try again.");
+      }
       if (name === "done") {
         if (
           !data ||

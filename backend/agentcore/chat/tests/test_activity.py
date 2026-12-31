@@ -210,7 +210,9 @@ def test_hook_activity_outcomes(monkeypatch, failure, state):
     import orchestration
 
     monkeypatch.setattr(orchestration.telemetry, "tool", Mock())
-    invocation = Mock(recorded=Mock(return_value=failure))
+    invocation = Mock(
+        recorded=Mock(return_value=failure), protected=SimpleNamespace(denials=0)
+    )
     events = []
     token = activity.current.set(
         activity.Timeline(lambda name, value: events.append(value))

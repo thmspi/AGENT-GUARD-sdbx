@@ -94,9 +94,12 @@ export async function reply(
   if (outcome === "error") {
     expect(Boolean(frames?.includes("event: delta"))).toBe(false);
     await expect(
-      page.getByText("Response interrupted. Please try again.", {
-        exact: true,
-      }),
+      page.getByText(
+        errorCode === "input_blocked"
+          ? "This message was blocked by the content safety policy. Try rephrasing it."
+          : "Response interrupted. Please try again.",
+        { exact: true },
+      ),
     ).toBeVisible();
   }
   return frames ?? "";

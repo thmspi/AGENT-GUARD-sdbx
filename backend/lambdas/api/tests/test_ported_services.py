@@ -779,3 +779,23 @@ def test_cleanup_baseline_order(memory_service, known_baseline):
         ("short", history.short_actor("alice", item, generation), ID)
         for generation in expected
     )
+
+
+# Keep the first saved activity when otherwise identical revisions arrive concurrently.
+def test_equal_revision_preserves_activity(memory_service):
+    first = chat_turn(
+        activity=[{"id": "a1", "kind": "model", "state": "succeeded", "elapsedMs": 25}]
+    )
+    history.save_turn("alice", CONV, first)
+    scope = history.get_conversation("alice", ID)
+    later = {**first, "activity": []}
+    history.put_conversation(
+        "alice",
+        scope,
+        "turn",
+        {"title": CONV["title"], "titleVersion": 0, "turn": later},
+        timestamp=NOW + 1,
+        createdAt=NOW,
+        turnId=first["id"],
+    )
+    assert history.get_conversation("alice", ID)["turns"] == [first]

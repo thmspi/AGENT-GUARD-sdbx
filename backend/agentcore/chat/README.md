@@ -553,7 +553,9 @@ Backend code, not the model, enforces the handoff rules:
   specialist answer from the evidence it has; policy denials, safety blocks and
   service failures still stop the request.
 - Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
-  (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
+  (analysis). A specialist's final allowed call offers only its structured
+  result tool, so a specialist that spent its earlier calls on tools still
+  answers from its evidence. Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
   request's invocation context, together with its cancellation signal.
 - A tool outside an agent's allowlist, a repeated delegation, a malformed or
@@ -703,3 +705,12 @@ Alert content is the only place prompt text enters telemetry. It is enabled by
 `SECURITY_ALERT_LOG_GROUP`; leave the setting out to keep alerts to the ordinary
 records above. Cloud verification of the exporter, X-Ray Transaction Search and the log
 group permissions is still pending.
+
+
+## Permission and memory recovery
+
+The exclusive Cognito `elevated` profile grants all seven existing tools and both demonstration documents. Reader/evaluator permissions and Gateway enforcement remain intact. Missing or multiple profiles expose no tools. The orchestrator and specialists receive the caller's permitted tool names and document IDs; a claimed job title never grants access.
+
+A Gateway permission refusal returns fixed missing-evidence information and marks that tool activity denied while allowing other authorized work to finish. It does not create a security alert. Safety, transport and malformed-result failures remain terminal. When recalled history is blocked, the entire rejected context is omitted and the already-approved current prompt can continue; ownership and output checks remain mandatory, and safety-service outages stop generation.
+
+Ordinary guardrail diagnostics retain fixed category/confidence labels and the numeric guardrail version without matched content. The UI distinguishes permission, input/output policy, safety-service, configuration and memory errors using fixed code-to-message mappings.

@@ -155,7 +155,14 @@ def stream_response(event):
                     "message": (
                         "Too many requests. Please try again later."
                         if str(error) == "rate_limited"
-                        else "Response interrupted. Please try again."
+                        else {
+                            "input_blocked": "This message was blocked by the content safety policy. Try rephrasing it.",
+                            "output_blocked": "The answer was blocked by the content safety policy. Try a narrower question.",
+                            "safety_unavailable": "The safety service is unavailable. Please try again shortly.",
+                            "configuration_unavailable": "The assistant configuration is unavailable. Please try again shortly.",
+                            "memory_unavailable": "Conversation memory is unavailable. Please try again shortly.",
+                            "conversation_unavailable": "This conversation is unavailable. Start a new conversation.",
+                        }.get(str(error), "Response interrupted. Please try again.")
                     ),
                     "code": str(error),
                 },

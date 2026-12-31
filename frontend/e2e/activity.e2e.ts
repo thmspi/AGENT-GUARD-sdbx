@@ -68,7 +68,7 @@ const tool: Activity = {
   elapsedMs: 0,
 };
 
-test("activity appears before approved text, nests tools and stays private to this session", async ({
+test("activity appears before approved text and survives a reload", async ({
   page,
   api,
 }, info) => {
@@ -126,7 +126,7 @@ test("activity appears before approved text, nests tools and stays private to th
     "Approved 😀 answer",
   );
   await expect.poll(() => api.history[0]?.turns[0]?.state).toBe("complete");
-  expect(JSON.stringify(api.writes)).not.toContain("elapsedMs");
+  expect(JSON.stringify(api.writes)).toContain("elapsedMs");
   await expect(
     page.getByRole("button", { name: "View activity" }),
   ).toHaveAttribute("aria-expanded", "false");
@@ -157,9 +157,7 @@ test("activity appears before approved text, nests tools and stays private to th
     .getByRole("button", { name: "Synthetic activity question", exact: true })
     .click();
   await page.getByRole("button", { name: "View activity" }).click();
-  await expect(
-    page.getByText("Activity unavailable", { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('[data-activity-id="a3"]')).toBeVisible();
 });
 
 test("Stop and conversation switching ignore late activity and answer updates", async ({
