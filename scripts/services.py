@@ -97,17 +97,17 @@ REVIEWED_API_DIAGNOSTICS = (
     ),
     (
         "history.x_get_conversation",
-        126,
+        130,
         '                    raise ValueError("Invalid archive turn")',
     ),
     (
         "history.x_get_conversation",
-        145,
+        149,
         '                        raise ValueError("Conflicting turn identity")',
     ),
     (
         "history.x_get_conversation",
-        181,
+        185,
         '        raise ValueError("Missing conversation title")',
     ),
     (
@@ -259,7 +259,7 @@ EQUIVALENT_API_MUTATIONS = {
         "Tombstone payloads are never read; revocation and cleanup scope use validated metadata only.",
     ),
     **reviewed_diagnostics(REVIEWED_API_DIAGNOSTICS),
-    "http_helpers.x_history_request__mutmut_117": (
+    "http_helpers.x_history_request__mutmut_118": (
         '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",
@@ -278,11 +278,6 @@ EQUIVALENT_API_MUTATIONS = {
         "-    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=0) + 1))",
         "+    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=1) + 1))",
         "An empty profile uses the current epoch milliseconds, which exceed both defaults.",
-    ),
-    "history.x_get_conversation__mutmut_150": (
-        "-                    if revision_order(previous) >= revision_order(turn):",
-        "+                    if revision_order(previous) > revision_order(turn):",
-        "Equal revision keys and the validated immutable identity imply identical turn contents.",
     ),
     "runtime.x_heartbeats__mutmut_28": (
         "-    worker = threading.Thread(target=pump, daemon=True)",
@@ -304,7 +299,7 @@ EQUIVALENT_API_MUTATIONS = {
         "+                if time.monotonic() >= deadline:",
         "Monotonic time never lands exactly on the deadline after a blocking wait, so both comparisons stop at the same poll.",
     ),
-    "history.x_get_conversation__mutmut_169": (
+    "history.x_get_conversation__mutmut_173": (
         '-            turns[meta["turnId"]] = None',
         '+            turns[meta["turnId"]] = ""',
         "Metadata-only reads use the dictionary keys and truthiness, never its values.",
