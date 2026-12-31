@@ -43,6 +43,16 @@ async function emit(page: Page, name: string, value: unknown) {
   );
 }
 
+// Wait for the reveal and step entrance transitions; the busy indicator loops indefinitely.
+async function settled(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .querySelector(".activity")
+      ?.getAnimations({ subtree: true })
+      .every((item) => item.effect?.getTiming().iterations === Infinity),
+  );
+}
+
 const delegation: Activity = {
   id: "a1",
   kind: "delegation",
@@ -68,7 +78,7 @@ const tool: Activity = {
   elapsedMs: 0,
 };
 
-test("activity appears before approved text, nests tools and stays private to this session", async ({
+test("activity appears before approved text and survives a reload", async ({
   page,
   api,
 }, info) => {
@@ -85,10 +95,18 @@ test("activity appears before approved text, nests tools and stays private to th
   await expect(page.locator(".assistant-markdown")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "View activity" }),
-  ).toHaveAttribute("aria-expanded", "true");
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    page.getByRole("list", { name: "Agent activity timeline" }),
+  ).not.toBeVisible();
+  await page.getByRole("button", { name: "View activity" }).click();
   await expect(
     page.getByRole("list", { name: "Agent activity timeline" }),
   ).toBeVisible();
+  const first = page.locator('[data-activity-id="a1"] .activity-step');
+  await settled(page);
+  const before = await first.boundingBox();
+  const panel = await page.locator(".activity").boundingBox();
   await emit(page, "status", { ...model, state: "succeeded", elapsedMs: 150 });
   await emit(page, "status", tool);
   await expect(page.locator(".thinking")).toHaveText("Calling document reader");
@@ -96,6 +114,9 @@ test("activity appears before approved text, nests tools and stays private to th
     "data-parent-id",
     "a1",
   );
+  await settled(page);
+  expect(await first.boundingBox()).toEqual(before);
+  expect(await page.locator(".activity").boundingBox()).toEqual(panel);
   await emit(page, "status", { ...tool, state: "succeeded", elapsedMs: 250 });
   await emit(page, "status", {
     ...delegation,
@@ -126,11 +147,10 @@ test("activity appears before approved text, nests tools and stays private to th
     "Approved 😀 answer",
   );
   await expect.poll(() => api.history[0]?.turns[0]?.state).toBe("complete");
-  expect(JSON.stringify(api.writes)).not.toContain("elapsedMs");
+  expect(JSON.stringify(api.writes)).toContain("elapsedMs");
   await expect(
     page.getByRole("button", { name: "View activity" }),
-  ).toHaveAttribute("aria-expanded", "false");
-  await page.getByRole("button", { name: "View activity" }).click();
+  ).toHaveAttribute("aria-expanded", "true");
   await page
     .getByRole("button", { name: /Calling document reader Complete/ })
     .focus();
@@ -157,9 +177,7 @@ test("activity appears before approved text, nests tools and stays private to th
     .getByRole("button", { name: "Synthetic activity question", exact: true })
     .click();
   await page.getByRole("button", { name: "View activity" }).click();
-  await expect(
-    page.getByText("Activity unavailable", { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('[data-activity-id="a3"]')).toBeVisible();
 });
 
 test("Stop and conversation switching ignore late activity and answer updates", async ({
@@ -209,7 +227,8 @@ test("mobile activity remains usable with reduced motion and keyboard expansion"
   await emit(page, "status", tool);
   await expect(
     page.getByRole("button", { name: "View activity" }),
-  ).toHaveAttribute("aria-expanded", "true");
+  ).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "View activity" }).click();
   await expect(page.locator('[data-activity-id="a3"]')).toBeVisible();
   expect(
     await page.evaluate(

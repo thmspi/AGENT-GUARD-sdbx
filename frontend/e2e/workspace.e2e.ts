@@ -135,7 +135,7 @@ test("C01/C04: authenticated streaming sends owned conversation and restores ord
     page
       .locator(".activity")
       .first()
-      .getByText("Activity unavailable", { exact: true }),
+      .getByText("No activity received", { exact: true }),
   ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("restored-conversation.png"),

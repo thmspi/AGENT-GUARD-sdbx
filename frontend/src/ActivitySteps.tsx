@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import {
   activityLabel,
   currentActivity,
@@ -20,10 +20,8 @@ export default function ActivitySteps({
   visible: boolean;
   state: RunState;
 }) {
-  const [expanded, setExpanded, mounted] = usePanel(busy);
+  const [expanded, setExpanded, mounted] = usePanel(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const summary = useRef<HTMLButtonElement>(null);
-  const content = useRef<HTMLDivElement>(null);
   const id = useId();
   const selectedActivity = activities?.find((item) => item.id === selected);
   const needsAttention =
@@ -31,12 +29,6 @@ export default function ActivitySteps({
     activities?.some(
       (item) => !["running", "succeeded", "cancelled"].includes(item.state),
     );
-
-  useEffect(() => {
-    if (!busy && content.current?.contains(document.activeElement))
-      summary.current?.focus();
-    setExpanded(busy);
-  }, [busy, setExpanded]);
 
   function depth(item: Activity) {
     let level = 0;
@@ -62,7 +54,6 @@ export default function ActivitySteps({
       )}
       <button
         className="activity-summary"
-        ref={summary}
         type="button"
         aria-label="View activity"
         aria-expanded={expanded}
@@ -108,7 +99,6 @@ export default function ActivitySteps({
       </button>
       <div
         id={id}
-        ref={content}
         className="activity-reveal"
         data-open={expanded}
         hidden={!mounted}
@@ -175,9 +165,7 @@ export default function ActivitySteps({
                 {activities === undefined ? (
                   <>
                     <strong>Activity unavailable</strong>
-                    <span>
-                      Activity is available for messages sent in this session.
-                    </span>
+                    <span>Activity is unavailable for this message.</span>
                   </>
                 ) : busy ? (
                   "The assistant is getting started."

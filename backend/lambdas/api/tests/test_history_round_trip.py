@@ -82,3 +82,59 @@ def test_authenticated_history(memory_service, monkeypatch):
             "jobId": "00000000-0000-4000-8000-000000000001",
         },
     )
+
+
+# Persist bounded public activity with its owning turn and reject extra data.
+def test_activity_history(memory_service, monkeypatch):
+    monkeypatch.setattr("history_capacity.slot", lambda _user: nullcontext())
+    turn = {
+        "id": TURN_ID,
+        "prompt": "Question",
+        "reply": "Answer",
+        "state": "complete",
+        "stage": 3,
+        "createdAt": NOW,
+        "activity": [
+            {
+                "id": "a1",
+                "kind": "tool",
+                "state": "succeeded",
+                "agent": "research",
+                "tool": "read_document",
+                "elapsedMs": 25,
+            }
+        ],
+    }
+    save = {
+        "action": "save",
+        "conversation": {"id": CONVERSATION_ID, "title": "Question"},
+        "turn": turn,
+    }
+    assert call("alice", save) == (200, {"ok": True})
+    assert call("alice")[1][0]["turns"][0]["activity"] == turn["activity"]
+    assert call("bob") == (200, [])
+    invalid = {**turn, "activity": [{**turn["activity"][0], "secret": "private"}]}
+    assert call("alice", {**save, "turn": invalid})[0] == 400
+
+
+# Reject malformed, duplicated, unbounded and non-public activity metadata.
+def test_invalid_activity():
+    from http_helpers import valid_activity
+
+    entry = {"id": "a1", "kind": "tool", "state": "succeeded", "elapsedMs": 25}
+    assert valid_activity([entry, {**entry, "id": "a2", "parentId": "a1"}])
+    for value in (
+        None,
+        [entry] * 1001,
+        [entry, entry],
+        [{**entry, "parentId": "a2"}],
+        [{**entry, "parentId": None}],
+        [{**entry, "kind": "private"}],
+        [{**entry, "state": "unknown"}],
+        [{**entry, "agent": "unknown"}],
+        [{**entry, "tool": "unknown"}],
+        [{**entry, "elapsedMs": True}],
+        [{**entry, "elapsedMs": 3600001}],
+        [{**entry, "content": "private"}],
+    ):
+        assert not valid_activity(value)

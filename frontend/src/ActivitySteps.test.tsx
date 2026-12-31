@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows real nested steps while working, folds on completion and reopens without losing details", () => {
+it("starts collapsed, shows nested steps when opened and keeps the choice on completion", () => {
   const tool: Activity = {
     id: "a2",
     parentId: "a1",
@@ -42,6 +42,9 @@ it("shows real nested steps while working, folds on completion and reopens witho
     />,
   );
   const summary = screen.getByRole("button", { name: "View activity" });
+  expect(summary.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("list")).toBeNull();
+  fireEvent.click(summary);
   expect(summary.getAttribute("aria-expanded")).toBe("true");
   expect(
     screen.getByRole("list", { name: "Agent activity timeline" }),
@@ -69,11 +72,8 @@ it("shows real nested steps while working, folds on completion and reopens witho
       state="complete"
     />,
   );
-  expect(summary.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByRole("list")).toBeNull();
+  expect(summary.getAttribute("aria-expanded")).toBe("true");
   expect(screen.queryByRole("status", { name: "Preparing reply" })).toBeNull();
-  fireEvent.click(summary);
-  expect(screen.getByRole("list")).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: /Calling document reader/ }),
   );
@@ -100,22 +100,4 @@ it("keeps failures discoverable and distinguishes missing session activity from 
   );
   expect(screen.getByText("Activity needs attention")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Denied/ })).toBeTruthy();
-});
-
-it("returns focus to the summary when completion folds a focused step", () => {
-  const view = render(
-    <ActivitySteps activities={[running]} busy visible state="generating" />,
-  );
-  screen.getByRole("button", { name: /Invoking research agent/ }).focus();
-  view.rerender(
-    <ActivitySteps
-      activities={[{ ...running, state: "succeeded" }]}
-      busy={false}
-      visible
-      state="complete"
-    />,
-  );
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "View activity" }),
-  );
 });
