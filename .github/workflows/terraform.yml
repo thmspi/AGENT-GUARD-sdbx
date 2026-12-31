@@ -197,7 +197,7 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          private_terraform() { terraform "$@" >"$plan_dir/diagnostics" 2>&1; }
+          private_terraform() { python3 "$GITHUB_WORKSPACE/scripts/terraform_progress.py" "$plan_dir/diagnostics" "$@"; }
           ci_run 'Initialize Terraform plan' 'Check backend and planning role configuration, then generate a fresh runner plan.' \
             private_terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \
@@ -353,7 +353,7 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          private_terraform() { terraform "$@" >"$apply_dir/diagnostics" 2>&1; }
+          private_terraform() { python3 "$GITHUB_WORKSPACE/scripts/terraform_progress.py" "$apply_dir/diagnostics" "$@"; }
           ci_run 'Initialize Terraform apply' 'Check backend and deployment role configuration in the approved workflow.' \
             private_terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \
