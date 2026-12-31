@@ -43,6 +43,16 @@ async function emit(page: Page, name: string, value: unknown) {
   );
 }
 
+// Wait for the reveal and step entrance transitions; the busy indicator loops indefinitely.
+async function settled(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .querySelector(".activity")
+      ?.getAnimations({ subtree: true })
+      .every((item) => item.effect?.getTiming().iterations === Infinity),
+  );
+}
+
 const delegation: Activity = {
   id: "a1",
   kind: "delegation",
@@ -94,6 +104,7 @@ test("activity appears before approved text and survives a reload", async ({
     page.getByRole("list", { name: "Agent activity timeline" }),
   ).toBeVisible();
   const first = page.locator('[data-activity-id="a1"] .activity-step');
+  await settled(page);
   const before = await first.boundingBox();
   const panel = await page.locator(".activity").boundingBox();
   await emit(page, "status", { ...model, state: "succeeded", elapsedMs: 150 });
@@ -103,6 +114,7 @@ test("activity appears before approved text and survives a reload", async ({
     "data-parent-id",
     "a1",
   );
+  await settled(page);
   expect(await first.boundingBox()).toEqual(before);
   expect(await page.locator(".activity").boundingBox()).toEqual(panel);
   await emit(page, "status", { ...tool, state: "succeeded", elapsedMs: 250 });
