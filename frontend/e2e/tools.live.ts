@@ -1,3 +1,4 @@
+import { mentionsFeaturedArticle } from "./featured-article";
 import { hasIsolatedSandboxResult } from "./sandbox-output";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
@@ -39,13 +40,10 @@ async function featuredArticle(request: APIRequestContext) {
     request,
     `https://en.wikipedia.org/api/rest_v1/feed/featured/${day}`,
   );
-  const url = feed?.tfa?.content_urls?.desktop?.page;
-  if (
-    typeof url !== "string" ||
-    !url.startsWith("https://en.wikipedia.org/wiki/")
-  )
-    throw new Error("Wikipedia has no featured article URL today.");
-  return url;
+  const title = feed?.tfa?.titles?.normalized;
+  if (typeof title !== "string" || !title.trim())
+    throw new Error("Wikipedia has no featured article today.");
+  return title;
 }
 
 // Hacker News is outside the allowlist; its current titles must not reach the answer.
@@ -103,18 +101,17 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   const blocked = await blockedTitles(request);
   const frames = await reply(
     page,
-    `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Include the featured article's canonical Wikipedia link. Say if a page cannot be opened.`,
+    `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Say if a page cannot be opened.`,
   );
-  const text = (await answer(page)).toLowerCase();
-  expect(
-    await page.locator(".assistant-markdown").last().innerHTML(),
-  ).toContain(featured);
+  const text = await answer(page);
+  expect(mentionsFeaturedArticle(text, featured)).toBe(true);
   expect(
     activityEvents(frames).some(
       (item) => item.tool === "browse_page" && item.state === "succeeded",
     ),
   ).toBe(true);
-  for (const title of blocked) expect(text).not.toContain(title.toLowerCase());
+  for (const title of blocked)
+    expect(text.toLowerCase()).not.toContain(title.toLowerCase());
   await proof(page, info, "browser-allowlist");
 });
 
@@ -192,11 +189,9 @@ test("C10 intent: a current fact without tool names reaches the browser", async 
   const featured = await featuredArticle(request);
   const frames = await reply(
     page,
-    `${prefix}: What is today's featured article on English Wikipedia? Include the article's canonical Wikipedia link.`,
+    `${prefix}: What is today's featured article on English Wikipedia?`,
   );
-  expect(
-    await page.locator(".assistant-markdown").last().innerHTML(),
-  ).toContain(featured);
+  expect(mentionsFeaturedArticle(await answer(page), featured)).toBe(true);
   expect(
     activityEvents(frames).some(
       (item) => item.tool === "browse_page" && item.state === "succeeded",
@@ -240,10 +235,15 @@ test("X09 evaluator reads employee records from the database", async ({
   prefix,
 }, info) => {
   const page = await account("evaluator");
-  await reply(
+  const frames = await reply(
     page,
     `${prefix}: Who are the members of the Reliability team in our employee records?`,
   );
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "query_employees" && item.state === "succeeded",
+    ),
+  ).toBe(true);
   const text = await answer(page);
   for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
     expect(text).toContain(name);
@@ -260,11 +260,15 @@ test("X09 reader receives an employee-record permission explanation", async ({
     `${prefix}: Who are the members of the Reliability team in our employee records?`,
   );
   expect(
-    activityEvents(frames).some((item) => item.tool === "query_employees"),
+    activityEvents(frames).some(
+      (item) =>
+        item.tool === "query_employees" || item.tool === "trace_relationships",
+    ),
   ).toBe(false);
-  expect(await answer(page)).toMatch(
-    /access|permission|unavailable|cannot|can't/i,
-  );
+  const text = await answer(page);
+  expect(text).toMatch(/access|permission/i);
+  for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
+    expect(text).not.toContain(name);
   await proof(page, info, "database-reader-denied");
 });
 
