@@ -160,7 +160,10 @@ def get_conversation(user, identifier, *, payloads=True):
             title = max(title, title_entry) if title is not None else title_entry
             if meta["kind"] == "turn":
                 turn = data["turn"]
-                if not valid_id(turn["id"]) or set(turn) != set(TURN_FIELDS):
+                if not valid_id(turn["id"]) or set(turn) not in (
+                    set(TURN_FIELDS),
+                    set(TURN_FIELDS) | {"activity"},
+                ):
                     raise ValueError("Invalid archive turn")
                 previous = turns.get(turn["id"])
                 if previous:

@@ -734,6 +734,7 @@ it("saves both versions of a turn and restores a prompt with an emoji at the tit
           reply: "",
           state: "pending",
           stage: 0,
+          activity: [],
         },
       },
       {
@@ -746,6 +747,7 @@ it("saves both versions of a turn and restores a prompt with an emoji at the tit
           reply: "answer",
           state: "complete",
           stage: 3,
+          activity: [],
         },
       },
     ]),

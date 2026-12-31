@@ -57,8 +57,8 @@ def test_response_rejects_unsupported_values():
 
 # Verify request body limit counts UTF-8 bytes.
 def test_request_body_limit_counts_utf8_bytes():
-    body = '{"x":"' + "é" * 149996 + '"}'
-    assert request_body({"body": body}) == {"x": "é" * 149996}
+    body = '{"x":"' + "é" * 249996 + '"}'
+    assert request_body({"body": body}) == {"x": "é" * 249996}
     assert request_body({"body": body + " "}) is None
 
 
