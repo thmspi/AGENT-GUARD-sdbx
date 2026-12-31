@@ -99,6 +99,12 @@ def blocked_reasons(result):
             } and confidence in {"NONE", "LOW", "MEDIUM", "HIGH"}:
                 reasons.add(f"{category}:{confidence}")
         for policy in ("sensitiveInformationPolicy", "topicPolicy", "wordPolicy"):
-            if assessment.get(policy):
+            detail = assessment.get(policy)
+            if isinstance(detail, dict) and any(
+                isinstance(item, dict) and item.get("action") == "BLOCKED"
+                for matches in detail.values()
+                if isinstance(matches, list)
+                for item in matches
+            ):
                 reasons.add(policy)
     return sorted(reasons)

@@ -87,3 +87,16 @@ def test_specialist_permissions(profile, tools, resolved_prompts):
     specialist = invocation.specialist("research")
     assert set(specialist.tool_names) == tools
     assert "Caller permissions:" in invocation.permission_context()
+
+
+# Valid native tokens with different payload lengths must retain the same profile.
+@pytest.mark.parametrize("length", range(10))
+def test_caller_payload_padding(length):
+    assert (
+        caller_profile(
+            credential(
+                {"cognito:groups": ["elevated"], "sub": "synthetic" + "x" * length}
+            )
+        )
+        == "elevated"
+    )

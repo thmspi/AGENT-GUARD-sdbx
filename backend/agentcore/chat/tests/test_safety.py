@@ -147,7 +147,7 @@ def test_blocked_assessment_is_redacted(provider, monkeypatch):
                     ]
                 },
                 "sensitiveInformationPolicy": {
-                    "piiEntities": [{"match": "Private secret"}]
+                    "piiEntities": [{"match": "Private secret", "action": "BLOCKED"}]
                 },
             },
         ],
@@ -181,3 +181,49 @@ def test_blocked_assessment_is_redacted(provider, monkeypatch):
 )
 def test_optional_assessments(assessments):
     assert safety.blocked_reasons({"assessments": assessments}) == []
+
+
+# Every supported category and confidence is retained as a fixed diagnostic label.
+@pytest.mark.parametrize(
+    "category", ["HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT", "PROMPT_ATTACK"]
+)
+@pytest.mark.parametrize("confidence", ["NONE", "LOW", "MEDIUM", "HIGH"])
+def test_content_reason_labels(category, confidence):
+    value = {
+        "assessments": [
+            {
+                "contentPolicy": {
+                    "filters": [
+                        {
+                            "type": category,
+                            "confidence": confidence,
+                            "action": "BLOCKED",
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    assert safety.blocked_reasons(value) == [f"{category}:{confidence}"]
+
+
+# A policy with only non-blocking matches must not be reported as the cause of rejection.
+@pytest.mark.parametrize(
+    "policy", ["sensitiveInformationPolicy", "topicPolicy", "wordPolicy"]
+)
+@pytest.mark.parametrize("action", ["BLOCKED", "NONE", "ANONYMIZED"])
+def test_other_policy_reasons(policy, action):
+    value = {
+        "assessments": [
+            {policy: {"matches": [{"action": action, "match": "Private content"}]}}
+        ]
+    }
+    assert safety.blocked_reasons(value) == ([policy] if action == "BLOCKED" else [])
+
+
+# Diagnostic shape errors cannot change an explicit block or export arbitrary data.
+@pytest.mark.parametrize(
+    "policy", [None, "private", {"matches": None}, {"matches": [None, "private"]}]
+)
+def test_other_policy_shapes(policy):
+    assert safety.blocked_reasons({"assessments": [{"topicPolicy": policy}]}) == []
