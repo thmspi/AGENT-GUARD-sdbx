@@ -83,8 +83,8 @@ def blocked_reasons(result):
     for assessment in assessments if isinstance(assessments, list) else []:
         if not isinstance(assessment, dict):
             continue
-        content = assessment.get("contentPolicy", {})
-        filters = content.get("filters", []) if isinstance(content, dict) else []
+        content = assessment.get("contentPolicy")
+        filters = content.get("filters") if isinstance(content, dict) else None
         for item in filters if isinstance(filters, list) else []:
             if not isinstance(item, dict) or item.get("action") != "BLOCKED":
                 continue

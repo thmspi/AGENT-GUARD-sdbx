@@ -132,6 +132,10 @@ class RoleGuard:
             for name, role in DELEGATIONS.items():
                 if role in self.invocation.delegated:
                     event.agent.tool_registry.remove(name)
+        elif self.model_calls == MODEL_CALLS[self.role]:
+            # The final call may only return the structured result, not spend the cap on tools.
+            for name in self.tool_names - STRUCTURED:
+                event.agent.tool_registry.remove(name)
 
     def before_tool(self, event):
         name = event.tool_use["name"]

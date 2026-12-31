@@ -795,6 +795,68 @@ def test_research_uses_full_tool_budget(harness, monkeypatch):
     assert len(browse) + 1 <= orchestration.MODEL_CALLS["research"]
 
 
+# Offer only the structured result on a specialist's final model call, so a spent tool loop still answers.
+def test_specialist_final_call_is_answer_only(harness):
+    run, _, gateway = harness
+    snapshot = replace(
+        active_configuration.get(),
+        tools=("read_document", "list_demo_catalog", "execute_python"),
+    )
+    limit = orchestration.MODEL_CALLS["analysis"]
+    reply, invocation, model = run(
+        {
+            "orchestrator": [
+                call("delegate_analysis", task="Add 12 and 18"),
+                text("No records are available."),
+            ],
+            "analysis": [call("execute_python", code="print(12 + 18)")] * (limit - 1)
+            + [call("AnalysisResult", analysis="No records are available.")],
+        },
+        capabilities=snapshot,
+    )
+    assert reply == "No records are available."
+    assert invocation.failure is None
+    offered = [tools for role, tools, _ in model.seen if role == "analysis"]
+    assert [set(tools) for tools in offered] == [
+        {"execute_python", "AnalysisResult"}
+    ] * (limit - 1) + [{"AnalysisResult"}]
+    assert gateway.call_count == protected_tools.LIMITS["execute_python"]
+
+
+# End a failed delegation with the recorded cause, since Strands may raise a wrapper instead.
+@pytest.mark.parametrize(
+    ("recorded", "raised", "state"),
+    [
+        (ToolDeniedError(), RuntimeError("wrapped"), "denied"),
+        (None, TimeoutError(), "timed_out"),
+    ],
+)
+def test_failed_delegation_activity(resolved_prompts, recorded, raised, state):
+    import activity
+
+    invocation = orchestration.Invocation(
+        "Bearer header.eyJjb2duaXRvOmdyb3VwcyI6IFsiZWxldmF0ZWQiXX0.signature",
+        active_configuration.get(),
+        resolved_prompts.return_value,
+        Mock(),
+    )
+    invocation.failure = recorded
+    invocation.delegate_task = AsyncMock(side_effect=raised)
+    events = []
+    token = activity.current.set(
+        activity.Timeline(lambda _name, value: events.append(value))
+    )
+    try:
+        with pytest.raises(type(raised)):
+            asyncio.run(invocation.delegate("analysis", "Compare", None))
+    finally:
+        activity.current.reset(token)
+    assert [(item["kind"], item["state"]) for item in events] == [
+        ("delegation", "running"),
+        ("delegation", state),
+    ]
+
+
 # Read null optional lists from Nova as empty, and still reject other non-lists.
 def test_results_accept_null_lists():
     research = orchestration.ResearchResult(

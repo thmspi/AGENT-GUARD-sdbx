@@ -396,10 +396,11 @@ def test_denied_free_text_is_not_logged(monkeypatch, caplog, name, args):
     assert str(next(iter(args.values()))) not in caplog.text
 
 
-# Refuse the target without failing subsequent authorized calls or exposing its details.
+# Refuse each denied target with a fixed hint, count every denial and keep authorized calls working.
 def test_denied_document_is_logged(monkeypatch, caplog):
     gateway = Mock(
         side_effect=[
+            tools.ToolDeniedError("Private policy"),
             tools.ToolDeniedError("Private policy"),
             {"document_id": "doc-a", "content": "Allowed"},
         ]
@@ -408,10 +409,15 @@ def test_denied_document_is_logged(monkeypatch, caplog):
     monkeypatch.setattr(tools, "check", Mock(return_value=Decision.ALLOWED))
     invocation = tools.ProtectedTools(TOKEN)
     value = json.loads(invocation.call("read_document", {"document_id": "doc-b"}))
-    assert value["error"] == "access_denied"
+    assert value == {
+        "error": "access_denied",
+        "hint": "This account cannot access that tool or document. Explain the missing permission and continue with authorized evidence.",
+    }
     assert invocation.failure is None
     assert invocation.sources == set()
     assert invocation.denials == 1
+    invocation.call("search_reports", {"query": "Synthetic"})
+    assert invocation.denials == 2
     assert (
         json.loads(invocation.call("read_document", {"document_id": "doc-a"}))[
             "content"

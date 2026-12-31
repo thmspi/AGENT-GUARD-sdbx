@@ -569,13 +569,43 @@ def test_ownership_store_unavailable():
         generate.assert_not_called()
 
 
-# Verify a specific Runtime safety error reaches the browser without exposing input or output.
-def test_stream_application_error():
-    with patch("runtime.reply", side_effect=runtime.RuntimeReplyError("input_blocked")):
+# Verify each Runtime application error maps to its fixed browser message without exposing input or output.
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (
+            "input_blocked",
+            "This message was blocked by the content safety policy. Try rephrasing it.",
+        ),
+        (
+            "output_blocked",
+            "The answer was blocked by the content safety policy. Try a narrower question.",
+        ),
+        (
+            "safety_unavailable",
+            "The safety service is unavailable. Please try again shortly.",
+        ),
+        (
+            "configuration_unavailable",
+            "The assistant configuration is unavailable. Please try again shortly.",
+        ),
+        (
+            "memory_unavailable",
+            "Conversation memory is unavailable. Please try again shortly.",
+        ),
+        (
+            "conversation_unavailable",
+            "This conversation is unavailable. Start a new conversation.",
+        ),
+        ("unexpected_code", "Response interrupted. Please try again."),
+    ],
+)
+def test_stream_application_error(code, message):
+    with patch("runtime.reply", side_effect=runtime.RuntimeReplyError(code)):
         status, _, chunks = runtime.stream_response(event(body={"message": "hi"}))
         assert status == 200
-        assert list(chunks) == [
-            b'event: error\ndata: {"message": "This message was blocked by the content safety policy. Try rephrasing it.", "code": "input_blocked"}\n\n'
+        assert [json.loads(item.split(b"data: ", 1)[1]) for item in chunks] == [
+            {"message": message, "code": code}
         ]
 
 

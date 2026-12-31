@@ -334,7 +334,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+        for media in request.headers.get("accept", "XXXX").split(",")',
         "Both defaults select JSON when Accept is absent; neither default is an SSE media type.",
     ),
-    "main.x_execute__mutmut_245": (
+    "main.x_execute__mutmut_243": (
         "-        activity.finish(generation_activity, activity.outcome(failure))",
         "+        activity.finish(None, activity.outcome(failure))",
         "The immediately following close finishes every pending activity with the same failure outcome, including generation.",
@@ -350,12 +350,22 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+            base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
         "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
     ),
-    "main.x_execute__mutmut_143": (
+    "protected_tools.x_caller_profile__mutmut_12": (
+        '-            base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))',
+        '+            base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
+        "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
+    ),
+    "main.x_execute__mutmut_115": (
+        "-                    records = []",
+        "+                    records = None",
+        "Records are read only by the following truthiness check, which skips both empty values.",
+    ),
+    "main.x_execute__mutmut_141": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "main.x_execute__mutmut_179": (
+    "main.x_execute__mutmut_177": (
         "-    invocation = None",
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",

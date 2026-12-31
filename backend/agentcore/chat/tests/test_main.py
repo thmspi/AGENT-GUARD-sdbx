@@ -1044,6 +1044,15 @@ def test_sse_keepalive(monkeypatch):
     assert cleaned == [True]
 
 
+async def collected(stream, limit=100):
+    # Fail instead of hanging when a stream stops reaching its terminal event.
+    frames = []
+    async for value in stream:
+        frames.append(value)
+        assert len(frames) <= limit
+    return frames
+
+
 def parsed_events(response):
     return [
         (part.splitlines()[0][7:], json.loads(part.split("data: ", 1)[1]))
@@ -1172,9 +1181,7 @@ def test_stream_producer_exception(monkeypatch):
     monkeypatch.setattr(main, "complete", complete)
 
     async def exercise():
-        result = [
-            value async for value in main.stream_events(None, "Synthetic input", None)
-        ]
+        result = await collected(main.stream_events(None, "Synthetic input", None))
         assert result == [main.frame("error", {"code": "generation_unavailable"})]
 
     asyncio.run(exercise())
@@ -1254,7 +1261,7 @@ def test_stream_queue_reservation_and_retry(monkeypatch):
     monkeypatch.setattr(main, "complete", complete)
 
     async def exercise():
-        frames = [value async for value in main.stream_events(None, "Synthetic", None)]
+        frames = await collected(main.stream_events(None, "Synthetic", None))
         assert main.frame("delta", {"text": "approved"}) in frames
         assert frames[-1] == main.frame("done", {})
         assert all(0 < queue.maxsize <= 128 for queue in created)

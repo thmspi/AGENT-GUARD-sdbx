@@ -553,7 +553,9 @@ Backend code, not the model, enforces the handoff rules:
   specialist answer from the evidence it has; policy denials, safety blocks and
   service failures still stop the request.
 - Per-role model calls are capped at 3 (orchestrator), 5 (research) and 4
-  (analysis). Strands request limits (12 turns, 120,000 total tokens and 2 failed
+  (analysis). A specialist's final allowed call offers only its structured
+  result tool, so a specialist that spent its earlier calls on tools still
+  answers from its evidence. Strands request limits (12 turns, 120,000 total tokens and 2 failed
   structured-output attempts) are shared by nested specialists through the
   request's invocation context, together with its cancellation signal.
 - A tool outside an agent's allowlist, a repeated delegation, a malformed or

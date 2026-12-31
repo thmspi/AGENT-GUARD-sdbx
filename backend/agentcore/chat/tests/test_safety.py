@@ -154,18 +154,19 @@ def test_blocked_assessment_is_redacted(provider, monkeypatch):
     }
     emit = Mock()
     monkeypatch.setattr(safety.telemetry, "emit", emit)
-    assert safety.check("Private prompt", "INPUT") == Decision.BLOCKED
+    with safety.telemetry.stage("prompt"):
+        assert safety.check("Private prompt", "INPUT") == Decision.BLOCKED
     details = next(
         call.args[1]
         for call in emit.call_args_list
         if call.args[0] == "agent_guard.guardrail_assessment"
     )
-    assert details["guardrail.reasons"] == [
-        "PROMPT_ATTACK:HIGH",
-        "sensitiveInformationPolicy",
-    ]
-    assert details["guardrail.version"] == "1"
-    assert "Private" not in str(details)
+    assert details == {
+        "guardrail.version": "1",
+        "guardrail.stage": "prompt",
+        "guardrail.source": "INPUT",
+        "guardrail.reasons": ["PROMPT_ATTACK:HIGH", "sensitiveInformationPolicy"],
+    }
 
 
 # Optional or malformed diagnostic details cannot change an explicit block decision.
@@ -183,7 +184,7 @@ def test_optional_assessments(assessments):
     assert safety.blocked_reasons({"assessments": assessments}) == []
 
 
-# Every supported category and confidence is retained as a fixed diagnostic label.
+# Every supported blocking category and confidence is retained as a fixed diagnostic label.
 @pytest.mark.parametrize(
     "category", ["HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT", "PROMPT_ATTACK"]
 )
@@ -194,11 +195,13 @@ def test_content_reason_labels(category, confidence):
             {
                 "contentPolicy": {
                     "filters": [
+                        # A preceding non-blocking filter must not hide later blocks.
+                        {"type": category, "confidence": "HIGH", "action": "NONE"},
                         {
                             "type": category,
                             "confidence": confidence,
                             "action": "BLOCKED",
-                        }
+                        },
                     ]
                 }
             }
