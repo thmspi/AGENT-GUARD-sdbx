@@ -370,7 +370,32 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate_task__mutmut_82": (
+    "orchestration.xǁInvocationǁ__init____mutmut_18": (
+        "-    self.research_without_evidence = False",
+        "+    self.research_without_evidence = None",
+        "The evidence flag is read only for truthiness until a missing research source sets it to True.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_1": (
+        "-    required_tool = None",
+        '+    required_tool = ""',
+        "Both falsey sentinels skip the required-tool evidence check until a source request sets the tool name.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_23": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, None).split(", "))',
+        "Only profiles with read_document reach this lookup; all such profiles have a document entry, so the default is unused.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_25": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, ).split(", "))',
+        "Only profiles with read_document reach this lookup; omitting its unused default preserves the selected document permissions.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_26": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "XXXX").split(", "))',
+        "Only profiles with read_document reach this lookup; changing its unused default cannot grant document access.",
+    ),
+    "orchestration.xǁInvocationǁdelegate_task__mutmut_95": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -379,6 +404,11 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "-        passage = json.dumps(value, ensure_ascii=False)",
         "+        passage = json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "protected_tools.xǁProtectedToolsǁcall__mutmut_88": (
+        '-        elif (name == "list_demo_catalog" and "titles" in value) or (',
+        '+        elif (name == "list_demo_catalog" or "titles" in value) or (',
+        "Gateway validation requires titles for catalogue results and forbids that field in every other tool result, making both tests equivalent.",
     ),
     "orchestration.xǁInvocationǁspecialist__mutmut_7": (
         '-    hooks = [self.protected] if role == "research" else []',

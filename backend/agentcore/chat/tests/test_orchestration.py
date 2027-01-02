@@ -273,6 +273,25 @@ def test_explicit_available_source(harness, monkeypatch, profile, prompt):
     gateway.assert_not_called()
 
 
+# Explain unavailable browser access without generating an answer or calling a tool.
+@pytest.mark.parametrize(
+    "profile,tools",
+    [("reader", ("browse_page",)), (None, ("browse_page",)), ("elevated", ())],
+)
+def test_browser_request_permission(harness, monkeypatch, profile, tools):
+    run, _, gateway = harness
+    monkeypatch.setattr(orchestration, "caller_profile", lambda _: profile)
+    reply, invocation, model = run(
+        {},
+        "E2E abc: What is today's featured article on English Wikipedia?",
+        capabilities=replace(active_configuration.get(), tools=tools),
+    )
+    assert reply == "Your account does not have permission to browse public web pages."
+    assert invocation.delegated == []
+    assert model.seen == []
+    gateway.assert_not_called()
+
+
 # Discard a confident answer when an explicitly requested source was skipped.
 @pytest.mark.parametrize(
     ("tool_name", "prompt"),
