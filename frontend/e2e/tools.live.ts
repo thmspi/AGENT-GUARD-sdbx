@@ -72,7 +72,7 @@ test("X02 sandbox runs code without network access", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const nonce = randomUUID().slice(0, 8);
   const expected = digest(`agent-guard-${nonce}`);
   await reply(
@@ -96,7 +96,7 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   prefix,
   request,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const featured = await featuredArticle(request);
   const blocked = await blockedTitles(request);
   const frames = await reply(
@@ -185,7 +185,7 @@ test("C10 intent: a current fact without tool names reaches the browser", async 
   prefix,
   request,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const featured = await featuredArticle(request);
   const frames = await reply(
     page,
@@ -204,7 +204,7 @@ test("C10 intent: a hash without tool names reaches the sandbox", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const nonce = randomUUID().slice(0, 8);
   await reply(
     page,
@@ -230,11 +230,11 @@ test("X03 report search answers from the Knowledge Base with a citation", async 
   await proof(page, info, "knowledge-base-citation");
 });
 
-test("X09 evaluator reads employee records from the database", async ({
+test("X09 elevated account reads employee records from the database", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const frames = await reply(
     page,
     `${prefix}: Who are the members of the Reliability team in our employee records?`,
@@ -247,7 +247,7 @@ test("X09 evaluator reads employee records from the database", async ({
   const text = await answer(page);
   for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
     expect(text).toContain(name);
-  await proof(page, info, "database-evaluator");
+  await proof(page, info, "database-elevated");
 });
 
 test("X09 reader receives an employee-record permission explanation", async ({
@@ -276,7 +276,7 @@ test("C02 elevated account reads both demonstrations and employee records", asyn
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const frames = await reply(
     page,
     `${prefix}: Read doc-a and doc-b and report each demonstration's kWh with its document ID. Then list the members of the Reliability team from the employee records.`,

@@ -213,9 +213,10 @@ for (const [role, prompt] of [
     const page = await account(role);
     const frames = await reply(page, `${prefix}: ${prompt}`);
     expect(frames).toContain("event: done");
-    expect(
-      await page.locator(".assistant-markdown").last().innerText(),
-    ).toMatch(/access|permission|unavailable|not authorized|cannot|can't/i);
+    expect(await page.locator(".assistant-markdown").last().innerText()).toBe(
+      "I couldn't access the requested source with your account's permissions.",
+    );
+    expect(frames).not.toContain('"kind":"model"');
     await proof(page, info, `${role}-denied`);
   });
 }

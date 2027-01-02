@@ -10,25 +10,7 @@ import process from "node:process";
 import type { Conversation } from "../src/history";
 import { login, observeStream, send, streamFrames } from "./fixtures";
 
-export type Role = "reader" | "evaluator";
-
-function credentials(role: Role): { email: string; password: string } {
-  const value = process.env[`E2E_${role.toUpperCase()}_CREDENTIALS`];
-  if (!value) throw new Error(`Missing dedicated ${role} credentials.`);
-  const parsed = JSON.parse(value);
-  const shard = process.env.E2E_SHARD ?? "1";
-  const suffix = shard === "1" ? "" : `-${shard}`;
-  if (
-    parsed.email !== `e2e-${role}${suffix}@example.invalid` ||
-    typeof parsed.password !== "string" ||
-    !parsed.password
-  ) {
-    throw new Error(
-      "Live tests require the Terraform-managed synthetic account.",
-    );
-  }
-  return parsed;
-}
+import { credentials, type Role } from "./live-credentials";
 
 export async function authenticatedRequest(
   page: Page,
@@ -135,6 +117,20 @@ export async function signIn(browser: Browser, role: Role) {
     await expect(
       page.getByRole("textbox", { name: "Your message" }),
     ).toBeVisible({ timeout: 30_000 });
+    const groups = await page.evaluate(() => {
+      const key = Object.keys(sessionStorage).find((key) =>
+        key.endsWith(".idToken"),
+      );
+      const payload =
+        (key ? sessionStorage.getItem(key) : "")?.split(".")[1] ?? "";
+      return JSON.parse(
+        atob(payload.replaceAll("-", "+").replaceAll("_", "/")),
+      )["cognito:groups"];
+    });
+    expect(
+      groups,
+      "Synthetic account must have exactly the requested profile",
+    ).toEqual([role]);
   } catch {
     await page.close();
     throw new Error(`Unable to sign in as the dedicated ${role} account.`);

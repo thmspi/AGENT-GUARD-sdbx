@@ -230,6 +230,49 @@ def test_employee_roster_permission(harness, monkeypatch, profile, prompt, denie
     gateway.assert_not_called()
 
 
+# Resolve explicit inaccessible sources before a model can omit or invent a denial.
+@pytest.mark.parametrize(
+    "profile,prompt,tools",
+    [
+        ("reader", "E2E abc: Use list_demo_catalog.", ("list_demo_catalog",)),
+        ("reader", "Use read_document on doc-b.", ("read_document",)),
+        ("evaluator", "Use read_document on doc-a.", ("read_document",)),
+        (None, "Use read_document on doc-a.", ("read_document",)),
+        ("elevated", "Use list_demo_catalog.", ("read_document",)),
+    ],
+)
+def test_explicit_unavailable_source(harness, monkeypatch, profile, prompt, tools):
+    run, _, gateway = harness
+    monkeypatch.setattr(orchestration, "caller_profile", lambda _: profile)
+    reply, invocation, model = run(
+        {}, prompt, capabilities=replace(active_configuration.get(), tools=tools)
+    )
+    assert reply == orchestration.SOURCE_ACCESS_DENIED
+    assert invocation.delegated == []
+    assert model.seen == []
+    gateway.assert_not_called()
+
+
+# Authorized explicit tool requests retain the existing model and Gateway path.
+@pytest.mark.parametrize(
+    "profile,prompt",
+    [
+        ("reader", "Use read_document on doc-a."),
+        ("evaluator", "CALL read_document on doc-b."),
+        ("elevated", "Use read_document on doc-a and doc-b."),
+        ("elevated", "Use list_demo_catalog."),
+        ("reader", "What does list_demo_catalog do?"),
+    ],
+)
+def test_explicit_available_source(harness, monkeypatch, profile, prompt):
+    run, _, gateway = harness
+    monkeypatch.setattr(orchestration, "caller_profile", lambda _: profile)
+    reply, _, model = run({"orchestrator": [text("Model response")]}, prompt)
+    assert reply == "Model response"
+    assert model.roles() == ["orchestrator"]
+    gateway.assert_not_called()
+
+
 # Discard a confident answer when an explicitly requested source was skipped.
 @pytest.mark.parametrize(
     ("tool_name", "prompt"),

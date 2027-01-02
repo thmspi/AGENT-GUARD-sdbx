@@ -34,6 +34,7 @@ import telemetry
 from protected_tools import (
     PROFILE_DOCUMENTS,
     PROFILE_TOOLS,
+    TOOLS,
     ProtectedTools,
     ToolDeniedError,
     ToolSafetyError,
@@ -58,6 +59,10 @@ ROLE_TOOLS = {
 SOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # shortcut: Match explicit source requests until a shared intent router exists.
 REQUEST_LABEL = r"(?:[\w -]{1,40}:[ \t]*)?"
+TOOL_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:use|call|run) (" + "|".join(TOOLS) + r")\b",
+    re.IGNORECASE,
+)
 EMPLOYEE_ROSTER_REQUEST = re.compile(
     REQUEST_LABEL + r"(?:who are|list|show me) the members of "
     r"[^.!?;\n]+ (?:in|from|according to) (?:our |the )?employee records[?.]?",
@@ -412,6 +417,16 @@ class Invocation:
 
     async def run(self, prompt, messages):
         required_tool = None
+        requested = TOOL_REQUEST.match(prompt.strip())
+        if requested:
+            requested_tool = requested[1].lower()
+            if requested_tool not in self.allowed_tools:
+                return SOURCE_ACCESS_DENIED
+            if requested_tool == "read_document":
+                documents = set(re.findall(r"\bdoc-[ab]\b", prompt))
+                allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))
+                if documents - allowed:
+                    return SOURCE_ACCESS_DENIED
         if EMPLOYEE_ROSTER_REQUEST.fullmatch(prompt.strip()):
             required_tool = "query_employees"
             if required_tool not in self.allowed_tools:

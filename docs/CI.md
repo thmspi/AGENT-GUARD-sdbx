@@ -30,6 +30,8 @@ Compare the exact environment, source commit, builds, resource actions, data saf
 
 Failures save `plan-diagnostics.txt` or `apply-diagnostics.txt` under the same private prefix when available. They are never uploaded to public Actions artifacts or echoed into logs. Missing diagnostics mean their upload also failed. Correct the failure, then obtain separate approval for a workflow rerun or generate a fresh plan through an authorized source push.
 
+See [the E2E failure review](E2E-FAILURE-REVIEW.md) for the audited PR #34–#36 deployment history, regression coverage and synthetic elevated-account mapping.
+
 ## Checks and runners
 
 PR CI runs for `main`, selects component suites by changed paths, always scans secrets and evaluates the required `CI gate`. Fork PRs remain refused under the existing same-repository policy. PR jobs cannot request deployment OIDC credentials or secrets. Mutation reporting is separate from required gates.
