@@ -12,6 +12,7 @@ Responsibilities:
 import hashlib
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import archive_records as archive
@@ -160,7 +161,10 @@ def get_conversation(user, identifier, *, payloads=True):
             title = max(title, title_entry) if title is not None else title_entry
             if meta["kind"] == "turn":
                 turn = data["turn"]
-                if not valid_id(turn["id"]) or set(turn) != set(TURN_FIELDS):
+                if not valid_id(turn["id"]) or set(turn) not in (
+                    set(TURN_FIELDS),
+                    set(TURN_FIELDS) | {"activity"},
+                ):
                     raise ValueError("Invalid archive turn")
                 previous = turns.get(turn["id"])
                 if previous:
@@ -396,10 +400,16 @@ def cleanup(user_id):
             "Active profile unresolved; reset memory before retrying cleanup"
         )
     retired = set(generations) - ({profile["generation"]} if profile else set())
-    for item in all_conversations(user_id, payloads=False):
+
+    def clean(item):
         clean_conversation(user_id, item, generations, retired=retired)
         if item.get("deleted"):
             purge_archive(user_id, item["id"])
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        # Consume results so any failed conversation prevents cleanup completion.
+        for _ in executor.map(clean, all_conversations(user_id, payloads=False)):
+            pass
     long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
     for generation in retired:
         user_actor = actor(user_id, generation)

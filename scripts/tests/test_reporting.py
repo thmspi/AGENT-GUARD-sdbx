@@ -204,6 +204,11 @@ def test_apply_failure_preserves_status_and_removes_plaintext(
 ):
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(
+        ROOT / "scripts/terraform_progress.py",
+        tmp_path / "scripts/terraform_progress.py",
+    )
     (tmp_path / "approved.tfplan").write_text("approved plan")
     tool = tmp_path / "terraform"
     tool.write_text(
@@ -253,6 +258,11 @@ def test_plan_failure_cleans_plaintext_and_retains_published_summary(
 ):
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(
+        ROOT / "scripts/terraform_progress.py",
+        tmp_path / "scripts/terraform_progress.py",
+    )
     (tmp_path / "run").mkdir()
     (tmp_path / "infra").mkdir()
     (tmp_path / "infra/main.tf").write_text('resource "aws_fixture" "test" {}\n')
@@ -444,6 +454,11 @@ if [[ $operation == {stage} ]]; then echo original-scan-error >&2; exit {code}; 
 def test_plan_checksum_read_failure_keeps_native_status(tmp_path, monkeypatch):
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(
+        ROOT / "scripts/terraform_progress.py",
+        tmp_path / "scripts/terraform_progress.py",
+    )
     for name, script in {
         "aws": "exit 0",
         "sha256sum": "echo original-checksum-error >&2; exit 42",
@@ -573,6 +588,11 @@ def test_saved_build_validation_binds_identity_and_age(tmp_path, monkeypatch, ca
 
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(
+        ROOT / "scripts/terraform_progress.py",
+        tmp_path / "scripts/terraform_progress.py",
+    )
     artifacts = tmp_path / "source/artifacts"
     artifacts.mkdir(parents=True)
     (artifacts / "api.zip").write_bytes(b"approved")
@@ -628,6 +648,11 @@ def test_saved_plan_is_versioned_and_verified(tmp_path, monkeypatch, matches):
 
     (tmp_path / ".github/ci").mkdir(parents=True)
     shutil.copy2(ROOT / ".github/ci/report.sh", tmp_path / ".github/ci/report.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(
+        ROOT / "scripts/terraform_progress.py",
+        tmp_path / "scripts/terraform_progress.py",
+    )
     tool = tmp_path / "aws"
     tool.write_text("""#!/usr/bin/env bash
 [[ $* == *'--version-id reviewed-version'* ]] || exit 44

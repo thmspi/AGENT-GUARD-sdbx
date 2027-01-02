@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -33,11 +34,7 @@ MAX_LINKS = 20
 SESSION_SECONDS = 60
 COMMAND_SECONDS = 10
 # Read only rendered text and same-site link targets; pages cannot pass data back otherwise.
-EXTRACT = (
-    "JSON.stringify({url: location.href, title: document.title,"
-    " text: document.body ? document.body.innerText : '',"
-    " links: Array.from(document.links, a => a.href)})"
-)
+EXTRACT = Path(__file__).with_name("page_content.js").read_text()
 
 
 def public_url(url):

@@ -57,8 +57,8 @@ def test_response_rejects_unsupported_values():
 
 # Verify request body limit counts UTF-8 bytes.
 def test_request_body_limit_counts_utf8_bytes():
-    body = '{"x":"' + "é" * 149996 + '"}'
-    assert request_body({"body": body}) == {"x": "é" * 149996}
+    body = '{"x":"' + "é" * 249996 + '"}'
+    assert request_body({"body": body}) == {"x": "é" * 249996}
     assert request_body({"body": body + " "}) is None
 
 
@@ -149,3 +149,51 @@ def test_save_accepts_boundary_values_and_ignores_extra_fields(saved_turn):
         )
     }
     assert history_request(payload) == saved_turn
+
+
+# Accept every published activity value without changing its spelling or meaning.
+@pytest.mark.parametrize(
+    ("field", "values"),
+    [
+        (
+            "kind",
+            "configuration safety_input memory_restore memory_recall memory_check generation delegation model tool safety_handoff safety_tool safety_output memory_save delivery",
+        ),
+        ("state", "running succeeded denied blocked failed cancelled timed_out"),
+        ("agent", "orchestrator research analysis"),
+        (
+            "tool",
+            "delegate_research delegate_analysis read_document list_demo_catalog browse_page search_reports execute_python query_employees trace_relationships",
+        ),
+    ],
+)
+def test_activity_public_vocabulary(saved_turn, field, values):
+    for value in values.split():
+        saved_turn["turn"]["activity"] = [
+            {
+                "id": "a1",
+                "kind": "tool",
+                "state": "succeeded",
+                "elapsedMs": 25,
+                field: value,
+            }
+        ]
+        assert parse_history(saved_turn) == saved_turn
+
+
+# Accept exact activity limits and reject values immediately outside them.
+def test_activity_boundaries(saved_turn):
+    from http_helpers import valid_activity
+
+    entries = [
+        {"id": f"a{i}", "kind": "model", "state": "running", "elapsedMs": 0}
+        for i in range(1, 1002)
+    ]
+    assert valid_activity(entries[:1000])
+    assert not valid_activity(entries)
+    for elapsed in (0, 3600000):
+        saved_turn["turn"]["activity"] = [{**entries[0], "elapsedMs": elapsed}]
+        assert parse_history(saved_turn) == saved_turn
+    for identifier in ("", "a0", "a01", "a10000", "A1", "a1\n"):
+        saved_turn["turn"]["activity"] = [{**entries[0], "id": identifier}]
+        assert parse_history(saved_turn) is None

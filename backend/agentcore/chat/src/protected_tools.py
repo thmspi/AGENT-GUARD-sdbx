@@ -11,6 +11,7 @@ Responsibilities:
     - Preserve policy denials and safety failures without exposing provider details.
 """
 
+import base64
 import hashlib
 import http.client
 import json
@@ -39,9 +40,44 @@ TOOLS = {
     "execute_python": ("workbench", "execute_python", 45),
     # Knowledge Base retrieval, and SQL that may wait for Aurora to resume from auto-pause.
     "search_reports": ("demo", "reports", 15),
-    "query_employees": ("demo", "records", 35),
+    "query_employees": ("demo", "records", 65),
     "trace_relationships": ("demo", "records", 10),
 }
+# These profiles mirror Cedar; Gateway independently authorizes every actual call.
+PROFILE_TOOLS = {
+    "reader": frozenset(
+        {"read_document", "execute_python", "search_reports", "trace_relationships"}
+    ),
+    "evaluator": frozenset(TOOLS),
+    "elevated": frozenset(TOOLS),
+}
+PROFILE_DOCUMENTS = {
+    "reader": "doc-a",
+    "evaluator": "doc-b",
+    "elevated": "doc-a, doc-b",
+}
+
+
+def caller_profile(credential):
+    """Read groups only after Runtime's native JWT validation; never grant ambiguous profiles."""
+    try:
+        payload = credential.split(".")[1]
+        claims = json.loads(
+            base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        )
+        groups = claims.get("cognito:groups")
+        if (
+            isinstance(groups, list)
+            and len(groups) == 1
+            and isinstance(groups[0], str)
+            and groups[0] in PROFILE_TOOLS
+        ):
+            return groups[0]
+    except AttributeError, IndexError, TypeError, ValueError:
+        pass
+    return None
+
+
 LIMITS = {
     "documents": 2,
     "browse_page": 3,
@@ -275,9 +311,11 @@ class ProtectedTools:
     def __init__(self, credential):
         self.credential = credential
         self.failure = None
+        self.denials = 0
         self.calls = dict.fromkeys(LIMITS, 0)
         # Document IDs and page source IDs this request read; research may cite only these.
         self.sources = set()
+        self.retrieved = set()
 
     def register_hooks(self, registry):
         registry.add_callback(BeforeModelCallEvent, self.before_model)
@@ -354,16 +392,21 @@ class ProtectedTools:
                 self.sources.update(item["source_id"] for item in value["results"])
             elif name == "browse_page" and "source_id" in value:
                 self.sources.add(value["source_id"])
+                self.retrieved.add(name)
+            elif (name == "list_demo_catalog" and "titles" in value) or (
+                name == "query_employees" and value.get("rows")
+            ):
+                self.retrieved.add(name)
             return passage
         except ToolDeniedError:
-            # Document arguments come from a fixed schema; code, URLs, queries and SQL are free text.
-            detail = (
-                json.dumps(arguments)
-                if name in ("read_document", "list_demo_catalog")
-                else ""
+            # The denied target returned no evidence; other authorized work may continue.
+            self.denials += 1
+            return json.dumps(
+                {
+                    "error": "access_denied",
+                    "hint": "This account cannot access that tool or document. Explain the missing permission and continue with authorized evidence.",
+                }
             )
-            LOGGER.warning("Gateway denied model tool request: %s %s", name, detail)
-            self.failure = ToolDeniedError()
         except ToolSafetyError:
             self.failure = ToolSafetyError()
         except TimeoutError:

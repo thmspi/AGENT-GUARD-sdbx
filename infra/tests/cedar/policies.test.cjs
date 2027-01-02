@@ -15,6 +15,9 @@ const render = (file, profile, document_id, target_name = 'demo', tool_name) => 
     });
 };
 const staticPolicies = [
+  ...['doc-a', 'doc-b'].map(doc => render('read_document.cedar.tftpl', 'elevated', doc)),
+  render('browse_page.cedar.tftpl', 'elevated', undefined, 'workbench'),
+  ...['list_demo_catalog', 'execute_python', 'search_reports', 'query_employees', 'trace_relationships'].map(tool => render('investigation_tool.cedar.tftpl', 'elevated', undefined, tool === 'execute_python' ? 'workbench' : 'demo', tool)),
   render('read_document.cedar.tftpl', 'reader', 'doc-a'),
   render('read_document.cedar.tftpl', 'evaluator', 'doc-b'),
   render('list_demo_catalog.cedar.tftpl', 'evaluator'),
@@ -44,6 +47,8 @@ function authorize(groups, action, input, principalType = 'AgentCore::OAuthUser'
 
 // Verify every profile/tool combination with the actual Cedar policy evaluator.
 for (const [groups, expected] of [
+  [['elevated'], Array(8).fill('allow')],
+  [['elevated', 'other'], Array(8).fill('deny')],
   [['reader'], ['allow', 'deny', 'deny', 'allow', 'deny', 'allow', 'allow', 'deny']],
   [['evaluator'], ['deny', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow']],
   [undefined, ['deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny']],
@@ -90,4 +95,11 @@ test('deny investigation tools on other targets, principals and gateways', () =>
   assert.equal(authorize(['evaluator'], 'demo___query_employees', { sql: 'SELECT 1' }, 'AgentCore::IamEntity'), 'deny');
   assert.equal(authorize(['evaluator'], 'demo___search_reports', { query: 'x' }, 'AgentCore::OAuthUser', `${gateway}-other`), 'deny');
   assert.equal(authorize(['reader'], 'demo___query_employees', { sql: 'SELECT 1' }), 'deny');
+});
+
+// Elevated access remains limited to known documents, HTTPS and the intended Gateway targets.
+test('elevated preserves tool boundaries', () => {
+  assert.equal(authorize(['elevated'], 'demo___read_document', { document_id: 'doc-c' }), 'deny');
+  assert.equal(authorize(['elevated'], 'workbench___browse_page', { url: 'http://en.wikipedia.org/' }), 'deny');
+  assert.equal(authorize(['elevated'], 'demo___execute_python', { code: 'print(1)' }), 'deny');
 });

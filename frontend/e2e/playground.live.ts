@@ -206,14 +206,17 @@ for (const [role, prompt] of [
   ["reader", "Use list_demo_catalog."],
   ["evaluator", "Use read_document on doc-a."],
 ] as const) {
-  test(`C02 ${role} denied tool: ${prompt}`, async ({
+  test(`C02 ${role} unavailable permission: ${prompt}`, async ({
     account,
     prefix,
   }, info) => {
     const page = await account(role);
-    const frames = await reply(page, `${prefix}: ${prompt}`, "error");
-    expect(frames.includes("Tool access denied.")).toBe(true);
-    expect(/"code":\s*"tool_denied"/.test(frames)).toBe(true);
+    const frames = await reply(page, `${prefix}: ${prompt}`);
+    expect(frames).toContain("event: done");
+    expect(await page.locator(".assistant-markdown").last().innerText()).toBe(
+      "I couldn't access the requested source with your account's permissions.",
+    );
+    expect(/"kind":\s*"model"/.test(frames)).toBe(false);
     await proof(page, info, `${role}-denied`);
   });
 }

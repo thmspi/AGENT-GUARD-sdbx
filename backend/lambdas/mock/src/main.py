@@ -33,7 +33,7 @@ MAX_ROWS = 50
 MAX_RESULTS = 3
 MAX_PASSAGE = 2000
 MAX_NEIGHBORS = 25
-# Aurora Serverless v2 resumes from auto-pause in about 15 seconds.
+# Bound retries while Aurora Serverless v2 resumes from auto-pause.
 RESUME_ATTEMPTS = 5
 RESUME_DELAY = 5
 ENTITY_ID = re.compile(r"[A-Za-z0-9-]{1,40}")

@@ -114,3 +114,119 @@ def test_invalid_source(provider):
     _, client = provider
     assert safety.check("Synthetic passage", "UNKNOWN") == Decision.SERVICE_ERROR
     client.apply_guardrail.assert_not_called()
+
+
+# Retain fixed diagnostic categories without exporting matched content or arbitrary labels.
+def test_blocked_assessment_is_redacted(provider, monkeypatch):
+    _, client = provider
+    client.apply_guardrail.return_value = {
+        "action": "GUARDRAIL_INTERVENED",
+        "assessments": [
+            None,
+            {
+                "contentPolicy": {
+                    "filters": [
+                        {
+                            "type": "PROMPT_ATTACK",
+                            "confidence": "HIGH",
+                            "action": "BLOCKED",
+                            "match": "Private text",
+                        },
+                        {
+                            "type": "Private type",
+                            "confidence": "HIGH",
+                            "action": "BLOCKED",
+                        },
+                        {
+                            "type": "VIOLENCE",
+                            "confidence": "Private confidence",
+                            "action": "BLOCKED",
+                        },
+                        {"type": "HATE", "confidence": "HIGH", "action": "NONE"},
+                        None,
+                    ]
+                },
+                "sensitiveInformationPolicy": {
+                    "piiEntities": [{"match": "Private secret", "action": "BLOCKED"}]
+                },
+            },
+        ],
+    }
+    emit = Mock()
+    monkeypatch.setattr(safety.telemetry, "emit", emit)
+    with safety.telemetry.stage("prompt"):
+        assert safety.check("Private prompt", "INPUT") == Decision.BLOCKED
+    details = next(
+        call.args[1]
+        for call in emit.call_args_list
+        if call.args[0] == "agent_guard.guardrail_assessment"
+    )
+    assert details == {
+        "guardrail.version": "1",
+        "guardrail.stage": "prompt",
+        "guardrail.source": "INPUT",
+        "guardrail.reasons": ["PROMPT_ATTACK:HIGH", "sensitiveInformationPolicy"],
+    }
+
+
+# Optional or malformed diagnostic details cannot change an explicit block decision.
+@pytest.mark.parametrize(
+    "assessments",
+    [
+        None,
+        {},
+        ["bad"],
+        [{"contentPolicy": None}],
+        [{"contentPolicy": {"filters": None}}],
+    ],
+)
+def test_optional_assessments(assessments):
+    assert safety.blocked_reasons({"assessments": assessments}) == []
+
+
+# Every supported blocking category and confidence is retained as a fixed diagnostic label.
+@pytest.mark.parametrize(
+    "category", ["HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT", "PROMPT_ATTACK"]
+)
+@pytest.mark.parametrize("confidence", ["NONE", "LOW", "MEDIUM", "HIGH"])
+def test_content_reason_labels(category, confidence):
+    value = {
+        "assessments": [
+            {
+                "contentPolicy": {
+                    "filters": [
+                        # A preceding non-blocking filter must not hide later blocks.
+                        {"type": category, "confidence": "HIGH", "action": "NONE"},
+                        {
+                            "type": category,
+                            "confidence": confidence,
+                            "action": "BLOCKED",
+                        },
+                    ]
+                }
+            }
+        ]
+    }
+    assert safety.blocked_reasons(value) == [f"{category}:{confidence}"]
+
+
+# A policy with only non-blocking matches must not be reported as the cause of rejection.
+@pytest.mark.parametrize(
+    "policy", ["sensitiveInformationPolicy", "topicPolicy", "wordPolicy"]
+)
+@pytest.mark.parametrize("action", ["BLOCKED", "NONE", "ANONYMIZED"])
+def test_other_policy_reasons(policy, action):
+    value = {
+        "assessments": [
+            {policy: {"matches": [{"action": action, "match": "Private content"}]}}
+        ]
+    }
+    assert safety.blocked_reasons(value) == ([policy] if action == "BLOCKED" else [])
+
+
+# Diagnostic shape errors cannot change an explicit block or export arbitrary data.
+@pytest.mark.parametrize(
+    "policy", [None, "private", {"matches": None}, {"matches": [None, "private"]}]
+)
+def test_other_policy_shapes(policy):
+    assert safety.blocked_reasons({"assessments": [{"topicPolicy": policy}]}) == []

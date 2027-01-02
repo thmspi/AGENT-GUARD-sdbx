@@ -108,7 +108,7 @@ resource "aws_lambda_code_signing_config" "app" {
 locals {
   functions = merge({
     api       = { runtime = "provided.al2023", handler = "main.lambda_handler", timeout = 110 }
-    mock      = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 30 }
+    mock      = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 60 }
     workbench = { runtime = "python3.14", handler = "main.lambda_handler", timeout = 60 }
     }, var.environment == "playground" ? {
     evaluation = { runtime = "nodejs22.x", handler = "handler.handler", timeout = 180 }
@@ -323,7 +323,7 @@ resource "aws_cloudwatch_log_group" "cleanup" {
   kms_key_id        = aws_kms_key.logs.arn
 }
 
-# Reuse the signed API artifact in an isolated cleanup mode; four slots keep concurrent shards from queueing.
+# Reuse the signed API artifact in isolation; four workers bound archive-service concurrency.
 resource "aws_lambda_function" "cleanup" {
   function_name                  = "${local.name}-cleanup"
   role                           = aws_iam_role.lambda["api"].arn

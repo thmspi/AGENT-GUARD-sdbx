@@ -97,17 +97,17 @@ REVIEWED_API_DIAGNOSTICS = (
     ),
     (
         "history.x_get_conversation",
-        126,
+        130,
         '                    raise ValueError("Invalid archive turn")',
     ),
     (
         "history.x_get_conversation",
-        145,
+        149,
         '                        raise ValueError("Conflicting turn identity")',
     ),
     (
         "history.x_get_conversation",
-        181,
+        185,
         '        raise ValueError("Missing conversation title")',
     ),
     (
@@ -259,7 +259,7 @@ EQUIVALENT_API_MUTATIONS = {
         "Tombstone payloads are never read; revocation and cleanup scope use validated metadata only.",
     ),
     **reviewed_diagnostics(REVIEWED_API_DIAGNOSTICS),
-    "http_helpers.x_history_request__mutmut_117": (
+    "http_helpers.x_history_request__mutmut_118": (
         '-        or not valid_text(t.get("reply"), 200 * 1024, False)',
         '+        or not valid_text(t.get("reply"), 200 * 1024, None)',
         "Both falsey values allow an empty reply.",
@@ -278,11 +278,6 @@ EQUIVALENT_API_MUTATIONS = {
         "-    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=0) + 1))",
         "+    new_profile(user_id, issued=max(now_ms(), max(known.values(), default=1) + 1))",
         "An empty profile uses the current epoch milliseconds, which exceed both defaults.",
-    ),
-    "history.x_get_conversation__mutmut_150": (
-        "-                    if revision_order(previous) >= revision_order(turn):",
-        "+                    if revision_order(previous) > revision_order(turn):",
-        "Equal revision keys and the validated immutable identity imply identical turn contents.",
     ),
     "runtime.x_heartbeats__mutmut_28": (
         "-    worker = threading.Thread(target=pump, daemon=True)",
@@ -304,7 +299,7 @@ EQUIVALENT_API_MUTATIONS = {
         "+                if time.monotonic() >= deadline:",
         "Monotonic time never lands exactly on the deadline after a blocking wait, so both comparisons stop at the same poll.",
     ),
-    "history.x_get_conversation__mutmut_169": (
+    "history.x_get_conversation__mutmut_173": (
         '-            turns[meta["turnId"]] = None',
         '+            turns[meta["turnId"]] = ""',
         "Metadata-only reads use the dictionary keys and truthiness, never its values.",
@@ -339,7 +334,7 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+        for media in request.headers.get("accept", "XXXX").split(",")',
         "Both defaults select JSON when Accept is absent; neither default is an SSE media type.",
     ),
-    "main.x_execute__mutmut_245": (
+    "main.x_execute__mutmut_243": (
         "-        activity.finish(generation_activity, activity.outcome(failure))",
         "+        activity.finish(None, activity.outcome(failure))",
         "The immediately following close finishes every pending activity with the same failure outcome, including generation.",
@@ -355,17 +350,52 @@ EQUIVALENT_CHAT_MUTATIONS = {
         '+            base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
         "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
     ),
-    "main.x_execute__mutmut_143": (
+    "protected_tools.x_caller_profile__mutmut_12": (
+        '-            base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))',
+        '+            base64.urlsafe_b64decode(payload + "=" * (+len(payload) % 4))',
+        "Valid base64 payloads have length modulo four of 0, 2 or 3; Python accepts the extra padding in the last case.",
+    ),
+    "main.x_execute__mutmut_115": (
+        "-                    records = []",
+        "+                    records = None",
+        "Records are read only by the following truthiness check, which skips both empty values.",
+    ),
+    "main.x_execute__mutmut_141": (
         "-                                    + json.dumps(records, ensure_ascii=False)",
         "+                                    + json.dumps(records, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
     ),
-    "main.x_execute__mutmut_179": (
+    "main.x_execute__mutmut_177": (
         "-    invocation = None",
         '+    invocation = ""',
         "Both falsey placeholders make the error handler fall back to the raised error.",
     ),
-    "orchestration.xǁInvocationǁdelegate_task__mutmut_82": (
+    "orchestration.xǁInvocationǁ__init____mutmut_18": (
+        "-    self.research_without_evidence = False",
+        "+    self.research_without_evidence = None",
+        "The evidence flag is read only for truthiness until a missing research source sets it to True.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_1": (
+        "-    required_tool = None",
+        '+    required_tool = ""',
+        "Both falsey sentinels skip the required-tool evidence check until a source request sets the tool name.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_23": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, None).split(", "))',
+        "Only profiles with read_document reach this lookup; all such profiles have a document entry, so the default is unused.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_25": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, ).split(", "))',
+        "Only profiles with read_document reach this lookup; omitting its unused default preserves the selected document permissions.",
+    ),
+    "orchestration.xǁInvocationǁrun__mutmut_26": (
+        '-            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))',
+        '+            allowed = set(PROFILE_DOCUMENTS.get(self.profile, "XXXX").split(", "))',
+        "Only profiles with read_document reach this lookup; changing its unused default cannot grant document access.",
+    ),
+    "orchestration.xǁInvocationǁdelegate_task__mutmut_95": (
         "-        text = json.dumps(value.model_dump(), ensure_ascii=False)",
         "+        text = json.dumps(value.model_dump(), ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
@@ -374,6 +404,11 @@ EQUIVALENT_CHAT_MUTATIONS = {
         "-        passage = json.dumps(value, ensure_ascii=False)",
         "+        passage = json.dumps(value, ensure_ascii=None)",
         "The JSON encoder treats both falsey values identically and preserves Unicode.",
+    ),
+    "protected_tools.xǁProtectedToolsǁcall__mutmut_88": (
+        '-        elif (name == "list_demo_catalog" and "titles" in value) or (',
+        '+        elif (name == "list_demo_catalog" or "titles" in value) or (',
+        "Gateway validation requires titles for catalogue results and forbids that field in every other tool result, making both tests equivalent.",
     ),
     "orchestration.xǁInvocationǁspecialist__mutmut_7": (
         '-    hooks = [self.protected] if role == "research" else []',

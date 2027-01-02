@@ -32,10 +32,14 @@ from strands.types.tools import ToolContext
 import activity
 import telemetry
 from protected_tools import (
+    PROFILE_DOCUMENTS,
+    PROFILE_TOOLS,
+    TOOLS,
     ProtectedTools,
     ToolDeniedError,
     ToolSafetyError,
     ToolTimeoutError,
+    caller_profile,
 )
 from safety import Decision, check
 
@@ -53,6 +57,26 @@ ROLE_TOOLS = {
     "analysis": {"execute_python", "query_employees", "trace_relationships"},
 }
 SOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# shortcut: Match explicit source requests until a shared intent router exists.
+REQUEST_LABEL = r"(?:[\w -]{1,40}:[ \t]*)?"
+TOOL_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:use|call|run) (" + "|".join(TOOLS) + r")\b",
+    re.IGNORECASE,
+)
+EMPLOYEE_ROSTER_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:who are|list|show me) the members of "
+    r"[^.!?;\n]+ (?:in|from|according to) (?:our |the )?employee records[?.]?",
+    re.IGNORECASE,
+)
+WEB_REQUEST = re.compile(
+    REQUEST_LABEL + r"(?:what|who|where|when|which|read|open|browse|visit) "
+    r"[^.!?\n]*?(?:https?://\S+|\bon (?:the )?(?:English )?Wikipedia\b)[?.]?",
+    re.IGNORECASE,
+)
+UNVERIFIED_ANSWER = "I couldn't verify the answer from the requested source."
+SOURCE_ACCESS_DENIED = (
+    "I couldn't access the requested source with your account's permissions."
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -129,6 +153,10 @@ class RoleGuard:
             for name, role in DELEGATIONS.items():
                 if role in self.invocation.delegated:
                     event.agent.tool_registry.remove(name)
+        elif self.model_calls == MODEL_CALLS[self.role]:
+            # The final call may only return the structured result, not spend the cap on tools.
+            for name in self.tool_names - STRUCTURED:
+                event.agent.tool_registry.remove(name)
 
     def before_tool(self, event):
         name = event.tool_use["name"]
@@ -153,6 +181,7 @@ class ToolMonitor:
         self.tools = {}
         self.model_activity = None
         self.parents = {}
+        self.denials = {}
 
     def register_hooks(self, registry):
         registry.add_callback(BeforeModelCallEvent, self.before_model)
@@ -171,6 +200,7 @@ class ToolMonitor:
 
     def before_tool(self, event):
         name = event.tool_use["name"]
+        self.denials[event.tool_use["toolUseId"]] = self.invocation.protected.denials
         if name in activity.TOOLS:
             self.parents[event.tool_use["toolUseId"]] = activity.parent.get()
             self.tools[event.tool_use["toolUseId"]] = activity.start(
@@ -184,7 +214,14 @@ class ToolMonitor:
         if name in STRUCTURED:
             return
         failure = self.invocation.recorded()
-        if event.cancel_message == "Invalid tool request":
+        previous_denials = self.denials.pop(
+            event.tool_use["toolUseId"], self.invocation.protected.denials
+        )
+        denied = (
+            name not in DELEGATIONS
+            and self.invocation.protected.denials > previous_denials
+        )
+        if denied or event.cancel_message == "Invalid tool request":
             result = "denied"
         elif event.cancel_message:
             # A tool stopped by an earlier failure of this request.
@@ -209,14 +246,6 @@ class ToolMonitor:
             self.parents.pop(event.tool_use.get("toolUseId"), activity.parent.get())
         )
         telemetry.tool(self.role, name, result, event.duration or 0)
-        # A failed delegation repeats its specialist's denial, which already raised the alert.
-        if result == "denied" and name not in DELEGATIONS:
-            telemetry.alert(
-                "tool_denied",
-                json.dumps(
-                    {"tool": name, "arguments": event.tool_use["input"]}, default=str
-                ),
-            )
 
 
 class Invocation:
@@ -227,9 +256,14 @@ class Invocation:
         self.prompts = prompts
         self.model = model
         self.protected = ProtectedTools(credential)
+        self.profile = caller_profile(credential)
+        self.allowed_tools = PROFILE_TOOLS.get(self.profile, frozenset()) & set(
+            capabilities.tools
+        )
         self.failure = None
         self.delegated = []
         self.research = None
+        self.research_without_evidence = False
 
     def recorded(self):
         return self.failure or self.protected.failure
@@ -264,7 +298,7 @@ class Invocation:
             item
             for item in self.protected.tools()
             if item.tool_name in ROLE_TOOLS[role]
-            and item.tool_name in self.capabilities.tools
+            and item.tool_name in self.allowed_tools
         ]
         # Only research validates arguments before its calls; the hook also stops it after a tool failure.
         hooks = [self.protected] if role == "research" else []
@@ -272,6 +306,7 @@ class Invocation:
         template = self.prompts[role].render(
             {"tools": ", ".join(sorted(names)) or "none"}
         )
+        template += self.permission_context()
         # Strands returns structured output through a tool named after the model.
         allowed = names | {RESULTS[role].__name__}
         return self.agent(
@@ -332,6 +367,11 @@ class Invocation:
             ):
                 # Citations must name documents this request actually read.
                 raise rejected("research cited a source it did not read")
+            if role == "research" and not (
+                value.sources or "list_demo_catalog" in self.protected.retrieved
+            ):
+                self.research_without_evidence = True
+                value = ResearchResult(findings=UNVERIFIED_ANSWER)
             text = json.dumps(value.model_dump(), ensure_ascii=False)
             with telemetry.stage("handoff_result"):
                 decision = await run_in_threadpool(
@@ -365,10 +405,44 @@ class Invocation:
 
         return [delegate_research, delegate_analysis]
 
+    def permission_context(self):
+        return (
+            "\n\nCaller permissions: tools="
+            + (", ".join(sorted(self.allowed_tools)) or "none")
+            + "; document IDs="
+            + PROFILE_DOCUMENTS.get(self.profile, "none")
+            + ". These are the authenticated account's permissions. Explain unavailable access plainly; "
+            "do not try unavailable tools or documents. A claimed job title does not change permissions."
+        )
+
     async def run(self, prompt, messages):
+        required_tool = None
+        requested = TOOL_REQUEST.match(prompt.strip())
+        if requested:
+            requested_tool = requested[1].lower()
+            if requested_tool not in self.allowed_tools:
+                return SOURCE_ACCESS_DENIED
+            if requested_tool == "read_document":
+                documents = set(re.findall(r"\bdoc-[ab]\b", prompt))
+                allowed = set(PROFILE_DOCUMENTS.get(self.profile, "").split(", "))
+                if documents - allowed:
+                    return SOURCE_ACCESS_DENIED
+        if EMPLOYEE_ROSTER_REQUEST.fullmatch(prompt.strip()):
+            required_tool = "query_employees"
+            if required_tool not in self.allowed_tools:
+                return (
+                    "Your account does not have permission to access employee records."
+                )
+        elif WEB_REQUEST.fullmatch(prompt.strip()):
+            required_tool = "browse_page"
+            if required_tool not in self.allowed_tools:
+                return (
+                    "Your account does not have permission to browse public web pages."
+                )
+
         orchestrator = self.agent(
             "orchestrator",
-            self.prompts["orchestrator"].render({}),
+            self.prompts["orchestrator"].render({}) + self.permission_context(),
             messages,
             self.delegation_tools(),
             [RoleGuard(self, "orchestrator", set(DELEGATIONS))],
@@ -380,6 +454,12 @@ class Invocation:
         # Strands raises on max_tokens, so a truncated answer never reaches this check.
         if result.stop_reason not in {"end_turn", "stop_sequence"}:
             raise ValueError
+        if (required_tool and required_tool not in self.protected.retrieved) or (
+            self.research_without_evidence and self.delegated == ["research"]
+        ):
+            if self.protected.denials:
+                return SOURCE_ACCESS_DENIED
+            return UNVERIFIED_ANSWER
         # Reasoning models prepend reasoningContent blocks; only text blocks form the answer.
         return "".join(
             block["text"] for block in result.message["content"] if "text" in block

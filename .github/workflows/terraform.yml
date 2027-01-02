@@ -197,7 +197,7 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          private_terraform() { terraform "$@" >"$plan_dir/diagnostics" 2>&1; }
+          private_terraform() { python3 "$GITHUB_WORKSPACE/scripts/terraform_progress.py" "$plan_dir/diagnostics" "$@"; }
           ci_run 'Initialize Terraform plan' 'Check backend and planning role configuration, then generate a fresh runner plan.' \
             private_terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \
@@ -229,7 +229,7 @@ jobs:
             cat "$plan_dir/table"
             printf '\nPrivate review key: %s/review.txt · Version: %s · SHA-256: %s\n' "$prefix" "$(cat "$plan_dir/review-version")" "$review_checksum"
             printf '\nSaved plan SHA-256: %s · Build SHA-256: %s\n' "$checksum" "$build_digest"
-            printf '\nUse the private state bucket and the exact review version above; see docs/CI.md. Review the complete plan before choosing **Review deployments**. Apply uses this saved plan and its exact build files, expires after one day, and includes four isolated live acceptance shards: eight synthetic accounts, at most 22 chat requests, allowlisted browsing, sandboxed code, cross-user denial checks, and cleanup restricted to those accounts.\n'
+            printf '\nUse the private state bucket and the exact review version above; see docs/CI.md. Review the complete plan before choosing **Review deployments**. Apply uses this saved plan and its exact build files, expires after one day, and includes four isolated live acceptance shards: eight synthetic accounts, at most 23 chat requests, allowlisted browsing, sandboxed code, cross-user denial checks, and cleanup restricted to those accounts.\n'
           }
           publish_plan
           ci_summary "$(publish_plan)"
@@ -353,7 +353,7 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          private_terraform() { terraform "$@" >"$apply_dir/diagnostics" 2>&1; }
+          private_terraform() { python3 "$GITHUB_WORKSPACE/scripts/terraform_progress.py" "$apply_dir/diagnostics" "$@"; }
           ci_run 'Initialize Terraform apply' 'Check backend and deployment role configuration in the approved workflow.' \
             private_terraform init -input=false -lockfile=readonly \
             -backend-config="bucket=$BUCKET" -backend-config="key=$TARGET/terraform.tfstate" \

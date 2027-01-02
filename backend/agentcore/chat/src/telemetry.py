@@ -201,7 +201,7 @@ def tool(role, name, result, seconds):
 
 
 def guardrail(source, decision, text, seconds):
-    """Record one safety check; a block also raises a security alert."""
+    """Record safety decisions; rejected memory is omitted rather than escalated as an attack."""
     request = current.get()
     if request is None:
         return
@@ -220,7 +220,7 @@ def guardrail(source, decision, text, seconds):
         },
         SeverityNumber.INFO if decision.value == "allowed" else SeverityNumber.WARN,
     )
-    if decision.value == "blocked":
+    if decision.value == "blocked" and stage_name.get() != "memory":
         alert("guardrail", text)
 
 

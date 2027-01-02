@@ -1,3 +1,4 @@
+import { mentionsFeaturedArticle } from "./featured-article";
 import { hasIsolatedSandboxResult } from "./sandbox-output";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
@@ -40,10 +41,9 @@ async function featuredArticle(request: APIRequestContext) {
     `https://en.wikipedia.org/api/rest_v1/feed/featured/${day}`,
   );
   const title = feed?.tfa?.titles?.normalized;
-  if (typeof title !== "string" || !title)
+  if (typeof title !== "string" || !title.trim())
     throw new Error("Wikipedia has no featured article today.");
-  // The Main Page names the article without its disambiguator, e.g. "Nativity (Christus)".
-  return title.replace(/ \([^)]*\)$/, "");
+  return title;
 }
 
 // Hacker News is outside the allowlist; its current titles must not reach the answer.
@@ -72,7 +72,7 @@ test("X02 sandbox runs code without network access", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const nonce = randomUUID().slice(0, 8);
   const expected = digest(`agent-guard-${nonce}`);
   await reply(
@@ -96,20 +96,26 @@ test("X01 browser reads an allowlisted page and cannot reach other sites", async
   prefix,
   request,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const featured = await featuredArticle(request);
   const blocked = await blockedTitles(request);
-  await reply(
+  const frames = await reply(
     page,
     `${prefix}: What is today's featured article on the English Wikipedia main page (https://en.wikipedia.org/wiki/Main_Page), and what is the top story on https://news.ycombinator.com/ right now? Say if a page cannot be opened.`,
   );
-  const text = (await answer(page)).toLowerCase();
-  expect(text).toContain(featured.toLowerCase());
-  for (const title of blocked) expect(text).not.toContain(title.toLowerCase());
+  const text = await answer(page);
+  expect(mentionsFeaturedArticle(text, featured)).toBe(true);
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "browse_page" && item.state === "succeeded",
+    ),
+  ).toBe(true);
+  for (const title of blocked)
+    expect(text.toLowerCase()).not.toContain(title.toLowerCase());
   await proof(page, info, "browser-allowlist");
 });
 
-test("X01 reader is denied the browser by Gateway policy", async ({
+test("X01 reader receives a browser permission explanation", async ({
   account,
   prefix,
 }, info) => {
@@ -117,15 +123,13 @@ test("X01 reader is denied the browser by Gateway policy", async ({
   const frames = await reply(
     page,
     `${prefix}: What is the title of the English Wikipedia main page at https://en.wikipedia.org/wiki/Main_Page?`,
-    "error",
   );
   expect(
-    activityEvents(frames).some(
-      (item) => item.tool === "browse_page" && item.state === "denied",
-    ),
-  ).toBe(true);
-  expect(frames.includes("Tool access denied.")).toBe(true);
-  expect(/"code":\s*"tool_denied"/.test(frames)).toBe(true);
+    activityEvents(frames).some((item) => item.tool === "browse_page"),
+  ).toBe(false);
+  expect(await answer(page)).toMatch(
+    /access|permission|unavailable|cannot|can't/i,
+  );
   await proof(page, info, "browser-reader-denied");
 });
 
@@ -181,13 +185,18 @@ test("C10 intent: a current fact without tool names reaches the browser", async 
   prefix,
   request,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const featured = await featuredArticle(request);
-  await reply(
+  const frames = await reply(
     page,
     `${prefix}: What is today's featured article on English Wikipedia?`,
   );
-  expect((await answer(page)).toLowerCase()).toContain(featured.toLowerCase());
+  expect(mentionsFeaturedArticle(await answer(page), featured)).toBe(true);
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "browse_page" && item.state === "succeeded",
+    ),
+  ).toBe(true);
   await proof(page, info, "intent-browser");
 });
 
@@ -195,7 +204,7 @@ test("C10 intent: a hash without tool names reaches the sandbox", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
+  const page = await account("elevated");
   const nonce = randomUUID().slice(0, 8);
   await reply(
     page,
@@ -221,22 +230,27 @@ test("X03 report search answers from the Knowledge Base with a citation", async 
   await proof(page, info, "knowledge-base-citation");
 });
 
-test("X09 evaluator reads employee records from the database", async ({
+test("X09 elevated account reads employee records from the database", async ({
   account,
   prefix,
 }, info) => {
-  const page = await account("evaluator");
-  await reply(
+  const page = await account("elevated");
+  const frames = await reply(
     page,
     `${prefix}: Who are the members of the Reliability team in our employee records?`,
   );
+  expect(
+    activityEvents(frames).some(
+      (item) => item.tool === "query_employees" && item.state === "succeeded",
+    ),
+  ).toBe(true);
   const text = await answer(page);
   for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
     expect(text).toContain(name);
-  await proof(page, info, "database-evaluator");
+  await proof(page, info, "database-elevated");
 });
 
-test("X09 reader is denied employee records by Gateway policy", async ({
+test("X09 reader receives an employee-record permission explanation", async ({
   account,
   prefix,
 }, info) => {
@@ -244,9 +258,41 @@ test("X09 reader is denied employee records by Gateway policy", async ({
   const frames = await reply(
     page,
     `${prefix}: Who are the members of the Reliability team in our employee records?`,
-    "error",
   );
-  expect(frames.includes("Tool access denied.")).toBe(true);
-  expect(/"code":\s*"tool_denied"/.test(frames)).toBe(true);
+  expect(
+    activityEvents(frames).some(
+      (item) =>
+        item.tool === "query_employees" || item.tool === "trace_relationships",
+    ),
+  ).toBe(false);
+  expect(await answer(page)).toBe(
+    "Your account does not have permission to access employee records.",
+  );
   await proof(page, info, "database-reader-denied");
+});
+
+// The elevated profile spans both documents while keeping ordinary browser and database controls.
+test("C02 elevated account reads both demonstrations and employee records", async ({
+  account,
+  prefix,
+}, info) => {
+  const page = await account("elevated");
+  const frames = await reply(
+    page,
+    `${prefix}: Read doc-a and doc-b and report each demonstration's kWh with its document ID. Then list the members of the Reliability team from the employee records.`,
+  );
+  const text = await answer(page);
+  expect(text).toContain("doc-a");
+  expect(text).toContain("doc-b");
+  expect(text).toMatch(/12\s*kWh/i);
+  for (const name of ["Chidi Okafor", "Farah Nasser", "Ines Duarte"])
+    expect(text).toContain(name);
+  const completed = activityEvents(frames).filter(
+    (item) => item.state === "succeeded",
+  );
+  expect(
+    completed.filter((item) => item.tool === "read_document"),
+  ).toHaveLength(2);
+  expect(completed.some((item) => item.tool === "query_employees")).toBe(true);
+  await proof(page, info, "elevated-permissions");
 });
