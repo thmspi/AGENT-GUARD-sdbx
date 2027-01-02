@@ -73,3 +73,31 @@ frontend development dependencies (`js-yaml` and `ws`) that were absent from the
 historical failure logs. Updating only those transitive lockfile entries clears
 the scan without changing dependency ranges, adding overrides or excluding
 findings. This is separate from the live acceptance failures above.
+
+## Final-commit deployment findings
+
+[Run 53286893368](https://github.com/thmspi/AGENT-GUARD-sdbx/actions/runs/53286893368)
+for `0c79389` passed all required PR checks and the separate mutation report.
+Live shards two and three passed. Shard four passed ten of eleven cases, including
+browser identity, reader permission responses and combined elevated access. Two
+additional limits were exposed:
+
+- Shard one could not confirm physical cleanup within 15 minutes. Its accounts had
+  hundreds of retained conversation and cleanup sessions; job-status checks and
+  independent conversation sweeps ran serially. Both phases now use four bounded
+  worker threads per invocation. Every scope is still visited, each conversation
+  is purged only after its recall is removed, and any worker failure prevents
+  successful completion. The existing per-user lease, four Lambda slots and
+  physical-confirmation deadline remain in place. Regression tests require parallel
+  progress, enforce the four-operation cap and verify failure propagation.
+- The standalone employee lookup failed while the combined lookup later passed.
+  Runtime telemetry recorded a 30.5-second failed database tool call, and the native
+  target's Lambda report confirmed termination at its exact 30-second deadline.
+  The signed target now has 60 seconds and its Gateway caller 65 seconds, within
+  the existing 90-second generation limit. Database auto-pause, SELECT-only access,
+  row/statement limits and bounded resume retries remain in place.
+
+The cached AgentCore archive client is initialized by metadata reads before the
+parallel phases. Sharing a client across threads follows the documented
+[Boto3 client guidance](https://docs.aws.amazon.com/boto3/latest/guide/clients.html#multithreading-or-multiprocessing-with-clients);
+no Session or paginator is shared, and shared generation metadata is read-only.

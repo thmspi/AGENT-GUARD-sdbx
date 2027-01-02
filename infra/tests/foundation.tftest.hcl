@@ -946,6 +946,12 @@ run "dev_security_boundaries" {
     error_message = "Lambda and API Gateway must outlast the Runtime adapter's 100-second wait."
   }
 
+  # Let the employee database resume before its signed tool target is terminated.
+  assert {
+    condition     = aws_lambda_function.mock.timeout == 60 && aws_lambda_function.mock.timeout < aws_lambda_function.app["api"].timeout
+    error_message = "The database target must allow a cold resume within the overall API deadline."
+  }
+
   # Lambda encryption and signing.
   assert {
     condition     = alltrue([for fn in aws_lambda_function.app : fn.kms_key_arn == aws_kms_key.logs.arn && fn.code_signing_config_arn == aws_lambda_code_signing_config.app.arn]) && aws_lambda_code_signing_config.app.policies[0].untrusted_artifact_on_deployment == "Enforce"

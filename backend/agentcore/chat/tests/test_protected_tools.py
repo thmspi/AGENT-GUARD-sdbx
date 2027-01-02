@@ -108,6 +108,13 @@ RUN = {"stdout": "42\n", "stderr": "", "exit_code": 0}
     "name,args,value,target,timeout",
     [
         (
+            "query_employees",
+            {"sql": "SELECT 1"},
+            {"columns": ["n"], "rows": [[1]]},
+            "demo",
+            65,
+        ),
+        (
             "read_document",
             {"document_id": "doc-a"},
             {"document_id": "doc-a", "content": "Synthetic A"},
@@ -832,7 +839,7 @@ def test_investigation_timeouts():
         for name in ("search_reports", "query_employees", "trace_relationships")
     } == {
         "search_reports": 15,
-        "query_employees": 35,
+        "query_employees": 65,
         "trace_relationships": 10,
     }
 

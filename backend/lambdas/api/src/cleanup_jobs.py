@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import boto3
@@ -41,12 +42,19 @@ def status(user, job):
 
 def pending(user):
     prefix = f"{history.CLEANUP}-"
-    jobs = (
+    jobs = [
         session.removeprefix(prefix)
         for session in archive.sessions(user)
         if session.startswith(prefix)
-    )
-    return [job for job in jobs if status(user, job) == "pending"]
+    ]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        return [
+            job
+            for job, state in zip(
+                jobs, executor.map(lambda job: status(user, job), jobs)
+            )
+            if state == "pending"
+        ]
 
 
 def enqueue(user):

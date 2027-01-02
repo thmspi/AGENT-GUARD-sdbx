@@ -40,7 +40,7 @@ TOOLS = {
     "execute_python": ("workbench", "execute_python", 45),
     # Knowledge Base retrieval, and SQL that may wait for Aurora to resume from auto-pause.
     "search_reports": ("demo", "reports", 15),
-    "query_employees": ("demo", "records", 35),
+    "query_employees": ("demo", "records", 65),
     "trace_relationships": ("demo", "records", 10),
 }
 # These profiles mirror Cedar; Gateway independently authorizes every actual call.

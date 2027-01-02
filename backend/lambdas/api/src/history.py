@@ -12,6 +12,7 @@ Responsibilities:
 import hashlib
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import archive_records as archive
@@ -399,10 +400,16 @@ def cleanup(user_id):
             "Active profile unresolved; reset memory before retrying cleanup"
         )
     retired = set(generations) - ({profile["generation"]} if profile else set())
-    for item in all_conversations(user_id, payloads=False):
+
+    def clean(item):
         clean_conversation(user_id, item, generations, retired=retired)
         if item.get("deleted"):
             purge_archive(user_id, item["id"])
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        # Consume results so any failed conversation prevents cleanup completion.
+        for _ in executor.map(clean, all_conversations(user_id, payloads=False)):
+            pass
     long = os.environ["AGENTCORE_LONG_TERM_MEMORY_ID"]
     for generation in retired:
         user_actor = actor(user_id, generation)
