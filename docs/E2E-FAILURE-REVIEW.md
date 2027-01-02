@@ -65,3 +65,11 @@ Requesting an ordinary evaluator on shard four fails locally. Shards one to thre
 continue using ordinary evaluators. Unit tests cover the account mapping and
 reject personal-account credentials. No additional identities, permissions or
 live model calls are introduced.
+
+## Current dependency gate
+
+The fresh local Trivy 0.76.2 database also found five high-severity findings in
+frontend development dependencies (`js-yaml` and `ws`) that were absent from the
+historical failure logs. Updating only those transitive lockfile entries clears
+the scan without changing dependency ranges, adding overrides or excluding
+findings. This is separate from the live acceptance failures above.

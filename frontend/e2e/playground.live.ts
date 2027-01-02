@@ -216,7 +216,7 @@ for (const [role, prompt] of [
     expect(await page.locator(".assistant-markdown").last().innerText()).toBe(
       "I couldn't access the requested source with your account's permissions.",
     );
-    expect(frames).not.toContain('"kind":"model"');
+    expect(/"kind":\s*"model"/.test(frames)).toBe(false);
     await proof(page, info, `${role}-denied`);
   });
 }
